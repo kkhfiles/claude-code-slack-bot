@@ -244,8 +244,8 @@ export async function buildNasQueueBlocks(queue: NasQueue): Promise<any[] | null
       type: 'section',
       text: {
         type: 'mrkdwn',
-        text: `📦 *NAS 이동 컨펌 대기 — ${items.length}건*` +
-          (overdueCount ? ` (🔴 7일 초과 ${overdueCount}건)` : ''),
+        text: `📦 *NAS 로 옮길 파일 확인 ${items.length}건*` +
+          (overdueCount ? ` (🔴 7일 넘은 것 ${overdueCount}건)` : ''),
       },
     });
   }

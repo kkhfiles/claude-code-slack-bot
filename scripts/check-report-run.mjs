@@ -1030,7 +1030,8 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   const g = harness({ rl: rlG, results: [writes('# probe\n'), writes('# second\n'), TO, TO] });
   await g.sched.runAnalysisGroup('saturday-00:00', ['probe', 'second', 'kg-regression'], { slot: '2026-10-03', trigger: 'scheduled' });
   const done = g.sent.find((t) => t.startsWith('📊')) ?? '';
-  ok(`완료 줄에 저장 complete — 받음 ${done}`, done.includes('probe(저장 complete)'));
+  // 잘 저장된 것은 「저장 complete」를 안 붙인다(2026-11-30 「문구반영 — 매일까지」) — 문제인 저장만 보인다
+  ok(`완료 줄에 잘 저장된 것은 이름만 — 받음 ${done}`, /완료: probe(, |\n|$)/.test(done) && !done.includes('저장 complete'));
   ok('완료 줄에 저장 실패', done.includes('second(저장 실패(downgrade))'));
   ok('타임아웃 줄에 저장 안 함 → sweep(러너 종류 · 빈 임시 파일)', done.includes('⏱️ 타임아웃: kg-regression(저장 안 함 → sweep)'));
 
@@ -1041,7 +1042,7 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
     const gc = harness({ rl: fakeReportLog(), results: [{ ...WORKED, text: '', isError: true, subtype: 'error', toolCalls: 0 }] });
     await gc.sched.runAnalysisGroup('saturday-00:00', ['probe'], { slot: '2026-10-03', trigger: 'scheduled' });
     const line = gc.sent.find((t) => t.startsWith('📊')) ?? '';
-    ok(`폴백이 받으면 처리 백엔드 · 저장 — 받음 ${line}`, line.includes('probe(codex · 저장 complete)'));
+    ok(`폴백이 받으면 처리 백엔드 — 받음 ${line}`, line.includes('probe(codex)'));
   } finally {
     wa.codexTurn = prevCodex;
   }
@@ -1201,9 +1202,10 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
       outcomes: journal('daily-00:00').filter((r) => r.kind === 'outcome').map((r) => r.outcome),
     };
   };
-  // 대조 — 조용한 날(도구를 돌리고 쓸 것이 없음)은 완료 · no-output · 시스템 이슈 없음
+  // 대조 — 조용한 날(도구를 돌리고 쓸 것이 없음)은 완료 · no-output · 시스템 이슈 없음.
+  // 다 잘 된 데일리는 DM 을 안 보낸다(2026-11-30 실장 결정 「문구반영 — 매일까지」)
   const calm = await once([WORKED]);
-  ok(`대조: 조용한 날은 완료 줄에 — 받음 ${calm.msg}`, calm.msg.includes('완료: probe(저장 no-output)') && !calm.msg.includes('❌'));
+  ok(`대조: 조용한 날은 동기화 소식 안 보냄 — 받음 ${calm.msg}`, calm.msg === '');
   ok('대조: 조용한 날은 시스템 이슈 없음', !calm.issues.some((m) => m.includes('분석 실패')));
   eq('대조: 조용한 날 결과 줄은 completed', calm.outcomes, ['completed']);
 
@@ -1214,6 +1216,7 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
     ['오류(던짐)', [], (s) => { s.runSingleAnalysis = async () => { throw new Error('터짐 시험'); }; }, '오류 — 터짐 시험', 'error'],
   ]) {
     const r = await once(results, tweak);
+    ok(`${label} — 세나 말투 머리 · 받음 ${r.msg}`, r.msg.startsWith('📊 야간 동기화에서 확인하실 게 있어요\n'));
     ok(`${label} — 완료 줄에 안 들어간다 · 받음 ${r.msg}`, r.msg.includes('완료: (없음)'));
     ok(`${label} — ❌ 실패 줄에 까닭 · 저장 상태`, r.msg.includes(`❌ 실패: probe(${why} · 저장 no-output)`));
     ok(`${label} — 시스템 이슈에 종류 · 예정일 · 까닭 · 저장 상태 · 받음 ${JSON.stringify(r.issues)}`,

@@ -40,7 +40,7 @@ import { BoardPush } from './board-push';
 import type { ContactItem, QueueItem } from './board-queue';
 import { config } from './config';
 import { ladderEventLines, ladderTable, ladderText, sameTier, serviceCodex } from './model-ladder';
-import { summarizeIssues } from './issue-summary';
+import { ISSUE_HEAD, issueSourceLabel, summarizeIssues } from './issue-summary';
 import { ActionPipeline, parseWindow, reportLogAvailable, reportLogState, runReportLog } from './action-pipeline';
 import type { ThreadApi } from './action-pipeline';
 
@@ -572,6 +572,17 @@ export function noOutputOkType(cfg: { noOutputOk?: unknown; mode?: unknown } | u
  * 저장 결과 한 마디 — 완료 메시지의 종류 옆 · 수동 결과 꼬리. 사람이 「돌았나」 와 「저장됐나」 를
  * 한 줄에서 갈라 읽게 한다(X1 #5 — 저장이 거부돼도 ✅ 로 끝나던 것).
  */
+/**
+ * 데일리 동기화 그룹이 다 잘 됐나 — 그러면 DM 을 안 보낸다(2026-11-30 실장 결정 「문구반영 — 매일까지」).
+ * 실패 · 타임아웃 · 산출물 없음 · 중단 · 대기가 하나도 없고, 끝난 것의 저장이 전부 complete 나 no-output 일 때만.
+ * 주기라서 건너뛴 것은 문제가 아니다.
+ */
+export function syncAllGood(o: { failed: number; timedOut: number; noOutput: number; deferred: number; waiting: number;
+  saves: Array<string | undefined> }): boolean {
+  if (o.failed || o.timedOut || o.noOutput || o.deferred || o.waiting) return false;
+  return o.saves.every((s) => s === '저장 complete' || s === '저장 no-output');
+}
+
 export function saveTag(run: ReportRun | null, saved: any | null, end?: RunEnd): string {
   if (!run) return '회차 없음';
   if (!saved) return end === 'resume' ? '저장 보류 → 재시도' : '저장 안 함 → sweep';
@@ -1110,7 +1121,7 @@ export class AssistantScheduler {
       this.logger.error('Manual briefing failed', { subtype: result.subtype, servedBy: result.servedBy });
       return { text: '❌ 브리핑 못 만듦 — 봇 로그 확인', ok: false };
     }
-    return { text: result.text + this.formatErrorReport() + this.formatCostLine(), ok: true, servedBy: result.servedBy };
+    return { text: result.text + this.formatErrorReport(), ok: true, servedBy: result.servedBy };
   }
 
   /** Manual trigger for -analyze command. Run single type or all default-schedule types. */
@@ -1462,20 +1473,6 @@ export class AssistantScheduler {
       outputTokens: extras?.usage?.outputTokens,
       textChars: extras?.textChars,
     });
-  }
-
-  /**
-   * 라벨은 셈과 같아야 한다 — `getCostStats` 는 달력이 아니라 **지금부터 거꾸로**
-   * 24시간·7일·30일을 센다. 「이번 주」라고 적었더니 수→목에 $49.56→$48.84 로
-   * 줄어 읽는 사람이 걸렸다(2026-09-16·17 브리핑). 달력 주간이면 불가능한 움직임이다.
-   */
-  private formatCostLine(): string {
-    const stats = this.getCostStats();
-    let line = `\n\n💰 *비용* — 24시간: $${stats.daily.toFixed(2)} | 7일: $${stats.weekly.toFixed(2)} | 30일: $${stats.monthly.toFixed(2)}`;
-    if (stats.analysisMonthly > 0) {
-      line += `\n📊 *분석* — 7일: $${stats.analysisWeekly.toFixed(2)} | 30일: $${stats.analysisMonthly.toFixed(2)}`;
-    }
-    return line;
   }
 
   // --- Timer orchestration ---
@@ -2330,7 +2327,7 @@ export class AssistantScheduler {
       // **한 통으로**(2026-11-09 실장 결정 V2) — 머리 줄과 답을 끝에 한 메시지로(`single`).
       const out = await this.askFromBoard(
         `[메일] 후보 ${r.threads.length}건\n${r.text}`,
-        r.lead || `📬 메일 후보 ${r.threads.length}건`, '', { single: true, noWeb: true, mailRoute: true });
+        r.lead || `📬 새 메일 ${r.threads.length}건`, '', { single: true, noWeb: true, mailRoute: true });
       // **막혀 끝났으면 표시를 안 옮긴다**(2026-10-14) — 풀린 뒤 첫 회차가 같은 메일을 그때의 목록으로
       // 다시 읽는다. 그러면 이번 차례의 캡처는 **버린다** — 남겨 두면 회복 때 드레인이 옛 목록을 한 번
       // 더 넘겨 같은 후보가 두 번 나간다. 쓰기가 돈 뒤 막힌 것(일하다 끊김)은 표시를 옮기고 캡처가
@@ -2836,7 +2833,9 @@ export class AssistantScheduler {
   ): Promise<'posted' | 'limited' | 'failed'> {
     const got = briefingOutcome(result);
     if (got !== 'ok') return got;
-    await this.sendMessage(result.text + this.formatErrorReport() + this.formatCostLine());
+    // 추정 비용 줄(24시간 · 7일 · 30일 달러)은 브리핑에서 뺐다 — 구독이라 청구액이 아닌 추정 달러였다
+    // (2026-11-30 실장 결정 「문구반영 — 매일까지」). 숫자는 `-cost` 로 본다
+    await this.sendMessage(result.text + this.formatErrorReport());
     this.markBriefingDelivered(how, result.servedBy);
     return 'posted';
   }
@@ -2846,7 +2845,7 @@ export class AssistantScheduler {
     try {
       const nasBlocks = await buildNasQueueBlocks(await listNasQueue());
       if (nasBlocks) {
-        await this.sendMessage('📦 NAS 이동 컨펌 대기', nasBlocks).catch(() => {});
+        await this.sendMessage('📦 NAS 로 옮길 파일 확인', nasBlocks).catch(() => {});
       }
     } catch (err) {
       this.logger.warn('NAS confirm queue check failed', err);
@@ -3706,8 +3705,8 @@ export class AssistantScheduler {
     // 한도 오류 원문과 폴백 기록은 한 줄씩으로 줄인다(2026-11-09 실장 결정 V4 · `issue-summary.ts`)
     const groups = summarizeIssues([...grouped].map(([source, messages]) => ({ source, messages: [...new Set(messages)] })));
     if (!groups.length) return '';
-    let report = '\n\n⚠️ *시스템 이슈*';
-    for (const g of groups) report += `\n• _${g.source}_: ${g.messages.join(', ')}`;
+    let report = `\n\n${ISSUE_HEAD}`;
+    for (const g of groups) report += `\n• ${issueSourceLabel(g.source)} — ${g.messages.join(', ')}`;
     return report;
   }
 
@@ -4134,11 +4133,19 @@ export class AssistantScheduler {
     const label = !isDaily ? '주간 분석' : (schedule === 'daily-12:00' ? '정오 동기화' : '야간 동기화');
     // 이름 옆에 Claude 가 아닌 처리 백엔드와 저장 결과 — 「돌았다」 와 「저장됐다」 를 한 줄에서 가른다.
     // 실패한 종류는 그 앞에 까닭.
+    // 「저장 complete」는 잘 된 것이라 안 붙인다(배관 정보 — 2026-11-30 실장 결정 「문구반영 — 매일까지」)
     const tagged = (ts: string[]) => ts.map((t) => {
-      const bits = [failedOf.get(t), servedOf.get(t), saveOf.get(t)].filter((b) => b && b !== 'claude');
+      const bits = [failedOf.get(t), servedOf.get(t), saveOf.get(t)].filter((b) => b && b !== 'claude' && b !== '저장 complete');
       return bits.length > 0 ? `${t}(${bits.join(' · ')})` : t;
     }).join(', ');
-    const parts = [`📊 ${label} 완료: ${tagged(completedTypes) || '(없음)'}`];
+    // **동기화가 다 잘 됐으면 DM 을 안 보낸다**(같은 결정) — 하루 두 번 「잘 됐다」만 오던 소식이다. 문제가 있을 때만
+    // 세나 말투 머리로 보낸다. 주간 분석은 그대로 보낸다
+    const quiet = isDaily && syncAllGood({
+      failed: failedOf.size, timedOut: timedOutTypes.length, noOutput: noOutputTypes.length,
+      deferred: deferredTypes.length, waiting: waitingTypes.length, saves: completedTypes.map((t) => saveOf.get(t)),
+    });
+    const head = isDaily ? `📊 ${label}에서 확인하실 게 있어요\n완료` : `📊 ${label} 완료`;
+    const parts = [`${head}: ${tagged(completedTypes) || '(없음)'}`];
     if (failedOf.size > 0) {
       parts.push(`❌ 실패: ${tagged([...failedOf.keys()])}`);
     }
@@ -4149,7 +4156,7 @@ export class AssistantScheduler {
       parts.push(`🫥 산출물 없음(세션이 되묻고 끝남): ${tagged(noOutputTypes)}`);
     }
     if (skippedTypes.length > 0) {
-      parts.push(`⏭️ cadence 스킵: ${skippedTypes.map(s => s.type).join(', ')}`);
+      parts.push(`⏭️ 이번 주기는 건너뜀: ${skippedTypes.map(s => s.type).join(', ')}`);
     }
     // **계획을 기준으로 보고한다.** 「완료 5 · 스킵 5」만 적으면 계획이 10종이었다는
     // 것을 읽는 사람이 산술해서 알아내야 한다 — 2026-08-22에 4종이 그렇게 조용히
@@ -4160,7 +4167,8 @@ export class AssistantScheduler {
     if (waitingTypes.length > 0) {
       parts.push(`⏸ 앞 종류 재시도 뒤에 실행: ${waitingTypes.map((w) => w.type).join(', ')}`);
     }
-    await this.sendMessage(parts.join('\n')).catch(() => {});
+    if (quiet) this.logger.info(`${label} 잘 끝남 — DM 안 보냄`, { completed: completedTypes, skipped: skippedTypes.length });
+    else await this.sendMessage(parts.join('\n')).catch(() => {});
 
     // 밤 데일리 회차(`daily-22:00` 등, 낮 회차 제외)가 끝나면 방금 등록된 처리 제안을
     // 1시간 주기 타이머를 기다리지 않고 곧장 밤 검토 시간대에 태운다.

@@ -8,6 +8,27 @@
  * - 그 밖의 출처는 그대로 — 무엇이 고장인지 사람이 봐야 하는 줄이다
  */
 
+/**
+ * 출처 이름을 브리핑에 보일 말로(2026-11-30 실장 결정 「문구반영 — 매일까지」) — 클래스 이름(`AssistantScheduler`)은
+ * 배관 정보다. 표에 없는 출처는 그대로 둔다(이미 한국어로 적은 출처가 대부분이다).
+ */
+const SOURCE_LABEL: Record<string, string> = {
+  폴백: '대신 답한 엔진',
+  AccountManager: '로그인',
+  AssistantScheduler: '예약 일',
+  CalendarPoller: '일정 알림',
+  CliHandler: '세나 세션',
+  SdkHandler: '세나 세션',
+  McpManager: '연결 도구',
+  MemoryWatchdog: '메모리 감시',
+};
+export function issueSourceLabel(source: string): string {
+  return SOURCE_LABEL[source] ?? source;
+}
+
+/** 브리핑 끝 칸의 머리 — 「⚠️ 시스템 이슈」에서 바꿈(같은 결정). */
+export const ISSUE_HEAD = '⚠️ *봇 쪽에서 있었던 일*';
+
 /** 줄 묶음 — 출처와 그 출처의 글들(겹친 글은 부르는 쪽이 걷었다). */
 export interface IssueGroup { source: string; messages: string[]; }
 

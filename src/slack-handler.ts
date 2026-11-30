@@ -64,7 +64,6 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
   type HeldFile, type HeldItem } from './hold-replay';
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
 import { SENA_PLAN, SENA_START, SENA_WRITING, senaStep } from './dm-progress';
-import { wantThreadHint } from './thread-hint';
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep,
@@ -422,9 +421,6 @@ export class SlackHandler {
   // 반응을 안 지우거나 같은 것을 두 번 단다. 그래서 세션마다 줄을 세워 **순서는
   // 그대로 두고 기다리는 것만 없앤다.**
   private slackChain: Map<string, Promise<void>> = new Map();
-
-  // Thread hint tracking (show command hint once per thread)
-  private hintShownThreads: Set<string> = new Set();
 
   // Per-channel settings
   private channelModels: Map<string, string> = new Map();
@@ -1424,7 +1420,7 @@ export class SlackHandler {
         try {
           const nasBlocks = await buildNasQueueBlocks(await listNasQueue());
           if (nasBlocks) {
-            await say({ text: '📦 NAS 이동 컨펌 대기', blocks: nasBlocks, thread_ts: thread_ts || ts });
+            await say({ text: '📦 NAS 로 옮길 파일 확인', blocks: nasBlocks, thread_ts: thread_ts || ts });
           }
         } catch (err) {
           this.logger.warn('NAS confirm queue check failed (manual briefing)', err);
@@ -1996,20 +1992,8 @@ export class SlackHandler {
       await this.updateMessageReaction(sessionKey, statusEmoji);
       mark('반응 달기');
 
-      // 새 스레드 첫 차례의 명령 안내 줄 — DM · 서랍 차례 · 봇이 스스로 넘긴 차례에는 안 붙인다(`thread-hint.ts`)
-      const threadKey = `${channel}:${replyTs}`;
-      if (wantThreadHint({ isDM, isNewSession, drawer: Boolean(event.drawer), pushed: Boolean((event as any).pushed),
-        shown: this.hintShownThreads.has(threadKey) })) {
-        this.hintShownThreads.add(threadKey);
-        await this.app.client.chat.postMessage({
-          channel,
-          thread_ts: replyTs,
-          text: t('hint.threadStart', locale),
-          blocks: [
-            { type: 'context', elements: [{ type: 'mrkdwn', text: t('hint.threadStart', locale) }] },
-          ],
-        }).catch(() => {});
-      }
+      // 새 스레드 첫 차례의 명령 안내 줄(중단 · 새 세션 · 계획 · 도움말 명령 나열)은 없앴다 — 11/30 DM 에서, 같은 날
+      // 채널에서도(실장 결정 「채널안내 — 채널도」). 명령은 그대로 동작하고 목록은 `-help` 가 보인다(`check:threadhint`)
 
       // Sync tokens from terminal CLI before spawning (terminal→bot), then inject the OAuth token
       this.accountManager.syncFromCredentialsFile();
@@ -4026,10 +4010,10 @@ export class SlackHandler {
     try {
       const blocks = await buildNasQueueBlocks(await listNasQueue());
       if (!blocks) {
-        await say({ text: '📦 NAS 이동 확인 대기 — 0건', thread_ts: threadTs });
+        await say({ text: '📦 NAS 로 옮길 파일 없음', thread_ts: threadTs });
         return;
       }
-      await say({ text: '📦 NAS 이동 컨펌 대기', blocks, thread_ts: threadTs });
+      await say({ text: '📦 NAS 로 옮길 파일 확인', blocks, thread_ts: threadTs });
     } catch (error) {
       this.logger.error('NAS confirm queue listing failed', error);
       await say({ text: `❌ NAS 컨펌 큐 조회 실패: ${(error as Error).message}`, thread_ts: threadTs });
@@ -4054,7 +4038,7 @@ export class SlackHandler {
           }],
         });
       } else {
-        await respond({ replace_original: true, text: '📦 NAS 이동 컨펌 대기', blocks: [noteBlock, ...blocks] });
+        await respond({ replace_original: true, text: '📦 NAS 로 옮길 파일 확인', blocks: [noteBlock, ...blocks] });
       }
     } catch (error) {
       this.logger.error('NAS message rerender failed', error);
