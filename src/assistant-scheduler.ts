@@ -16,7 +16,8 @@ import { isWorkAssistantEnabled, briefNudge, quickUpdate,
   offsitePush, commitHarvest, remindDue, remindDone, deliverHeld, finishDrawerTurn, closeDrawerCapture, captureToInbox,
   workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, boardOutputToTell, dropCapture,
   offDays, ymd, narrowTask, narrowCard, narrowApply, narrowCodex, codexTurn, codexWritableDirs, commitVaultLeftovers,
-  improveGather, improveAccept, improveShow, improvePosted, improveDecide, runTasks } from './work-assistant';
+  improveGather, improveAccept, improveShow, improvePosted, improveDecide, runTasks, sessionDmClosed } from './work-assistant';
+import * as sessionDm from './session-dm';
 import { agyRungsOn, agyText } from './agy-turn';
 import { AGY_BRIEF_NOTE, AGY_FOCUS_NOTE, parseTaskList, parseFocusReply, runActions, validateActions } from './agy-actions';
 import type { QuickOutcome } from './work-assistant';
@@ -731,6 +732,8 @@ export interface SchedulerDeps {
   reportLog?: (script: 'flow' | 'report_log', args: string[]) => Promise<any>;
   /** 처리 제안 스레드 통로(DM 채널) — 없으면 처리 제안 알림이 예전처럼 한 통씩 나간다. */
   actionThreads?: ThreadApi;
+  /** DM 한 통의 글을 고침(메시지 번호, 새 글) — 세션 결정 DM 을 터미널에서 풀면 닫음(`session-dm.ts`). 없으면 안 고침 */
+  updateMessage?: (ts: string, text: string) => Promise<void>;
 }
 
 export interface SpawnOpts {
@@ -1005,14 +1008,16 @@ export class AssistantScheduler {
 
   /** report-log 명령 — 분석 회차를 열고 저장하는 길. 시험은 `deps.reportLog` 로 바꾼다. */
   private readonly reportLog: NonNullable<SchedulerDeps['reportLog']>;
+  private readonly updateMessage: SchedulerDeps['updateMessage'];
 
   private logger = new Logger('AssistantScheduler');
   private holidays = new Holidays('KR');
 
   constructor(
     // metadata — 글에 안 보이게 싣는 번호표(결과 DM 의 알림 번호 · `dm-context.ts` `alertRefMetadata`, 2026-11-24)
+    // 돌려주는 값 — 보낸 메시지 번호(ts). 세션 결정 DM 을 나중에 고쳐 닫는 데 씀(`session-dm.ts`, 2026-11-30). 없으면 안 따라감
     private sendMessage: (text: string, blocks?: unknown[],
-      metadata?: { event_type: string; event_payload: Record<string, string> }) => Promise<void>,
+      metadata?: { event_type: string; event_payload: Record<string, string> }) => Promise<string | void>,
     private spawnSession: (prompt: string, opts: SpawnOpts) => Promise<SessionResult>,
     configDir: string,
     /**
@@ -1024,6 +1029,7 @@ export class AssistantScheduler {
     deps: SchedulerDeps = {},
   ) {
     this.reportLog = deps.reportLog ?? runReportLog;
+    this.updateMessage = deps.updateMessage;
     this.configPath = path.join(configDir, 'config.json');
     this.promptsDir = path.join(configDir, 'prompts');
     this.workingDir = path.resolve(configDir, '..');
@@ -1035,7 +1041,7 @@ export class AssistantScheduler {
         this.recordSessionCost('actions', result);
         return result;
       },
-      post: (text, blocks) => this.sendMessage(text, blocks),
+      post: async (text, blocks) => { await this.sendMessage(text, blocks); },
       thread: deps.actionThreads,
       afterResume: () => this.postActionDigest(),
       // 새로 생긴 제안의 즉시 알림은 `ALERT_ROUTE_DESK=on` 이면 안 보낸다 — desk 와 아침 한 줄로(2026-11-26 「세나정리」)
@@ -2220,7 +2226,7 @@ export class AssistantScheduler {
   // 2분 점검이 보내는 네 갈래 — 함수 이름이 곧 활동 기록의 갈래 표지다. 이름을 바꾸면 `sena_notify_census.py` KINDS 도 같이
   private async remindTimed(text: string): Promise<void> { await this.sendMessage(text); }
   // 결과 DM 에는 그 알림 번호를 안 보이게 싣는다 — 스레드 답과 반응 이모지가 그 번호로 대상을 정함(2026-11-24 실장님 슬랙답)
-  private async remindResultAsk(text: string, alert = ''): Promise<void> { await this.sendMessage(text, undefined, alertRefMetadata(alert)); }
+  private async remindResultAsk(text: string, alert = ''): Promise<string | void> { return this.sendMessage(text, undefined, alertRefMetadata(alert)); }
   private async remindResultNote(text: string, alert = ''): Promise<void> { await this.sendMessage(text, undefined, alertRefMetadata(alert)); }
   private async remindCredit(text: string): Promise<void> { await this.sendMessage(text); }
   private async remindRelief(text: string): Promise<void> { await this.sendMessage(text); }
@@ -2242,6 +2248,16 @@ export class AssistantScheduler {
       // 받은 알림은 그대로 울린다(11/26 구조 검토 2-1 — 전에는 빈 목록으로 성공이 남았다)
       const failure: RunFailure | undefined = fail ? { ok: false, code: fail } : undefined;
       if (fail) this.logger.warn(`Remind poll 실패 — ${fail}${errors?.length ? ` (${errors.join(', ')})` : ''}`);
+      // 세션 결정 DM 중 터미널에서 풀린 것을 닫는다(2026-11-30 열린세션DM) — 울릴 것이 없는 회차에도. 터져도 알림은 울린다
+      const update = this.updateMessage;
+      if (update) {
+        try {
+          const n = await sessionDm.sweep(sessionDmClosed, update);
+          if (n) this.logger.info(`세션 결정 DM ${n}통 닫음`);
+        } catch (e) {
+          this.logger.warn(`세션 결정 DM 닫기 실패 — ${String(e)}`);
+        }
+      }
       if (!due.length) return failure;
       for (const it of due) {
         // 자국이 「그 값」이라 시각을 고치면 다시 울려야 한다 — 열쇠에 시각을 넣는다.
@@ -2252,7 +2268,15 @@ export class AssistantScheduler {
         const text = (it.plain ? it.title : `⏰ ${when} — ${it.title}`) + (it.next ? `\n다음 행동: ${it.next}` : '');
         // 갈래마다 다른 함수로 보낸다 — 활동 기록의 「부른곳」이 그 함수 이름이 되어 알림 계기판(`sena_notify_census.py`)이
         // 「섞임」 없이 센다(2026-11-23 실장님 결정 「알림줄이기 → 세기만」, 안 B). 보내는 글은 그대로
-        if (it.id.startsWith('result:')) await (it.ask ? this.remindResultAsk(text, it.alert) : this.remindResultNote(text, it.alert));
+        if (it.id.startsWith('result:') && it.ask) {
+          const ts = await this.remindResultAsk(text, it.alert);
+          // 세션 결정 DM — 번호를 적어 두면 터미널에서 풀릴 때 닫는다. 못 적어도 DM 은 이미 나갔다
+          if (ts && it.track?.length) {
+            try { sessionDm.track({ rids: it.track, ts, text, at: Date.now() }); }
+            catch (e) { this.logger.warn(`세션 결정 DM 번호를 못 적음 — ${String(e)}`); }
+          }
+        }
+        else if (it.id.startsWith('result:')) await this.remindResultNote(text, it.alert);
         else if (it.id.startsWith('credit:')) await this.remindCredit(text);
         else if (it.id.startsWith('relief:')) await this.remindRelief(text);
         else await this.remindTimed(text);
@@ -3674,7 +3698,7 @@ export class AssistantScheduler {
     }
 
     this.calendarPoller = new CalendarPoller(
-      this.sendMessage,
+      async (text, blocks) => { await this.sendMessage(text, blocks); },
       this.spawnSession,
       this.promptsDir,
       () => this.config,

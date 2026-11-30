@@ -534,21 +534,27 @@ export class SlackHandler {
       this.assistantScheduler = new AssistantScheduler(
         async (text, blocks?, metadata?) => {
           const base = { channel: config.assistant.dmChannel, text, ...(blocks ? { blocks } : {}) };
-          if (!metadata) { await this.app.client.chat.postMessage(base); return; }
+          // 보낸 메시지 번호(ts)를 돌려준다 — 세션 결정 DM 을 나중에 고쳐 닫는 데 씀(`session-dm.ts`, 2026-11-30)
+          if (!metadata) return (await this.app.client.chat.postMessage(base)).ts as string | undefined;
           // 번호표(알림 번호, 11/24)는 글에 안 보이는 덧붙임 — 슬랙이 거절하면 번호표 없이 다시 보내 알림 자체는 잃지 않는다
           try {
-            await this.app.client.chat.postMessage({ ...base, metadata });
+            return (await this.app.client.chat.postMessage({ ...base, metadata })).ts as string | undefined;
           } catch (err) {
             const why = String((err as { data?: { error?: string } })?.data?.error ?? (err as Error)?.message ?? err);
             if (!/metadata/i.test(why)) throw err;   // 번호표 탓이 아니면 예전처럼 던진다 — 두 번 보내지 않게
             this.logger.warn(`알림 번호표를 슬랙이 거절(${why}) — 번호표 없이 다시 보냄`);
-            await this.app.client.chat.postMessage(base);
+            return (await this.app.client.chat.postMessage(base)).ts as string | undefined;
           }
         },
         async (prompt, opts) => this.runAssistantSession(prompt, opts),
         config.assistant.configDir,
         async (text, lead, shown, opts) => this.askFromBoard(text, lead, shown, opts?.captureId, opts),
-        { actionThreads: this.actionThreadApi() },
+        {
+          actionThreads: this.actionThreadApi(),
+          updateMessage: async (ts, text) => {
+            await this.app.client.chat.update({ channel: config.assistant.dmChannel, ts, text });
+          },
+        },
       );
 
       // Loopback trigger endpoint for manual analysis (Phase 1.7 / 1.8 / 1.9).

@@ -22,6 +22,7 @@
     "check:agents-md": "node scripts/check-agents-md.mjs",
     "check:askback": "node scripts/check-askback-retry.mjs",
     "check:dmctx": "node scripts/check-dm-context.mjs",
+    "check:sessiondm": "node scripts/check-session-dm.mjs",
     "check:dailywording": "node scripts/check-daily-wording.mjs",
     "check:dmprogress": "node scripts/check-dm-progress.mjs",
     "check:threadhint": "node scripts/check-thread-hint.mjs",

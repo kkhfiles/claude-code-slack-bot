@@ -586,6 +586,14 @@ export interface RemindItem {
   ask?: boolean;
   /** 결과 알림의 번호(r-…) — DM 에 안 보이게 실어 스레드 답과 반응 이모지가 그 번호로 대상을 정함(2026-11-24) */
   alert?: string;
+  /** 실장님이 연 세션의 결정 DM(스위치 session_dm, 2026-11-30) — 이 결과 번호들이 닫히면 그 DM 을 고쳐 닫음(`session-dm.ts`) */
+  track?: string[];
+}
+
+/** 보낸 세션 결정 DM 의 결과 번호 중 닫힌 것 — 묻기에 실패하면 null(그 회차는 아무것도 안 고침). */
+export async function sessionDmClosed(rids: string[]): Promise<string[] | null> {
+  const r = await pollJson<string>(['dm-closed', ...rids], 30_000, 'bin/sena_results.py');
+  return r.fail ? null : r.items.filter((x) => typeof x === 'string');
 }
 
 /**
