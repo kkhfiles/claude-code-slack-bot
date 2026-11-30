@@ -1655,7 +1655,7 @@ export class SlackHandler {
     }
 
     // Resume/continue command
-    const resumeParsed = text ? this.parseResumeCommand(text) : null;
+    const resumeParsed = text ? this.parseResumeCommand(text, thread_ts, ts) : null;
 
     // Session picker: -r or -resume (no args) — works without cwd
     if (resumeParsed?.mode === 'picker') {
@@ -3948,7 +3948,7 @@ export class SlackHandler {
     return null;
   }
 
-  private parseResumeCommand(text: string): { mode: 'picker' } | { mode: 'uuid'; resumeOptions: { resumeSessionId: string }; prompt?: string } | { mode: 'continue'; resumeOptions: { continueLastSession: true }; prompt?: string } | null {
+  private parseResumeCommand(text: string, threadTs?: string, ts?: string): { mode: 'picker' } | { mode: 'uuid'; resumeOptions: { resumeSessionId: string }; prompt?: string } | { mode: 'continue'; resumeOptions: { continueLastSession: true }; prompt?: string } | null {
     const trimmed = text.trim();
 
     // -continue / -c [message]
@@ -3963,8 +3963,17 @@ export class SlackHandler {
       return { mode: 'uuid', resumeOptions: { resumeSessionId: resumeUuidMatch[1] }, prompt: resumeUuidMatch[2]?.trim() || undefined };
     }
 
-    // -r, -resume, resume, continue, keep going, 계속, 계속하자 (no args) → session picker
-    if (/^-(r|resume)$/i.test(trimmed) || /^(resume|continue|keep\s*going|계속(하자)?)$/i.test(trimmed)) {
+    // -r, -resume (no args) → session picker
+    if (/^-(r|resume)$/i.test(trimmed)) {
+      return { mode: 'picker' };
+    }
+
+    // 대시 없는 말은 스레드 댓글이면 그 스레드에 하는 말 — 목록을 열지 않고 일반 답으로 넘긴다.
+    // 11/30 「멈춘 일」 알림 스레드의 「이어서」가 목록을 열고 5분 뒤 「세션 목록 만료」만 남겼다.
+    if (threadTs && threadTs !== ts) return null;
+
+    // resume, continue, keep going, 계속, 계속하자 (no args) → session picker
+    if (/^(resume|continue|keep\s*going|계속(하자)?)$/i.test(trimmed)) {
       return { mode: 'picker' };
     }
 

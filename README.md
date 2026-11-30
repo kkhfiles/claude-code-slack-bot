@@ -198,7 +198,7 @@ The update script pulls the latest code, installs dependencies, rebuilds, and re
 ## Slack Commands
 
 All commands start with `-` prefix. Use `-help` to see the full list.
-Some commands also work without `-` for mobile convenience (e.g., `resume`, `continue`, `계속`, `help`).
+Some commands also work without `-` for mobile convenience (e.g., `resume`, `continue`, `계속`, `help`). In a thread reply, these words go to the session as a normal message; use `-r` there to open the picker.
 
 ### Working Directory
 

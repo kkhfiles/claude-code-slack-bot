@@ -98,7 +98,7 @@ npm test        # 빌드 + check:* 전부
 
 ### Command Pattern
 - 모든 사용자 명령어는 `-` 접두사 필수 (`-cwd`, `-stop`, `-sessions` 등)
-- 예외: `help`, `resume`, `continue`, `keep going`, `계속`, `계속하자`는 `-` 없이도 동작 (모바일 편의)
+- 예외: `help`, `resume`, `continue`, `keep going`, `계속`, `계속하자`는 `-` 없이도 동작 (모바일 편의 · 스레드 댓글이면 일반 답)
 - 명령어 파싱은 정규식 기반, `slack-handler.ts`의 `is*Command()` / `parse*Command()` 패턴
 - **명령별 동작 · 설정 · 저장 파일은 `docs/commands.md`** — 명령을 고치거나 새로 만들기 전에 그 문서의 해당 항목을 먼저 읽는다
 - **건드리기 전에 알아야 할 것** — 명령 상세에 묻혀 있던 교훈(원문 그대로 · 맥락은 `docs/commands.md`):
