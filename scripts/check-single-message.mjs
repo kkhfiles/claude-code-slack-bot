@@ -43,7 +43,8 @@ ok('굵은 글로 시작하는 답은 상태 줄 아님', !isStatusLine('*처리
 const sched = fs.readFileSync(path.join(ROOT, 'src', 'assistant-scheduler.ts'), 'utf-8');
 const handler = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
 ok('메일 폴러가 한 통으로 넘김(single)', /📬 메일 후보 \$\{r\.threads\.length\}건`, '', \{ single: true(, noWeb: true)?(, mailRoute: true)? \}\)/.test(sched));
-ok('봇이 넘긴 차례에는 명령어 안내를 안 붙임', /isNewSession && !event\.drawer && !\(event as any\)\.pushed && !this\.hintShownThreads/.test(handler));
+// 고르는 규칙은 `thread-hint.ts`(check:threadhint 가 본다) — 여기서는 넘긴 차례 표시를 그 규칙에 넘기는지만
+ok('봇이 넘긴 차례에는 명령어 안내를 안 붙임', /wantThreadHint\(\{[^}]*pushed: Boolean\(\(event as any\)\.pushed\)/.test(handler));
 ok('한 통 길은 끝에 singleMessage 한 번', /chat\.postMessage\(singleMessage\(channel, head, lastText, lastMarker\)\)/.test(handler));
 // 2026-11-19 — 메일 후보가 서랍 차례를 끊어 서랍 답이 「🤔 생각 중...」으로 굳었다
 const drawerSay = handler.slice(handler.indexOf('private drawerSay'), handler.indexOf('private singleSay'));

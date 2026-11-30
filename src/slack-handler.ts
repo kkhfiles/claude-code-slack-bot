@@ -63,6 +63,7 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
   type HeldFile, type HeldItem } from './hold-replay';
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
+import { wantThreadHint } from './thread-hint';
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep,
@@ -1992,11 +1993,10 @@ export class SlackHandler {
       await this.updateMessageReaction(sessionKey, statusEmoji);
       mark('반응 달기');
 
-      // Show command hint on first message in a new thread
+      // 새 스레드 첫 차례의 명령 안내 줄 — DM · 서랍 차례 · 봇이 스스로 넘긴 차례에는 안 붙인다(`thread-hint.ts`)
       const threadKey = `${channel}:${replyTs}`;
-      // 봇이 스스로 넘긴 차례(메일 · 판 · 드레인)에는 안 붙인다 — 사람이 말을 건 것이 아니라 안내가 쓸모없고,
-      // 메일 차례마다 한 통씩 늘었다(2026-11-09 실장 결정 V2)
-      if (isNewSession && !event.drawer && !(event as any).pushed && !this.hintShownThreads.has(threadKey)) {
+      if (wantThreadHint({ isDM, isNewSession, drawer: Boolean(event.drawer), pushed: Boolean((event as any).pushed),
+        shown: this.hintShownThreads.has(threadKey) })) {
         this.hintShownThreads.add(threadKey);
         await this.app.client.chat.postMessage({
           channel,
