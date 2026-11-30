@@ -62,7 +62,7 @@ export class WorkingDirectoryManager {
       if (!resolvedPath) {
         return {
           success: false,
-          error: `Directory not found: "${directory}"${config.baseDirectory ? ` (checked in base directory: ${config.baseDirectory})` : ''}`
+          error: `「${directory}」 폴더를 못 찾았어요${config.baseDirectory ? `(찾아본 곳: ${config.baseDirectory})` : ''}`
         };
       }
 
@@ -70,7 +70,7 @@ export class WorkingDirectoryManager {
 
       if (!stats.isDirectory()) {
         this.logger.warn('Path is not a directory', { directory: resolvedPath });
-        return { success: false, error: 'Path is not a directory' };
+        return { success: false, error: '폴더가 아니라 파일이에요' };
       }
 
       const key = this.getConfigKey(channelId, threadTs, userId);
@@ -106,7 +106,7 @@ export class WorkingDirectoryManager {
       return { success: true, resolvedPath };
     } catch (error) {
       this.logger.error('Failed to set working directory', error);
-      return { success: false, error: 'Directory does not exist or is not accessible' };
+      return { success: false, error: '폴더가 없거나 열 수 없어요' };
     }
   }
 

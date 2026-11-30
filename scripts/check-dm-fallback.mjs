@@ -365,7 +365,7 @@ try {
     ok('GPT 답을 올린다', texts.includes('☀️ codex 답'));
     const mk = markers(s.posts);
     eq('표시 줄 하나(context 블록)', mk.length, 1);
-    ok(`표시 줄 모양 — ${mk[0]?.text}`, /^↪ GPT\(gpt-test-sol\) 가 답함 · Claude 사용량 소진\(풀림 \d\d\/\d\d\(.\) \d\d:\d\d\)$/.test(mk[0]?.text ?? ''));
+    ok(`표시 줄 모양 — ${mk[0]?.text}`, /^↪ GPT 가 대신 답했어요 — Claude 한도, \d\d\/\d\d\(.\) \d\d:\d\d에 풀림$/.test(mk[0]?.text ?? ''));
     ok('답 다음에 표시 줄', texts.indexOf('☀️ codex 답') < texts.indexOf(mk[0]?.text));
     eq('됐으면 실패 표시 없음', bridge.failed, []);
     eq('쓰기가 없었으면 캡처를 닫는다', bridge.dropped, [['cap-1', '대체 엔진이 답함']]);
@@ -403,7 +403,7 @@ try {
     eq('결과 — 됨 · GPT', [s.sink.outcome, s.sink.engine], ['ok', 'codex']);
     const o = await scenario({ claude: 'overload' });
     ok('과부하도 넘긴다 · 원문(529) 안 올림', o.codex.length === 1 && !allText(o.posts).includes('529'));
-    ok(`과부하 표시 줄 — ${markers(o.posts)[0]?.text}`, (markers(o.posts)[0]?.text ?? '').endsWith('· Claude 과부하'));
+    ok(`과부하 표시 줄 — ${markers(o.posts)[0]?.text}`, (markers(o.posts)[0]?.text ?? '').includes('— Claude 서버가 붐빔'));
     // V3(2026-11-09) — 같은 막힘 구간 · 같은 엔진이면 첫 답에만 표시 줄. 엔진이나 구간이 바뀌면 다시 · 넘겨받음은 늘
     {
       dmf.resetMarked();
@@ -432,8 +432,8 @@ try {
     ok('완료한 쓰기', p.includes(`- 완료 · Bash · ${CMD1}`));
     ok('결과 모름은 먼저 확인', p.includes(`- 결과 모름 — 먼저 확인 · Bash · ${CMD2}`));
     const mk = markers(s.posts)[0]?.text ?? '';
-    ok(`넘겨받음 줄이 먼저 — ${mk}`, mk.split('\n')[0] === '↪ Claude 중단 — GPT 가 이어서 마무리(이미 한 것 2건)'
-      && mk.split('\n')[1]?.startsWith('↪ GPT(gpt-test-sol) 가 답함'));
+    ok(`넘겨받음 줄이 먼저 — ${mk}`, mk.split('\n')[0] === '↪ Claude 가 하다 멈춰서 GPT 가 이어서 마무리했어요(이미 한 것 2건)'
+      && mk.split('\n')[1]?.startsWith('↪ GPT 가 대신 답했어요'));
     eq('Claude 가 썼으면 캡처를 안 버린다(tasks.py 가 닫았다)', bridge.dropped, []);
     eq('결과 — Claude 쓰기 + GPT', [s.sink.outcome, s.sink.writeRan], ['ok', true]);
     // 엔진 안내의 GPT 이름 — 대응표에 칸이 없으면 이 차례가 실제로 부른 모델(2026-10-15 검토)
@@ -754,11 +754,11 @@ try {
     await n.check();
     st.recordOk('claude');
     await n.check();
-    ok(`Claude → GPT — ${posted[0]}`, /^🔁 Claude 사용량 소진\(풀림 .+\) — GPT\(gpt-T-astra\)로 이어 감$/.test(posted[0] ?? ''));
-    ok(`GPT → 모아 둠 — ${posted[1]}`, (posted[1] ?? '').startsWith('⏸ 모든 엔진 소진'));
+    ok(`Claude → GPT — ${posted[0]}`, /^🔁 Claude 한도라 이제부터 GPT 가 답해요\. .+에 풀려요\.$/.test(posted[0] ?? ''));
+    ok(`GPT → 모아 둠 — ${posted[1]}`, (posted[1] ?? '').startsWith('⏸ 지금은 모든 엔진이 막혀서'));
     ok(`모아 둠 → GPT 가 풀림: 「회복」이 아니라 지금 모양 — ${posted[2]}`,
-      /^🔁 Claude 사용량 소진\(풀림 .+\) — GPT\(gpt-T-astra\)로 이어 감$/.test(posted[2] ?? ''));
-    eq('Claude 회복', posted.slice(3), ['✅ Claude 회복']);
+      /^🔁 Claude 한도라 이제부터 GPT 가 답해요\. .+에 풀려요\.$/.test(posted[2] ?? ''));
+    eq('Claude 회복', posted.slice(3), ['✅ Claude 가 돌아왔어요.']);
     // Claude 가 막힌 채로 폴백을 켬(차례가 모아 둠 → GPT) — GPT 는 막힌 적이 없으니 「GPT 회복」이 아님
     {
       const f2 = path.join(TMP, 'notice-switch.json');
@@ -771,7 +771,7 @@ try {
       await n2.check();
       lad = ['claude', 'codex'];
       await n2.check();
-      ok(`폴백을 켜는 순간 — ${p2[1]}`, /^🔁 Claude 사용량 소진\(풀림 .+\) — GPT\(gpt-T-astra\)로 이어 감$/.test(p2[1] ?? ''));
+      ok(`폴백을 켜는 순간 — ${p2[1]}`, /^🔁 Claude 한도라 이제부터 GPT 가 답해요\. .+에 풀려요\.$/.test(p2[1] ?? ''));
       fs.rmSync(f2, { force: true });
     }
     // 폴백이 꺼져 있으면 안 붙은 GPT 를 「이어 갑니다」로 알리지 않는다
@@ -868,7 +868,7 @@ try {
     // 대화 차례 전체 — 도구 뒤 끊김을 넘김(D7)
     const s7 = await scenario({ claude: 'tool-then-more', before: () => writeDrill({ claude: 'usage-after-tool', expiresAt: nowSec() + 600 }) });
     ok('D7 — 넘겨줄 메모에 도구', (s7.codex[0]?.prompt ?? '').includes(`- 완료 · Bash · ${CMD1}`));
-    ok('D7 — 넘겨받음 줄', (markers(s7.posts)[0]?.text ?? '').startsWith('↪ Claude 중단 — GPT 가 이어서 마무리(이미 한 것 1건)'));
+    ok('D7 — 넘겨받음 줄', (markers(s7.posts)[0]?.text ?? '').startsWith('↪ Claude 가 하다 멈춰서 GPT 가 이어서 마무리했어요(이미 한 것 1건)'));
     // 대화 차례 전체 — 둘 다 막힘(D4)
     const s4 = await scenario({ claude: 'ok', hold: true,
       before: () => writeDrill({ claude: 'usage', codex: 'usage', expiresAt: nowSec() + 600 }) });
@@ -912,7 +912,7 @@ try {
       eq('API 칸 — 캡처 id 를 값으로 · 봇 세션 표시', [c.env?.WORK_ASSISTANT_CAPTURE, c.env?.CLAUDE_BOT_SESSION], ['cap-1', '1']);
       ok('API 칸 — 같은 규칙 파일(설정 출처 셋) · 슬랙 표면 안내', JSON.stringify(c.settingSources) === '["user","project","local"]'
         && String(c.systemPrompt?.append ?? '').includes('슬랙 DM'));
-      ok('API 칸 — 답과 표시 줄', allText(s.posts).includes('API 답') && allText(s.posts).includes('↪ Claude API(Sonnet) 가 답함'));
+      ok('API 칸 — 답과 표시 줄', allText(s.posts).includes('API 답') && allText(s.posts).includes('↪ Claude API 가 대신 답했어요'));
       eq('API 칸 — 맡은 엔진 · 엔진 상태(구독 Claude 막힘은 그대로)',
         [s.sink.engine, engineState.isBlocked('claude'), engineState.load().engines['claude-api'].lastOkAt !== null], ['claude-api', true, true]);
       eq('API 칸 — 쓰기가 없으면 캡처를 닫음', bridge.dropped.map((d) => d[0]), ['cap-1']);
@@ -952,7 +952,7 @@ try {
       s = await scenario({ claude: 'limited-after-write' });
       const p = apiCalls()[0]?.prompt ?? '';
       ok('쓰기 뒤 막힘 — API 칸 프롬프트에 이미 한 것', p.includes('이미 한 것') && p.includes(CMD1));
-      ok('쓰기 뒤 막힘 — 표시 줄이 넘겨받은 건수를 말함', allText(s.posts).includes('이어서 마무리(이미 한 것 2건)'));
+      ok('쓰기 뒤 막힘 — 표시 줄이 넘겨받은 건수를 말함', allText(s.posts).includes('이어서 마무리했어요(이미 한 것 2건)'));
 
       // 키가 거부됨(401) → 인증 막힘 · GPT · 다음 차례는 건너뜀
       apiScript = 'api-auth';

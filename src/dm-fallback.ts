@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ENGINES, engineState, type Block, type Engine, type EngineState, type EngineStateData } from './engine-state';
 import { isAgyRung } from './engine-ladder';
-import { formatKst } from './engine-notice';
+import { WHO, blockPhrase, formatKst } from './engine-notice';
 import { agyRungsOn } from './agy-turn';
 import { serviceLadder } from './model-ladder';
 import type { Drill } from './engine-drill';
@@ -64,12 +64,13 @@ const SHORT: Record<Engine, string> = {
   claude: 'Claude', 'claude-api': 'Claude API', codex: 'GPT', 'agy-claude': 'agy Claude', 'agy-gemini': 'Gemini',
 };
 
-/** 「Claude 사용량 소진(풀림 10/14(화) 16:10)」 — 왜 Claude 가 아닌가. */
+/**
+ * 「Claude 한도, 10/14(화) 16:10에 풀림」 — 왜 Claude 가 아닌가. 모델 번호와 「사용량 소진」 같은 운영 말은 안 쓴다
+ * (2026-11-30 실장 결정 「문구반영 — 전부」 · 엔진 안내와 같은 구 `blockPhrase`).
+ */
 export function claudeWhy(b: Block | null): string {
-  if (!b) return 'Claude 막힘';
-  if (b.kind === 'overload') return 'Claude 과부하';
-  const when = b.until === null ? '' : b.untilKnown ? `(풀림 ${formatKst(b.until)})` : `(다시 확인 ${formatKst(b.until)})`;
-  return `Claude ${b.kind === 'usage' ? '사용량 소진' : b.kind === 'auth' ? '인증 오류' : '응답 오류'}${when}`;
+  if (!b) return 'Claude 가 막힘';
+  return blockPhrase('Claude', b);
 }
 
 /**
@@ -97,10 +98,11 @@ export function resetMarked(): void { lastMarked = ''; }
  */
 export function markerLines(o: { model: string; block: Block | null; handover?: number }): string[] {
   const lines: string[] = [];
+  void o.model;   // 모델 번호는 표시 줄에 안 쓴다(배관 정보) — 장부에는 그대로 남는다
   if (o.handover !== undefined) {
-    lines.push(`↪ Claude 중단 — GPT 가 이어서 마무리(이미 한 것 ${o.handover}건)`);
+    lines.push(`↪ Claude 가 하다 멈춰서 GPT 가 이어서 마무리했어요(이미 한 것 ${o.handover}건)`);
   }
-  lines.push(`↪ GPT(${o.model}) 가 답함 · ${claudeWhy(o.block)}`);
+  lines.push(`↪ GPT 가 대신 답했어요 — ${claudeWhy(o.block)}`);
   return lines;
 }
 
@@ -108,18 +110,15 @@ export function markerLines(o: { model: string; block: Block | null; handover?: 
 export function claudeApiMarkerLines(o: { block: Block | null; handover?: number }): string[] {
   const lines: string[] = [];
   if (o.handover !== undefined) {
-    lines.push(`↪ Claude 중단 — Claude API(Sonnet)가 이어서 마무리(이미 한 것 ${o.handover}건)`);
+    lines.push(`↪ Claude 가 하다 멈춰서 Claude API 가 이어서 마무리했어요(이미 한 것 ${o.handover}건)`);
   }
-  lines.push(`↪ Claude API(Sonnet) 가 답함 · ${claudeWhy(o.block)}`);
+  lines.push(`↪ Claude API 가 대신 답했어요 — ${claudeWhy(o.block)}`);
   return lines;
 }
 
 /** GPT 는 막힘이 아니라 실패로 끝났을 수 있다 — 그때는 「응답 실패」. */
 function engineWhy(e: Engine, b: Block | null, nowSec: number): string {
-  if (!b || b.until === null || b.until <= nowSec) return `${SHORT[e]} 응답 실패`;
-  if (b.kind === 'overload') return `${SHORT[e]} 과부하`;
-  const when = b.untilKnown ? `(풀림 ${formatKst(b.until)})` : `(다시 확인 ${formatKst(b.until)})`;
-  return `${SHORT[e]} ${b.kind === 'usage' ? '사용량 소진' : b.kind === 'auth' ? '인증 오류' : '응답 오류'}${when}`;
+  return blockPhrase(WHO[e], b, nowSec);
 }
 
 /**
@@ -132,18 +131,29 @@ export function agyMarkerLines(o: {
   handover?: number;
 }): string[] {
   const lines: string[] = [];
+  // 표시 이름(`o.display`)은 모델 번호와 깊이가 든 이름이라 안 쓴다 — 집안 이름만(`displayFamily`)
+  const who = displayFamily(o.display);
   if (o.handover !== undefined) {
-    lines.push(`↪ 앞 엔진 중단 — ${o.display} 가 이어서 마무리(이미 한 것 ${o.handover}건)`);
+    lines.push(`↪ 앞 엔진이 하다 멈춰서 ${who} 가 이어서 마무리했어요(이미 한 것 ${o.handover}건)`);
   }
   const why = o.above.map((e) => (e === 'claude' ? claudeWhy(o.claudeBlock) : engineWhy(e, o.st.engines[e].blocked, o.nowSec)));
-  lines.push(`↪ ${o.display} 가 답함 · ${why.join(' · ')}`);
+  lines.push(`↪ ${who} 가 대신 답했어요 — ${why.join(', ')}`);
   return lines;
 }
 
+/** agy 표시 이름(집안 이름 + 판 번호 + 깊이)에서 집안 이름만 — 「Gemini」, 「Claude Sonnet」. 번호와 깊이를 뗀다. */
+export function displayFamily(display: string): string {
+  const s = display.replace(/^agy 의\s*/, '').replace(/\s*\([^)]*\)\s*$/, '');
+  const words = s.split(/\s+/).filter((w) => w && !/\d/.test(w) && !/^T\d*$/.test(w));
+  if (/claude/i.test(s)) return /sonnet/i.test(s) ? 'Claude Sonnet' : 'Claude';
+  if (/gemini/i.test(s)) return 'Gemini';
+  return words[0] || '다른 엔진';
+}
+
 /** Claude·GPT 가 돌아오면 이어서 처리할 몫이 남았다는 줄(`needs_full`). */
-export const NEEDS_FULL_LINE = '⏸ 이 부분은 Claude 나 GPT 가 회복되면 이어서 처리';
+export const NEEDS_FULL_LINE = '⏸ 이 부분은 Claude 나 GPT 가 돌아오면 이어서 할게요';
 /** agy 칸의 명령이 일부 안 됐다는 줄 — 실패 · 허용 목록 밖 · 앞이 실패해 안 돈 것이 있을 때(2026-10-15 검토). */
-export const INCOMPLETE_LINE = '⏸ 못 한 명령은 Claude 나 GPT 가 회복되면 이어서 처리';
+export const INCOMPLETE_LINE = '⏸ 못 한 일은 Claude 나 GPT 가 돌아오면 이어서 할게요';
 
 /** agy 칸이 안 돌린 명령을 보류 칸의 「안 함」 줄로 — 쓰기가 아니다(`write: false`). */
 export function notRunSteps(rung: string, summaries: readonly string[]): TurnStep[] {

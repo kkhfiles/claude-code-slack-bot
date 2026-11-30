@@ -1116,20 +1116,20 @@ export class ProcessMemoryWatchdog {
         elements: [
           {
             type: 'button',
-            text: { type: 'plain_text', text: '🔴 Kill' },
+            text: { type: 'plain_text', text: '🔴 종료' },
             style: 'danger',
             action_id: 'watchdog_kill',
             value: String(target.pid),
           },
           {
             type: 'button',
-            text: { type: 'plain_text', text: '⏸️ Ignore' },
+            text: { type: 'plain_text', text: '⏸️ 그대로 둠' },
             action_id: 'watchdog_ignore',
             value: String(target.pid),
           },
           {
             type: 'button',
-            text: { type: 'plain_text', text: '🚫 Exclude' },
+            text: { type: 'plain_text', text: '🚫 감시에서 빼기' },
             action_id: 'watchdog_exclude',
             value: String(target.pid),
           },

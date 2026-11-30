@@ -23,13 +23,6 @@ import { DM_LADDER_AGY } from './engine-ladder';
 export type Rung = Engine | 'none';
 const RUNGS: readonly Rung[] = [...ENGINES, 'none'];
 
-/** 안내 줄에 쓰는 짧은 이름 — 판 번호 없이. */
-const SHORT: Record<Engine, string> = {
-  claude: 'Claude', 'claude-api': 'Claude API', codex: 'GPT', 'agy-claude': 'agy Claude', 'agy-gemini': 'Gemini',
-};
-const KIND_PHRASE: Record<string, string> = {
-  usage: '사용량 소진', overload: '서버 과부하', auth: '인증 오류', unknown: '응답 오류',
-};
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 export interface ModelLabels {
@@ -120,24 +113,44 @@ function rank(r: Rung): number {
   return r === 'none' ? RUNGS.length : RUNGS.indexOf(r);
 }
 
-/** 「누구로 이어 가나」 부분. */
-function target(to: Engine, labels: ModelLabels): string {
-  switch (to) {
-    case 'claude': return 'Claude 로 이어 감';
-    case 'claude-api': return 'Claude API(Sonnet)로 이어 감';
-    case 'codex': return `${labels.codex ? `GPT(${labels.codex})` : 'GPT'}로 이어 감`;
-    case 'agy-claude': return `agy 의 ${labels.agyClaude || 'Claude'}로 이어 감 · 업무 조회, 등록, 수정만 가능`;
-    case 'agy-gemini': return `${labels.gemini || 'Gemini'}로 이어 감 · 답이 느림 · 업무 조회, 등록, 수정만 가능`;
-  }
+/**
+ * 「누가 답하나」 이름 — **모델 번호를 안 쓴다**(2026-11-30 실장 결정 「문구반영 — 전부」 · 모델 번호는 배관 정보).
+ * agy 칸도 「agy」라는 창구 이름 대신 모델 집안 이름만.
+ */
+export const WHO: Record<Engine, string> = {
+  claude: 'Claude', 'claude-api': 'Claude API', codex: 'GPT', 'agy-claude': 'Claude Sonnet', 'agy-gemini': 'Gemini',
+};
+
+/** agy 칸으로 내려갈 때 덧붙이는 말 — 할 수 있는 일이 좁고 지시문이 달라 답이 다를 수 있다(사용자 지적). */
+function targetTail(to: Engine): string {
+  if (to === 'agy-gemini') return ' 답이 느리고, 업무 보기와 적기만 할 수 있어요. 답이 평소와 다를 수 있어요.';
+  if (to === 'agy-claude') return ' 업무 보기와 적기만 할 수 있어요. 답이 평소와 다를 수 있어요.';
+  return '';
 }
 
-/** 막힌 엔진 하나를 말하는 부분 — 「Claude 사용량 소진(풀림 10/19(월) 10:00)」. */
-function blockedOne(st: EngineStateData, e: Engine, nowSec: number): string {
+/** 막힌 까닭을 이음말로 — 「한도라」, 「서버가 붐벼서」. */
+const KIND_BECAUSE: Record<string, string> = { usage: '한도라', overload: '서버가 붐벼서', auth: '로그인 문제로', unknown: '응답 오류로' };
+
+/**
+ * 막힌 엔진 하나를 짧은 구로(표시 줄과 상태 줄이 씀) — 「Claude 한도, 10/19(월) 10:00에 풀림」. 개조식 칸이라 끝을
+ * 명사형으로 둔다. 막힘이 없거나 지났으면 「답을 못 함」(막힘이 아니라 실패로 끝난 칸).
+ */
+export function blockPhrase(name: string, b: { kind: string; until: number | null; untilKnown?: boolean } | null,
+  nowSec?: number): string {
+  if (!b || (nowSec !== undefined && (b.until === null || b.until <= nowSec))) return `${name} 답을 못 함`;
+  const what = b.kind === 'usage' ? '한도' : b.kind === 'overload' ? '서버가 붐빔' : b.kind === 'auth' ? '로그인 문제' : '응답 오류';
+  const when = b.until === null ? '' : b.kind === 'usage' && b.untilKnown ? `, ${formatKst(b.until)}에 풀림`
+    : `, ${formatKst(b.until)}에 다시 봄`;
+  return `${name} ${what}${when}`;
+}
+
+/** 막힌 엔진 하나를 문장 앞부분으로 — 「Claude 한도라」 + 뒤에 붙일 때 문장. */
+function blockedOne(st: EngineStateData, e: Engine, nowSec: number): { because: string; when: string } {
   const b = activeBlock(st, e, nowSec);
-  if (!b) return `${SHORT[e]} 소진`;
+  if (!b) return { because: `${WHO[e]} 가 막혀서`, when: '' };
   const when = b.until === null ? ''
-    : b.kind === 'usage' && b.untilKnown ? `(풀림 ${formatKst(b.until)})` : `(다시 확인 ${formatKst(b.until)})`;
-  return `${SHORT[e]} ${KIND_PHRASE[b.kind] ?? '소진'}${when}`;
+    : b.kind === 'usage' && b.untilKnown ? ` ${formatKst(b.until)}에 풀려요.` : ` ${formatKst(b.until)}에 다시 볼게요.`;
+  return { because: `${WHO[e]} ${KIND_BECAUSE[b.kind] ?? '가 막혀서'}`, when };
 }
 
 /**
@@ -155,24 +168,26 @@ export function composeTransition(
     const next = ladder.map((e) => activeBlock(st, e, nowSec)?.until ?? null)
       .filter((u): u is number => u !== null)
       .sort((a, b) => a - b)[0];
-    const when = next !== undefined ? formatKst(next) : '시각 모름';
-    return `⏸ 모든 엔진 소진 — 받은 말은 모아 두었다가 가장 빠른 회복(${when}) 때 차례대로 처리`
-      + ' · 다시 보낼 필요 없음';
+    const when = next !== undefined ? `${formatKst(next)}에 풀리면` : '풀리는 대로';
+    return `⏸ 지금은 모든 엔진이 막혀서 받은 말씀은 모아 둘게요. ${when} 차례대로 처리해요. 다시 보내실 필요 없어요.`;
   }
-  if (rank(to) < rank(from) && to === 'claude') return '✅ Claude 회복';
+  if (rank(to) < rank(from) && to === 'claude') return '✅ Claude 가 돌아왔어요.';
   // Claude 가 아닌 칸으로 올라가면(모두 막힘 → GPT 가 풀림 · 폴백을 켬) 「회복」이라 하지 않고 지금 모양을
   // 그대로 말한다 — 폴백을 켜는 순간에는 GPT 가 막힌 적이 없는데 「✅ GPT 회복」이 나갔다(5단계 검토).
+  void labels;   // 모델 번호는 안내에 안 쓴다(위 `WHO`) — 인자는 부르는 쪽 모양을 지키려고 남김
   const above = ladder.slice(0, Math.max(0, ladder.indexOf(to)));
-  let what: string;
+  let because: string;
+  let when = '';
   if (above.length === 1) {
-    what = blockedOne(st, above[0], nowSec);
+    ({ because, when } = blockedOne(st, above[0], nowSec));
   } else {
+    const names = above.map((e) => WHO[e]);
     const allUsage = above.every((e) => activeBlock(st, e, nowSec)?.kind === 'usage');
-    what = `${above.map((e) => SHORT[e]).join('·')} ${above.length === 2 && allUsage ? '사용량 소진' : '소진'}`;
+    const list = names.length === 2 ? `${names[0]} 와 ${names[1]}` : names.join(', ');
+    because = `${list} 가 다 ${allUsage ? '한도라' : '막혀서'}`;
   }
   // agy 칸은 지시문이 Claude 세션과 달라 답이 다를 수 있다 — 모델이 같다고 단정하지 않는다(사용자 지적).
-  const tail = to === 'agy-claude' || to === 'agy-gemini' ? ' · 지시문이 달라 답이 다를 수 있음' : '';
-  return `🔁 ${what} — ${target(to, labels)}${tail}`;
+  return `🔁 ${because} 이제부터 ${WHO[to]} 가 답해요.${when}${targetTail(to)}`;
 }
 
 export interface EngineNoticeOptions {

@@ -66,7 +66,7 @@ import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
 import { SENA_PLAN, SENA_START, SENA_WRITING, senaStep } from './dm-progress';
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
-import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep,
+import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
   appendLedger, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
   ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark } from './dm-fallback';
 import { isStatusLine, singleMessage } from './single-message';
@@ -1438,7 +1438,7 @@ export class SlackHandler {
         }
       } catch (error) {
         this.logger.error('Manual briefing failed', error);
-        await say({ text: '❌ Briefing failed.', thread_ts: thread_ts || ts });
+        await say({ text: '❌ 브리핑을 못 만들었어요. 봇 로그를 볼게요.', thread_ts: thread_ts || ts });
       }
       return;
     }
@@ -1479,7 +1479,7 @@ export class SlackHandler {
         await say({ text: result, thread_ts: thread_ts || ts });
       } catch (error) {
         this.logger.error('Manual analysis failed', error);
-        await say({ text: `❌ Analysis failed: ${(error as Error).message}`, thread_ts: thread_ts || ts });
+        await say({ text: `❌ 분석을 못 돌렸어요 — ${(error as Error).message}`, thread_ts: thread_ts || ts });
       }
       return;
     }
@@ -2630,7 +2630,7 @@ export class SlackHandler {
       if (block) {
         if (!quiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId);
       } else {
-        await say({ text: t('error.generic', locale, { message: error.message || t('error.somethingWrong', locale) }), thread_ts: thread_ts || ts });
+        await say({ text: t('error.generic', locale), thread_ts: thread_ts || ts });
       }
 
       if (processedFiles.length > 0) {
@@ -2848,10 +2848,6 @@ export class SlackHandler {
       return;
     }
 
-    const promptPreview = prompt.length > 200
-      ? prompt.substring(0, 200) + '...'
-      : prompt;
-
     // 버튼은 「취소」 하나다. 계정 전환 · API 키 전환 버튼은 2026-10-14 사용자 결정으로 걷었다 —
     // 회복 시각에 드레인이 캡처를 다시 돌린다(보류 재실행).
     // **「자동 재실행」 버튼을 두지 않는다.** 큐가 회복 시각에 이미 묻는데 이 버튼도
@@ -2869,7 +2865,6 @@ export class SlackHandler {
       text: `⏳ ${head} ${eta}`,
       blocks: [
         { type: 'section', text: { type: 'mrkdwn', text: `⏳ ${head}\n${eta}` } },
-        { type: 'context', elements: [{ type: 'mrkdwn', text: t('rateLimit.prompt', locale, { prompt: promptPreview }) }] },
         { type: 'actions', elements: buttons },
       ],
     });
@@ -3264,7 +3259,7 @@ export class SlackHandler {
     const handle: TurnHandle = { interrupt: () => { stopped = true; proc?.interrupt(); } };
     this.activeProcesses.set(sessionKey, handle);
     patchInflight(sessionKey, { engine: 'claude-api', steps: [...a.claudeSteps], sessionId: a.sessionId });
-    a.status('↪ Claude API(Sonnet) 가 이어 받는 중');
+    a.status('Claude 가 막혀서 Claude API 가 이어서 하고 있어요');
     const stepLog = new StepLog();
     const timer = setTimeout(() => { failure = '시간 초과'; proc?.interrupt(); }, CLAUDE_API_TIMEOUT_MS);
     try {
@@ -3361,7 +3356,7 @@ export class SlackHandler {
     const handle: TurnHandle = { interrupt: () => { stopped = true; kill?.(); } };
     this.activeProcesses.set(sessionKey, handle);
     patchInflight(sessionKey, { engine: 'codex', steps: [...a.claudeSteps, CODEX_INFLIGHT_STEP], sessionId: a.sessionId });
-    a.status('↪ GPT 가 이어 받는 중');
+    a.status('Claude 가 막혀서 GPT 가 이어서 하고 있어요');
     try {
       const claudeWrites = a.claudeSteps.filter((s) => s.write).length;
       const context = event.replay ? (event.replayNote ?? '') : await this.getBotUserId()
@@ -3458,7 +3453,7 @@ export class SlackHandler {
     patchInflight(sessionKey, { engine: rung, steps: [...a.claudeSteps], sessionId: a.sessionId });
     const model = agyModel(rung);
     const display = agyDisplay(rung, model.label);
-    a.status(`↪ ${display} 가 이어 받는 중${rung === 'agy-gemini' ? '(답이 느림)' : ''}`);
+    a.status(`앞 엔진이 막혀서 ${displayFamily(display)} 가 이어서 하고 있어요${rung === 'agy-gemini' ? '(조금 느려요)' : ''}`);
     const fail = async (kind: string, detail?: string): Promise<FallbackResult> => {
       appendLedger({ channel, engine: rung, model: display, captureId, outcome: kind });
       const next = await a.nextAfter(rung);
@@ -4143,7 +4138,7 @@ export class SlackHandler {
           this.assistantScheduler?.updateConfig({ briefingTime: parsed.args });
           await say({ text: t('assistant.configUpdated', locale), thread_ts: threadTs });
         } else {
-          await say({ text: 'Usage: `-as briefing HH:MM`', thread_ts: threadTs });
+          await say({ text: '쓰는 법: `-as briefing HH:MM`', thread_ts: threadTs });
         }
         break;
       }
@@ -4153,12 +4148,12 @@ export class SlackHandler {
           this.assistantScheduler?.updateConfig({ reminderMinutes: minutes });
           await say({ text: t('assistant.configUpdated', locale), thread_ts: threadTs });
         } else {
-          await say({ text: 'Usage: `-as reminder <minutes>`', thread_ts: threadTs });
+          await say({ text: '쓰는 법: `-as reminder <분>`', thread_ts: threadTs });
         }
         break;
       }
       default:
-        await say({ text: 'Unknown subcommand. Use: `config`, `briefing`, `reminder`', thread_ts: threadTs });
+        await say({ text: '모르는 하위 명령이에요. `config`, `briefing`, `reminder` 중 하나를 써 주세요.', thread_ts: threadTs });
     }
   }
 
@@ -4648,14 +4643,14 @@ export class SlackHandler {
       await this.app.client.chat.postMessage({
         channel: r.channel,
         thread_ts: r.threadTs,
-        text: '⚠️ 봇 재시작으로 처리 중이던 요청 끊김 — 답 못 함, 다시 보내기 필요\n> ' + r.text,
+        text: '⚠️ 봇을 다시 띄우느라 아래 말씀에 답을 못 했어요. 다시 보내 주시면 이어서 할게요.\n> ' + r.text,
       }).catch(() => { });
     }
     for (const g of groups.values()) {
       await this.app.client.chat.postMessage({
         channel: g.channel,
         thread_ts: g.threadTs,
-        text: `⚠️ 재시작으로 끊긴 요청 ${g.n}건 — 자동으로 이어서 처리(다시 보낼 필요 없음)`,
+        text: `⚠️ 봇을 다시 띄우느라 끊긴 요청 ${g.n}건은 제가 이어서 할게요. 다시 보내실 필요 없어요.`,
       }).catch(() => { });
     }
   }

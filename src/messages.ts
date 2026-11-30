@@ -143,10 +143,10 @@ const messages: Record<string, Record<Locale, string>> = {
   'sessions.resumeHint': { en: '_Use `-resume <session-id>` to resume a session._', ko: '_`-resume <세션ID>` 로 재개 가능_' },
 
   // --- Rate limit ---
-  'rateLimit.reached': { en: '*Rate limit reached.*', ko: '*사용량 한도 도달*' },
-  'rateLimit.overloaded': { en: '*Claude servers are overloaded.*', ko: '*Claude 서버 과부하*' },
-  'rateLimit.retryEstimate': { en: 'Estimated retry: *{{time}}* ({{minutes}} min later)', ko: '예상 재시도 시간: *{{time}}* ({{minutes}}분 후)' },
-  'rateLimit.prompt': { en: '_Prompt: {{prompt}}_', ko: '_프롬프트: {{prompt}}_' },
+  // 세나 말투(2026-11-30 「문구반영 — 전부」) — 보낸 말을 되풀이해 보여 주던 「프롬프트」 줄은 뺐다
+  'rateLimit.reached': { en: 'Claude hit its usage limit, so I paused.', ko: '지금 Claude 한도라 잠깐 멈췄어요.' },
+  'rateLimit.overloaded': { en: 'Claude servers are busy, so I paused.', ko: 'Claude 서버가 붐벼서 잠깐 멈췄어요.' },
+  'rateLimit.retryEstimate': { en: "I'll pick it up at {{time}} ({{minutes}} min). No need to resend.", ko: '{{time}}({{minutes}}분 뒤)에 이어서 할게요. 다시 보내실 필요 없어요.' },
   'rateLimit.cancel': { en: 'Cancel', ko: '취소' },
 
   // --- Version ---
@@ -159,10 +159,11 @@ const messages: Record<string, Record<Locale, string>> = {
   'cmd.version.checkFailed': { en: '_Could not check for updates._', ko: '_업데이트 확인 실패_' },
 
   // OAuth token health (계정 전환 · API 키 명령은 2026-10-14 에 걷었다)
-  'account.tokenExpired': { en: '⚠️ *Token expired* for {{accounts}}. Log in again from the terminal: run `claude`, then `/login`.', ko: '⚠️ {{accounts}} *토큰 만료* — 터미널에서 다시 로그인 — `claude` 실행 후 `/login`' },
+  'account.tokenExpired': { en: '⚠️ The Claude login expired. Please open claude in a terminal on the PC and run /login.', ko: '⚠️ Claude 로그인이 풀렸어요. PC 터미널에서 claude 를 열고 /login 해 주세요.' },
 
   // --- Error ---
-  'error.generic': { en: 'Error: {{message}}', ko: '오류: {{message}}' },
+  // 오류 원문(대개 영어 SDK 글)은 로그에만 — 사람에게는 다시 보내 달라는 한 줄(2026-11-30 「문구반영 — 전부」)
+  'error.generic': { en: "I couldn't finish that answer. Please send it again.", ko: '답을 못 만들었어요 — 같은 말을 다시 보내 주세요.' },
   'error.somethingWrong': { en: 'Something went wrong', ko: '오류 발생' },
 
   // --- Welcome (channel join) ---

@@ -220,7 +220,7 @@ export class DaouLoginNotifier {
       }
 
       const when = localHHMM();
-      const head = `✅ 다우 로그인 됨 (${when}) · 쿠키 ${result.cookies ?? '?'}개`;
+      const head = `✅ 다우 로그인 됐어요(${when})`;
       await update(messageTs, `${head} · 밀린 적재 확인 중…`,
         this.plainBlocks(`${head} · 밀린 적재 확인 중…`));
       const sync = await this.runCatchUp();

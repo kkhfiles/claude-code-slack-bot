@@ -138,13 +138,13 @@ export class McpManager {
 
       if (type === 'stdio') {
         const stdioConfig = serverConfig as McpStdioServerConfig;
-        info += `  Command: \`${stdioConfig.command}\`\n`;
+        info += `  명령: \`${stdioConfig.command}\`\n`;
         if (stdioConfig.args && stdioConfig.args.length > 0) {
-          info += `  Args: \`${stdioConfig.args.join(' ')}\`\n`;
+          info += `  인자: \`${stdioConfig.args.join(' ')}\`\n`;
         }
       } else {
         const urlConfig = serverConfig as McpSSEServerConfig | McpHttpServerConfig;
-        info += `  URL: \`${urlConfig.url}\`\n`;
+        info += `  주소: \`${urlConfig.url}\`\n`;
       }
       info += '\n';
     }

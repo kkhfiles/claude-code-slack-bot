@@ -552,7 +552,7 @@ try {
       && body.includes('• 「보고서 초안」(TSK-5) 진행 로그 남김') && body.includes('*실행하지 않은 명령*') && body.includes('• delete TSK-5 — 허용 목록에 없는 명령'));
     ok('답에 JSON 이 없다', !/"op"|\{"/.test(body));
     const mk = markers(s.posts)[0]?.text ?? '';
-    ok(`표시 줄 — ${mk}`, /^↪ Gemini T Flash \(High\) 가 답함 · Claude 사용량 소진\(풀림 .+\) · GPT 사용량 소진\(풀림 .+\)$/.test(mk));
+    ok(`표시 줄 — ${mk}`, /^↪ Gemini 가 대신 답했어요 — Claude 한도, .+에 풀림, GPT 한도, .+에 풀림$/.test(mk));
     // 허용 목록 밖 명령이 넷 — **하나라도 안 됐으면 「됨」이 아니다**(2026-10-15 검토). 남은 몫을 「Claude·GPT 몫」으로
     // 모아 둔다(돈 둘은 완료 · 안 돈 넷은 안 함) · 캡처는 안 버린다(명령이 돌았다).
     eq('결과 — 안 된 명령이 있으면 「됨」이 아님(모아 둠) · Gemini', [s.sink.outcome, s.sink.engine, s.sink.writeRan],
@@ -561,10 +561,10 @@ try {
       [[], [['cap-1', 'partial', 'full']]]);
     eq('보류 칸 — 돈 둘은 완료 · 안 돈 넷은 안 함', (bridge.failed[0]?.[2]?.done_steps ?? []).map((l) => l.split(' · ')[0]),
       ['완료', '완료', '안 함', '안 함', '안 함', '안 함']);
-    ok('⏸ 못 한 명령 줄', body.includes('⏸ 못 한 명령은 Claude 나 GPT 가 회복되면 이어서 처리'));
+    ok('⏸ 못 한 명령 줄', body.includes('⏸ 못 한 일은 Claude 나 GPT 가 돌아오면 이어서 할게요'));
     eq('장부', ledgerRows().map((r) => [r.engine, r.outcome]), [['agy-gemini', 'hold']]);
     ok(`안내 — Claude·GPT 소진 → Gemini · 「같은 모델」 없음 — ${s.notices.at(-1)}`,
-      (s.notices.at(-1) ?? '').includes('Gemini T Flash (High)로 이어 감') && !s.notices.join('').includes('같은 모델'));
+      (s.notices.at(-1) ?? '').includes('이제부터 Gemini 가 답해요') && !s.notices.join('').includes('같은 모델'));
   }
 
   // ================================================================ ⑦-m 메일 후보 차례 — 봇이 본문을 붙이고 판정 기록을 셸 없이(2026-10-19)
@@ -622,7 +622,7 @@ try {
       [bridge.failed.map((f) => [f[0], f[1], f[2]?.needs]), (bridge.failed[0]?.[2]?.done_steps ?? []).map((l) => l.split(' · ')[0])],
       [[['cap-rp', 'partial', 'full']], ['완료', '실패', '안 함']]);
     const t = allText(s.posts);
-    ok('사람에게 실패 줄과 ⏸ 줄', t.includes('⚠️ 실패 — ') && t.includes('⏸ 못 한 명령은 Claude 나 GPT 가 회복되면'));
+    ok('사람에게 실패 줄과 ⏸ 줄', t.includes('⚠️ 실패 — ') && t.includes('⏸ 못 한 일은 Claude 나 GPT 가 돌아오면'));
     // **명령 하나가 끝나면 다음 명령 전에 기록한다** — 둘째 명령이 뜬 순간의 처리 중 기록에 첫 명령이 「완료」로 있어야
     // 재시작에 끊겨도 다음 엔진이 그것을 다시 하지 않는다.
     const at2 = JSON.parse(w[1]?.inflight || '{}');
@@ -637,7 +637,7 @@ try {
     eq('Gemini 다음 Sonnet', s.agy.map((c) => c.model), ['flash-high', 'sonnet-thinking']);
     ok('Gemini 막힘을 적음', engineState.isBlocked('agy-gemini'));
     const mk = markers(s.posts)[0]?.text ?? '';
-    ok(`표시 줄 — ${mk}`, /^↪ agy 의 Claude T Sonnet \(High\) 가 답함 · Claude .+ · GPT .+ · Gemini 사용량 소진\(다시 확인 .+\)$/.test(mk));
+    ok(`표시 줄 — ${mk}`, /^↪ Claude Sonnet 가 대신 답했어요 — Claude .+, GPT .+, Gemini 한도, .+에 다시 봄$/.test(mk));
     eq('쓰기가 없었으면 캡처를 닫음', bridge.dropped, [['cap-1', '대체 엔진이 답함']]);
     eq('결과 · 장부', [s.sink.engine, ledgerRows().map((r) => `${r.engine}:${r.outcome}`)], ['agy-claude', ['agy-gemini:usage', 'agy-claude:ok']]);
     s = await scenario({ replies: { 'sonnet-thinking': plan({ reply: '네', actions: [] }) },
@@ -667,13 +667,13 @@ try {
     eq(`① 차례 앞 — GPT 로 이어 감 한 줄 — ${s.notices[0]}`, [s.notices.length - s.turnNotices.length, (s.notices[0] ?? '').includes('GPT')], [1, true]);
     eq('① 차례 안 — 안내 한 줄(사이 칸 Gemini 줄 없음)', s.turnNotices.length, 1);
     ok(`① 그 한 줄은 실제로 답한 엔진 — ${s.turnNotices[0]}`,
-      /^🔁 Claude·GPT·Gemini 소진 — agy 의 Claude T Sonnet \(High\)로 이어 감/.test(s.turnNotices[0] ?? ''));
+      /^🔁 Claude, GPT, Gemini 가 다 한도라 이제부터 Claude Sonnet 가 답해요/.test(s.turnNotices[0] ?? ''));
 
     // ② 끝까지 다 막힘 — 켜짐
     s = await scenario({ watch: true, modes: { 'flash-high': 'quota', 'sonnet-thinking': 'quota' } });
     eq('② 켜짐 — 두 칸 다 부르고 모아 둠 · 실패 표시 limit · 결과는 막힘', [s.agy.length, bridge.failed.map((f) => f[1]), s.sink.outcome],
       [2, ['limit'], 'limited']);
-    eq('② 켜짐 — 차례 안의 안내는 ⏸ 하나', s.turnNotices.map((n) => n.slice(0, 10)), ['⏸ 모든 엔진 소진 —'.slice(0, 10)]);
+    eq('② 켜짐 — 차례 안의 안내는 ⏸ 하나', s.turnNotices.map((n) => n.slice(0, 10)), ['⏸ 지금은 모든 엔진이 막혀서'.slice(0, 10)]);
     ok('② 켜짐 — ⏳ 한도 안내 없음', !allText(s.posts).includes('⏳'));
     ok('② 켜짐 — 「취소」 버튼 없음', !cancelBtn(s.posts));
     eq('② 켜짐 — 상태 줄 끝은 「⏸ 모아 둠」(지우지 않음)', s.updates.at(-1), '⏸ *모아 둠*');
@@ -734,7 +734,7 @@ try {
     let s = await scenario({ replies: { 'flash-high': plan({ reply: '등록은 했습니다. 메일 확인은 나중에 하겠습니다.', needs_full: true,
       needs_full_reason: '메일을 읽어야 함', actions: [{ op: 'add', title: '메일 회신 확인', est: 1, soft: '2026-10-16' }] }) } });
     const t = allText(s.posts);
-    ok('⏸ 줄과 까닭', t.includes('⏸ 이 부분은 Claude 나 GPT 가 회복되면 이어서 처리 — 메일을 읽어야 함'));
+    ok('⏸ 줄과 까닭', t.includes('⏸ 이 부분은 Claude 나 GPT 가 돌아오면 이어서 할게요 — 메일을 읽어야 함'));
     eq('명령은 돌았다', writes().map((c) => c.argv.slice(0, 2)), [['add', '--title=메일 회신 확인']]);
     eq('실패 표시 partial + needs full', bridge.failed.map((f) => [f[1], f[2]?.needs, f[2]?.hold]), [['partial', 'full', 'v2']]);
     eq('결과는 막힘(드레인이 멈춤) · 엔진 Gemini', [s.sink.outcome, s.sink.engine], ['limited', 'agy-gemini']);
@@ -769,8 +769,8 @@ try {
     const p = s.agy[0]?.prompt ?? '';
     ok('넘겨줄 메모에 GPT 명령(완료)', p.includes('[앞 엔진(Claude·GPT)이') && p.includes('- 완료 · GPT 명령 · python -X utf8 bin/tasks.py log'));
     const mk = markers(s.posts)[0]?.text ?? '';
-    ok(`넘겨받음 줄 — ${mk}`, mk.startsWith('↪ 앞 엔진 중단 — Gemini T Flash (High) 가 이어서 마무리(이미 한 것 1건)'));
-    ok(`GPT 는 이 차례에 한도로 막힘 — ${mk}`, mk.includes('GPT 사용량 소진'));
+    ok(`넘겨받음 줄 — ${mk}`, mk.startsWith('↪ 앞 엔진이 하다 멈춰서 Gemini 가 이어서 마무리했어요(이미 한 것 1건)'));
+    ok(`GPT 는 이 차례에 한도로 막힘 — ${mk}`, mk.includes('GPT 한도'));
   }
 
   // ================================================================ ⑬ -stop 이 agy 차례를 끊는다

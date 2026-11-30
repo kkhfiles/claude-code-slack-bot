@@ -878,7 +878,7 @@ export function retryTaskName(schedule: string): string {
 const BRIEFING_RECOVER_UNTIL = '12:00';
 /** 브리핑이 한도로 못 나갔을 때의 한 줄 — 회복 타이머가 정오 전에 다시 돌린다(`recoverBriefingIfNeeded`). */
 const BRIEFING_LIMIT_NOTICE = '⏳ 브리핑 중 사용량 한도 — 정오 전에 풀리면 그때 다시 돌림';
-const BRIEFING_CATCHUP_LIMIT_NOTICE = '⏳ Catch-up 브리핑 중 rate limit 도달.';
+const BRIEFING_CATCHUP_LIMIT_NOTICE = '⏳ 늦게 만들던 브리핑이 Claude 한도에 걸려 멈췄어요.';
 
 /**
  * 브리핑 결과를 올려도 되나 — 한도면 `limited`, 오류 · 빈 글이면 `failed`. **오류 글을 브리핑으로
@@ -1109,7 +1109,7 @@ export class AssistantScheduler {
    */
   async runBriefing(): Promise<{ text: string; ok: boolean; servedBy?: Backend }> {
     if (!this.config?.briefing.enabled) {
-      return { text: 'Briefing is disabled in config.', ok: false };
+      return { text: '브리핑이 설정에서 꺼져 있어요.', ok: false };
     }
     const result = await this.executeBriefing();
     this.recordSessionCost('briefing', result);
@@ -1126,17 +1126,17 @@ export class AssistantScheduler {
 
   /** Manual trigger for -analyze command. Run single type or all default-schedule types. */
   async runAnalysisManual(type?: string): Promise<string> {
-    if (!this.config) return '⚠️ Config not loaded.';
+    if (!this.config) return '⚠️ 설정을 아직 못 읽었어요.';
     const enabledTypes = this.getEnabledAnalysisTypes();
-    if (enabledTypes.length === 0) return '⚠️ No analysis types enabled.';
+    if (enabledTypes.length === 0) return '⚠️ 켜진 분석 종류가 없어요.';
 
     if (type) {
       // Single type
       if (!this.config.analysis.types[type]) {
-        return `⚠️ Unknown analysis type: ${type}\nAvailable: ${enabledTypes.join(', ')}`;
+        return `⚠️ 「${type}」이라는 분석은 없어요.\n있는 것: ${enabledTypes.join(', ')}`;
       }
       if (!this.config.analysis.types[type].enabled) {
-        return `⚠️ Analysis type '${type}' is disabled.`;
+        return `⚠️ 「${type}」 분석은 꺼져 있어요.`;
       }
       // 수동 실행은 `manual` 회차 · 예정일은 오늘(한국 날짜) — `-analyze <종류>` 와 로컬 `POST /trigger` 가 이 길이다.
       const slot = kstDate(new Date());
@@ -1168,7 +1168,7 @@ export class AssistantScheduler {
     const defaultSchedule = this.config.analysis.schedule;
     const groups = this.groupTypesBySchedule();
     const defaultTypes = groups.get(defaultSchedule) || [];
-    if (defaultTypes.length === 0) return '⚠️ No types in default schedule.';
+    if (defaultTypes.length === 0) return '⚠️ 기본 일정에 든 분석이 없어요.';
 
     // 그룹 수동 실행도 `manual` 회차 · 예정일은 오늘 — 예약 회차와 섞이지 않게.
     await this.runAnalysisGroup(defaultSchedule, defaultTypes, { slot: kstDate(new Date()), trigger: 'manual' });
@@ -2748,7 +2748,7 @@ export class AssistantScheduler {
           await this.sendMessage(BRIEFING_LIMIT_NOTICE).catch(() => {});
         } else if (sent === 'failed') {
           this.logger.error('Briefing failed', { subtype: result.subtype, servedBy: result.servedBy });
-          await this.sendMessage('❌ Morning briefing failed. Check logs for details.').catch(() => {});
+          await this.sendMessage('❌ 아침 브리핑을 못 만들었어요. 봇 로그를 볼게요.').catch(() => {});
         } else {
           await this.postNasQueue();
         }
@@ -2759,7 +2759,7 @@ export class AssistantScheduler {
           await this.sendMessage(BRIEFING_LIMIT_NOTICE).catch(() => {});
         } else {
           this.logger.error('Briefing failed', error);
-          await this.sendMessage('❌ Morning briefing failed. Check logs for details.').catch(() => {});
+          await this.sendMessage('❌ 아침 브리핑을 못 만들었어요. 봇 로그를 볼게요.').catch(() => {});
         }
       } finally {
         this.briefingBusy = false;
