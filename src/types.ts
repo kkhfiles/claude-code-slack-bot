@@ -6,6 +6,9 @@ export interface ConversationSession {
   lastAssistantUuid?: string;
   isActive: boolean;
   lastActivity: Date;
+  /** DM 대화방 글을 이 시각까지 세션에 붙였다 — 「못 본 글」을 여기서부터 읽는다. 봇이 넘긴 차례(판, 서랍, 메일)는
+   *  못 본 글을 안 붙이므로 이 값을 안 민다. 디스크에 안 남김(재시작 뒤 첫 차례는 lastActivity 로 대신). */
+  unseenSince?: Date;
   workingDirectory?: string;
 }
 

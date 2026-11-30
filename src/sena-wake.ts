@@ -55,7 +55,13 @@ export function refsMetadata(stdout: string): { event_type: string; event_payloa
     .slice(0, 10)
     .map((r) => {
       const head = String(r.head ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
-      return `${head ? `「${head}」 → ` : ''}${r.ref.trim().slice(0, 200)}`;
+      // 번호 가운데서 자르지 않는다 — 넘치면 ` · ` 경계까지만(dm-context 의 줄 경계 자르기와 같은 뜻 · ic-20261123-1 재검토)
+      let ref = r.ref.trim();
+      if (ref.length > 200) {
+        const cut = ref.lastIndexOf(' · ', 200);
+        ref = cut > 0 ? ref.slice(0, cut) : ref.slice(0, 200);
+      }
+      return `${head ? `「${head}」 → ` : ''}${ref}`;
     });
   return lines.length ? { event_type: WAKE_REF_EVENT, event_payload: { refs: lines.join('\n') } } : undefined;
 }

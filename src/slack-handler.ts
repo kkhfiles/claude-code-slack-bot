@@ -1846,13 +1846,17 @@ export class SlackHandler {
     // 민 것이어도 붙인다 — 안 붙이면 그 차례가 세션 시각을 밀어 사람의 다음 차례도 그 글을 못 받는다.
     const served = isDM && !isNewSession ? ledgerServedSince(channel, session.lastActivity.getTime() / 1000) : 0;
     const attachUnseen = (isDM && !(event as any).pushed) || (isDM && served > 0 && !event.replay);
+    const unseenRead = attachUnseen && !planParsed && !resumeData;
+    // 읽는 시작점은 마지막으로 못 본 글을 붙인 시각 — 봇이 넘긴 차례가 lastActivity 를 밀어 그 사이 올라온 각성 DM(번호표)이
+    // 다음 사람 차례에 안 붙었다(11/23 20:37·20:41 서랍 차례 뒤 20:45 DM, work-assistant ic-20261123-1 재검토)
+    const unseenFrom = isNewSession ? undefined : (session!.unseenSince ?? session!.lastActivity);
     const unseenPending: Promise<string> =
-      (attachUnseen && !planParsed && !resumeData)
+      unseenRead
         ? this.getBotUserId().then((botUserId) => readUnseen(this.app.client as any, channel, {
             currentTs: ts,
             threadTs: thread_ts,
             isNewSession,
-            sinceSec: isNewSession ? undefined : session!.lastActivity.getTime() / 1000,
+            sinceSec: unseenFrom ? unseenFrom.getTime() / 1000 : undefined,
             botUserId,
             isPrivate: containsPrivate,
           })).catch(() => '')
@@ -2467,6 +2471,9 @@ export class SlackHandler {
       // Claude 를 건너뛰었거나 다른 엔진이 끝을 맡은 차례는 안 고친다 — Claude 세션이 못 본 이 차례의 글(대체
       // 엔진의 답)을 다음 차례가 「못 본 글」 · 장부 한 줄로 받는다. 고치면 그 창이 대체 답 뒤에서 시작한다.
       if (session && !claudeSkipped && !fallbackDone) {
+        // 못 본 글을 안 붙인 DM 차례는 읽는 시작점을 그대로 둔다(처음이면 이 차례 앞 시각으로 고정)
+        if (unseenRead || !isDM) session.unseenSince = undefined;
+        else if (!session.unseenSince) session.unseenSince = session.lastActivity;
         session.lastActivity = new Date();
         this.cliHandler.saveNow();
         tmark('세션 저장');
