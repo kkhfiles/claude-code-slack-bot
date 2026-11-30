@@ -98,7 +98,8 @@ ok('성공한 결과에서만 옮김',
   /subtype === 'success' && !resultEvent\.is_error && pendingAssistantUuid/.test(handler));
 const sdk = fs.readFileSync(path.join(ROOT, 'src', 'sdk-handler.ts'), 'utf-8');
 ok('지점을 준 차례에만 다시 띄우는 길을 붙임', /resumeSessionAt \? \(\) =>/.test(sdk)
-  && /new SdkProcess\(q, ac, 'claude', retry\)/.test(sdk));
+  // 뒤의 `() => engine` 은 「됐다」를 적을 열쇠(크레딧 차례는 claude-api · work-assistant ic-20261130-3)
+  && /new SdkProcess\(q, ac, 'claude', retry(, \(\) => engine)?\)/.test(sdk));
 
 // 같은 사고의 다른 고리 둘(2026-11-19) — 오류로 끝난 봇 차례가 조용히 사라지지 않게
 ok('봇이 넣은 차례(메일 · 판)가 Claude 오류로 끝나면 실패로 적음(드레인이 다시 돌림)',

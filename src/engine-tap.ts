@@ -27,14 +27,23 @@ export class ClaudeTap {
   /**
    * `engine` — 이 흐름이 어느 엔진의 것인가. 월 API 크레딧 세션(`claude-api`)은 같은 SDK 를 지나지만 구독 Claude 와
    * 막힘을 따로 센다 — 같은 열쇠에 적으면 API 세션이 된 것이 구독 Claude 의 막힘을 지운다.
+   * `ran` — 「됐다」와 사용률을 적을 열쇠(없으면 `engine`). 함수면 이벤트마다 묻는다 — 보통 차례는 크레딧 키로 떴다가 크레딧
+   * 오류로 구독으로 다시 뜰 수 있다(`sdk-handler.ts` runQuery). 크레딧으로 된 차례가 구독 칸의 막힘을 지우던 것(work-assistant
+   * ic-20261130-3)을 막으려고 갈랐다. 막힘은 `engine` 에 그대로 — 과부하처럼 두 길에 같이 걸리는 것을 구독 칸이 받아야 DM 이 넘긴다.
    */
-  constructor(private store: EngineState = engineState, private engine: Engine = 'claude') {}
+  constructor(private store: EngineState = engineState, private engine: Engine = 'claude',
+              private ran?: Engine | (() => Engine)) {}
+
+  private get okKey(): Engine {
+    const r = this.ran ?? this.engine;
+    return typeof r === 'function' ? r() : r;
+  }
 
   see(ev: any): void {
     try {
       if (ev?.type === 'rate_limit_event') {
         const v = classifyClaudeEvent(ev);
-        if (v.util) this.store.recordUtil(this.engine, v.util);
+        if (v.util) this.store.recordUtil(this.okKey, v.util);
         if (v.block && !this.blockedHere) {
           this.blockedHere = true;
           this.store.recordBlocked(this.engine, { ...v.block, why: `rate_limit_event ${JSON.stringify(ev.rate_limit_info ?? {})}` });
@@ -44,7 +53,7 @@ export class ClaudeTap {
       if (ev?.type !== 'result') return;
       if (ev.is_error !== true) {
         // ⚠️ 막힌 흐름의 결과는 「됐다」가 아니다 — 거절 이벤트 뒤에도 `subtype: success` 가 온다.
-        if (!this.blockedHere) this.store.recordOk(this.engine);
+        if (!this.blockedHere) this.store.recordOk(this.okKey);
         return;
       }
       if (this.blockedHere) return;

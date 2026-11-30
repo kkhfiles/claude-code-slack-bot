@@ -115,16 +115,17 @@ export class SdkProcess {
   /**
    * `engine` — 엔진 상태를 어느 열쇠에 적나. 월 API 크레딧 세션은 `claude-api`(`billing: 'api'`).
    * `retryFresh` — 이어 갈 지점(`resumeSessionAt`)을 Claude 가 못 찾으면 그 지점 없이 다시 띄우는 길(한 번만).
+   * `ran` — 「됐다」를 적을 열쇠(`ClaudeTap`). 보통 차례는 크레딧 키로 떴으면 `claude-api`, 구독으로 다시 뜨면 `claude`(runQuery).
    */
   constructor(q: Query, abortController: AbortController, private engine: Engine = 'claude',
-              private retryFresh?: () => { q: Query; ac: AbortController }) {
+              private retryFresh?: () => { q: Query; ac: AbortController }, private ran?: () => Engine) {
     this.query = q;
     this.abortController = abortController;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterableIterator<CliEvent> {
     // 엔진 상태를 적는 곳 — 내보내는 이벤트를 하나도 빼지 않고 본다(`engine-tap.ts`).
-    const tap = new ClaudeTap(engineState, this.engine);
+    const tap = new ClaudeTap(engineState, this.engine, this.ran);
     // **이어 갈 지점을 못 찾은 차례는 그 지점 없이 한 번 더 띄운다**(2026-11-19). 세션에 적힌 지점이 대화에서 빠진
     // 메시지(도구를 부르다 끊긴 것)면 Claude 는 「No message found with message.uuid」로 아무 글 없이 끝나고, 그 세션의
     // 다음 차례도 전부 같다. 아직 대화 글을 내보내지 않았을 때만 다시 한다 — 그때까지 오류 결과는 들고 있는다.
@@ -436,14 +437,21 @@ export class SdkHandler {
 
   runQuery(prompt: string, opts: SdkRunOptions): SdkProcess {
     // 크레딧으로 띄운 흐름 — 쓴 금액 · 크레딧 오류는 `credit-route.ts` 가 본다. 보통 길은 내보내기 전의 크레딧 오류를 구독으로 한 번 다시
-    const credited = (q: Query, b: { sdkOptions: any; abortController: AbortController; credit: CreditPick | null }): Query =>
-      creditStream(q, b.credit, {
+    // 엔진 상태 열쇠 — 장부가 키를 준 보통 차례는 `claude-api`, 구독이면 `claude`. 11/27 물길 `all` 뒤로 보통 차례가 크레딧으로
+    // 돌면서도 `claude`(구독) 칸에 「됐다」를 적어, 구독이 카드 한도로 멈춘 11/30 에도 그 칸이 12:25 성공으로 남았다
+    // (work-assistant ic-20261130-3). 크레딧 오류로 구독으로 다시 뜨면 그때부터 `claude`.
+    let engine: Engine = 'claude';
+    const credited = (q: Query, b: { sdkOptions: any; abortController: AbortController; credit: CreditPick | null }): Query => {
+      engine = b.credit ? 'claude-api' : 'claude';
+      return creditStream(q, b.credit, {
         signal: b.abortController.signal, resumed: !!(b.sdkOptions.resume || b.sdkOptions.continue), caller: callerOf(opts),
         retry: opts.billing === 'api' ? undefined : () => {
           const s = this.buildOptions(prompt, { ...opts, billing: 'subscription' });
+          engine = 'claude';
           return { q: SdkHandler.queryFn({ prompt, options: s.sdkOptions }), ac: s.abortController };
         },
       }) as Query;
+    };
     if (opts.billing === 'api') {
       const built = this.buildOptions(prompt, opts);
       return new SdkProcess(credited(SdkHandler.queryFn({ prompt, options: built.sdkOptions }), built), built.abortController, 'claude-api');
@@ -464,7 +472,7 @@ export class SdkHandler {
     } : undefined;
     const wrap = (q: Query, ac: AbortController): SdkProcess => (drill === 'usage-after-tool'
       ? new SdkProcess(afterFirstToolResult(q, () => ac.abort(), () => limitTail(sid)) as unknown as Query, ac)
-      : new SdkProcess(q, ac, 'claude', retry));
+      : new SdkProcess(q, ac, 'claude', retry, () => engine));
     const key = this.keyOf(built.sdkOptions);
 
     // **미리 띄운 것이 맞으면 그것을 쓴다.** 지문이 같은 자리만 본다 — 남의 옵션으로 뜬

@@ -14,6 +14,8 @@
  *   ⑤ 쓴 금액 → 키 이름과 함께 `credits record` · 이어 받은 세션은 늘어난 만큼만
  *   ⑥ 크레딧을 명시한 칸(`billing: 'api'`) → 다시 안 띄우고 키만 막음 · 엔진 `claude-api`
  *   ⑦ 진짜 파이썬 명령 + 임시 장부 — `pick` 의 한 줄을 읽음(물길 all → 키 · site → null)
+ *   ⑧ 엔진 상태 열쇠 — 키로 된 보통 차례는 `claude-api` 에 「됐다」, 구독 칸 `claude` 의 막힘을 안 지움 · 구독으로 다시 뜬 차례는
+ *      `claude`(work-assistant ic-20261130-3: 구독이 멈춘 날에도 그 칸이 크레딧 성공으로 지워졌다)
  *
  * **진짜 장부 · 진짜 키 · 외부 API 를 안 쓴다** — 장부 명령은 바꿔 끼우고(⑦만 임시 장부에 진짜 파이썬), SDK 는 가짜 흐름이다.
  */
@@ -34,11 +36,14 @@ const eq = (label, got, want) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) fails.push(`${label}\n    받음 ${JSON.stringify(got)}\n    기대 ${JSON.stringify(want)}`);
 };
 
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'check-credit-route-'));
+// 엔진 상태는 임시 파일에 — 안 옮기면 저장소 자리의 운영 파일(`.engine-state.json`)에 막힘과 성공을 적는다(⑧이 막힘을 적는다)
+process.env.ENGINE_STATE_FILE = path.join(TMP, 'engine-state.json');
+
 const cr = require(path.join(DIST, 'credit-route.js'));
 const { SdkHandler } = require(path.join(DIST, 'sdk-handler.js'));
 const { engineState } = require(path.join(DIST, 'engine-state.js'));
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'check-credit-route-'));
 const keyFile = path.join(TMP, 'key');
 // 가짜 키 — 소스에 키 모양 글자를 두지 않는다(공개 저장소 검사가 자격 증명으로 본다).
 const KEY = ['sk', 'ant', 'check', 'only', 'r'.repeat(40)].join('-');
@@ -119,6 +124,29 @@ try {
   await drain(h.runQuery('말', opts({ session: sess })));
   await drain(h.runQuery('말', opts({ session: sess })));
   eq('⑤ 이어 받은 세션 — 처음은 0 · 다음은 늘어난 0.5', records().map((r) => r.usd), [0.5]);
+
+  // ⑧ 엔진 상태 열쇠 — 사고 모양 그대로: 구독 칸이 막혀 있는데 크레딧 키로 된 보통 차례가 끝남 ---------------------
+  const subBlocked = () => engineState.recordBlocked('claude', { kind: 'auth', until: Math.floor(Date.now() / 1000) + 86400 });
+  const okAt = (e) => engineState.load().engines[e]?.lastOkAt ?? null;
+  reset(MAX, null);
+  subBlocked();
+  const apiBefore = okAt('claude-api');
+  scripts = [[init('e1'), say('답', 'e1'), ok_('답', 'e1', 0.1)]];
+  await drain(h.runQuery('말', opts()));
+  eq('⑧ 키로 된 차례 — 구독 칸의 막힘을 안 지움', engineState.isBlocked('claude'), true);
+  ok('⑧ 키로 된 차례 — claude-api 에 「됐다」', okAt('claude-api') !== null && okAt('claude-api') >= (apiBefore ?? 0));
+  // 크레딧 오류로 구독으로 다시 뜬 차례는 구독 칸의 것이다
+  reset(MAX, null);
+  subBlocked();
+  scripts = [[init('e2'), creditMsg('e2'), creditResult('e2')], [init('e3'), ok_('구독 답', 'e3', 0.1)]];
+  await drain(h.runQuery('말', opts()));
+  eq('⑧ 구독으로 다시 뜬 차례 — 구독 칸에 「됐다」(막힘이 걷힘)', engineState.isBlocked('claude'), false);
+  // 장부가 키를 안 준 차례는 그대로 구독 칸
+  reset(null, MAX);
+  subBlocked();
+  scripts = [[init('e4'), ok_('답', 'e4', 0)]];
+  await drain(h.runQuery('말', opts()));
+  eq('⑧ 구독 차례 — 구독 칸에 「됐다」', engineState.isBlocked('claude'), false);
 
   // ③ 내보내기 전 크레딧 오류 → 키 막고 같은 차례를 구독으로 ----------------------------------------------
   reset(MAX, null);
