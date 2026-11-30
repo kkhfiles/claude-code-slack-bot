@@ -37,6 +37,11 @@ const TOOLS: Record<string, string> = {
   Skill: '스킬 불러오는 중',
 };
 
+/** `stepLabel` 이 낼 수 있는 줄 전부 — DM 의 세나 말투 문구 표(`dm-progress.ts`)가 빠짐없이 덮는지 검사가 본다. */
+export function allStepLabels(): string[] {
+  return [...new Set([...COMMANDS.map(([, l]) => l), '명령 실행하는 중', '연결된 도구 쓰는 중', ...Object.values(TOOLS), '작업하는 중'])];
+}
+
 /** 도구 호출 하나를 단계 줄로. 모르는 도구는 「작업하는 중」. */
 export function stepLabel(name: string, input: unknown): string {
   if (name === 'Bash' || name === 'PowerShell') {

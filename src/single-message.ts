@@ -5,10 +5,11 @@
  * 모으는 쪽은 `slack-handler.ts` `singleSay` — 버튼이 든 글은 그 자리에서 따로 올리고 나머지는 마지막 글만 든다.
  */
 import { isQuietReply } from './dm-fallback';
+import { isSenaStatus } from './dm-progress';
 
-/** 진행 상태 한 줄(「🤔 *생각 중...*」) — 답이 아니다. 상태 줄은 `say` 로 처음 한 번 올라온다. */
+/** 진행 상태 한 줄(채널 「🤔 *생각 중...*」, DM 「잠깐만요, 볼게요」) — 답이 아니다. 상태 줄은 `say` 로 처음 한 번 올라온다. */
 export function isStatusLine(text: string): boolean {
-  return /^\S{1,4} \*[^*\n]+\*$/.test(text.trim());
+  return /^\S{1,4} \*[^*\n]+\*$/.test(text.trim()) || isSenaStatus(text);
 }
 
 /**

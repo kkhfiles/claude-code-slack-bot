@@ -63,6 +63,7 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
   type HeldFile, type HeldItem } from './hold-replay';
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
+import { SENA_PLAN, SENA_START, SENA_WRITING, senaStep } from './dm-progress';
 import { wantThreadHint } from './thread-hint';
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
@@ -1974,7 +1975,9 @@ export class SlackHandler {
         ? prefetchNote(text || '') : Promise.resolve('');
 
       const statusEmoji = isPlanMode ? '📝' : '🤔';
+      // DM 은 세나 말투 한 줄(이모지 · 굵게 없음, `dm-progress.ts`) — 채널은 그대로
       const statusText = isPlanMode ? t('status.planning', locale) : t('status.thinking', locale);
+      const statusLine = isDM ? (isPlanMode ? SENA_PLAN : SENA_START) : `${statusEmoji} ${statusText}`;
       // **보내 놓고 기다리지 않는다** (2026-08-31). 이 `ts` 를 처음 쓰는 곳은 스트림
       // 안(첫 도구 호출)이라 세션이 뜨는 3.7초 뒤다. 기다리면 슬랙 왕복 0.30초가
       // 그대로 차례 앞에 붙는다. **띄운 직후에 한 번 받아 둔다** — 거기서 기다리는
@@ -1983,7 +1986,7 @@ export class SlackHandler {
       // ⚠️ 실패하면 `statusMessageTs` 가 빈 채로 남는다. 쓰는 곳이 전부
       // `if (statusMessageTs)` 로 막혀 있어 조용히 건너뛴다 — 상태 한 줄 때문에
       // 차례를 죽이는 것보다 낫다(전에는 여기서 터지면 차례가 통째로 죽었다).
-      const statusSent = say({ text: `${statusEmoji} ${statusText}`, thread_ts: replyTs })
+      const statusSent = say({ text: statusLine, thread_ts: replyTs })
         .then((r) => { statusMessageTs = r?.ts; })
         .catch(() => { /* 상태 한 줄은 장식 */ });
       mark('생각중 표시');
@@ -2176,7 +2179,9 @@ export class SlackHandler {
             const toolName = streamEvent.content_block.name;
             toolUsageCounts.set(toolName, (toolUsageCounts.get(toolName) || 0) + 1);
             const toolEmoji = this.getToolReactionEmoji(toolName);
-            if (statusMessageTs) {
+            // 도구 이름 줄은 채널에서만 — DM 은 호출 내용이 다 온 뒤(아래 assistant 글) 세나 말투로 고쳐 쓴다.
+            // 여기서는 아직 명령이 안 와 무엇을 하는지(업무 판인지 메일인지) 못 가린다
+            if (!isDM && statusMessageTs) {
               const newStatusText = `${toolEmoji} ${t('status.usingTool', locale, { toolName })}`;
               if (newStatusText === lastStatusText) {
                 statusRepeatCount++;
@@ -2238,6 +2243,15 @@ export class SlackHandler {
           if (hasToolUse && drawerStep) {
             for (const part of contentParts as any[]) if (part.type === 'tool_use') drawerStep(stepLabel(part.name, part.input));
           }
+          // DM 진행 표시 — 마지막 도구 호출을 세나 말투 한 줄로. 같은 말이 이어지면 다시 고쳐 쓰지 않는다(횟수 없음)
+          if (hasToolUse && isDM && statusMessageTs) {
+            const last = [...contentParts].reverse().find((part: any) => part.type === 'tool_use') as any;
+            const line = senaStep(last.name, last.input);
+            if (line !== lastStatusText) {
+              lastStatusText = line;
+              this.queueStatus(sessionKey, channel, statusMessageTs, line);
+            }
+          }
           if (hasToolUse) {
             const todoTool = contentParts.find((part: any) =>
               part.type === 'tool_use' && part.name === 'TodoWrite'
@@ -2272,7 +2286,7 @@ export class SlackHandler {
               // Rate limits are reliably detected via rate_limit_event (line ~524) and result.is_error (line ~616).
               currentMessages.push(content);
               if (statusMessageTs) {
-                const newStatusText = `✍️ ${t('status.writing', locale)}`;
+                const newStatusText = isDM ? SENA_WRITING : `✍️ ${t('status.writing', locale)}`;
                 if (newStatusText !== lastStatusText) {
                   lastStatusText = newStatusText;
                   statusRepeatCount = 1;
