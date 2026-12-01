@@ -178,9 +178,11 @@ export function turnCost(session: string, cumulative: number, resumed: boolean):
 
 /**
  * 크레딧 소진 — 「Your credit balance is too low …」 · 「Credit balance too low · Add funds」 — 와 지출 한도
- * 「You have reached your specified API usage limits」. 키 거부 — 「Invalid API key」 · `authentication_error` · 401.
+ * 「You have reached your specified API usage limits」 · 「Your workspace is out of credits」. 키 거부 — 「Invalid API key」 ·
+ * `authentication_error` · 401. 파이썬 `credits.key_failure` 와 같은 답인지는 llm-playbook 공유 표본(`limit_samples.json` 의
+ * `credit_cases`)을 `check:limitsamples` 가 본다(2026-12-01 실장님 결정 크레딧오류판정 — 묶자마자 팀 소진 글을 여기서 못 잡던 것이 나옴).
  */
-const CREDIT_EXHAUSTED = /credit balance (?:is )?too low|specified API usage limits?\b/i;
+const CREDIT_EXHAUSTED = /credit balance (?:is )?too low|specified API usage limits?\b|out of credits/i;
 const KEY_REJECTED = /invalid (?:x-)?api[ -]key|authentication_error|failed to authenticate|\b401\b/i;
 /** SDK 가 대신 만든 API 오류 글의 머리 — 보통 글에 「401」이 나와도 안 잡히게 이 머리나 `error` 칸이 있을 때만 본다. */
 const API_ERROR_HEAD = /^\s*API Error: \d{3}\b/;

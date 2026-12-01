@@ -44,11 +44,19 @@ const { classifyClaudeErrorText, classifyCodexErrorText } = require(path.join(DI
 const { thrownClaudeBlock, currentClaudeBlock } = require(path.join(DIST, 'engine-tap.js'));
 const { EngineState } = require(path.join(DIST, 'engine-state.js'));
 const { classifyAgy } = require(path.join(DIST, 'agy-turn.js'));
+const { isCreditFailureText } = require(path.join(DIST, 'credit-route.js'));
 
 const data = JSON.parse(fs.readFileSync(SAMPLES, 'utf-8'));
 const NOW = data.now;
 const cases = Array.isArray(data.cases) ? data.cases : [];
 const fails = [];
+// 크레딧 키 실패 판정 — 파이썬 `credits.key_failure` 와 같은 표본(2026-12-01 실장님 결정 크레딧오류판정 「표본으로 묶음」)
+const creditCases = Array.isArray(data.credit_cases) ? data.credit_cases : [];
+if (!creditCases.length) fails.push('credit_cases 가 없습니다 — 크레딧 오류 판정은 안 본 것');
+for (const c of creditCases) {
+  const got = isCreditFailureText(c.text);
+  if (got !== c.credit_failure) fails.push(`[credit] ${c.note}\n    isCreditFailureText ${got} · 기대 ${c.credit_failure}`);
+}
 const fail = (c, what) => fails.push(`[${c.backend}] ${c.note}\n    ${what}`);
 
 /** 시료가 바라는 풀리는 시각 — `null` 이면 못 읽어야 한다. */
