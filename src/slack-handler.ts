@@ -57,7 +57,7 @@ import { readUnseen } from './dm-context';
 import type { SlackMsg } from './dm-context';
 import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
-import { LABEL_HOOKS, finishTurn, forgetHeld, noteText, wantGuard } from './internal-labels';
+import { LABEL_HOOKS, claimTurn, finishTurn, forgetHeld, newTurn, noteText, wantGuard } from './internal-labels';
 import { ReplyBuffer } from './interim-text';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
@@ -1896,6 +1896,8 @@ export class SlackHandler {
     // 내부 번호 점검(`internal-labels.ts`) — 이 차례에 거르나, 어느 세나 세션인가. `finally` 가 기록을 지운다
     let labelWant = false;
     let labelSid = '';
+    // 기록의 열쇠는 이 차례의 표 — 세션 번호를 열쇠로 쓰면 끊긴 앞 차례가 이 차례의 붙잡은 글을 올렸다(ic-20261123-4 재검토)
+    const labelTurn = newTurn();
     // DM 은 마지막 답만 — 도구 호출 앞의 중간 글(속생각)은 버린다(`interim-text.ts`, 사고 ic-20261127-2)
     const replyBuf = new ReplyBuffer();
     // **`try` 밖에 둔다** — 차례가 터졌을 때 `catch` 에서도 캡처에 표시를 남겨야
@@ -2046,7 +2048,9 @@ export class SlackHandler {
       const unseen = await unseenPending;
       mark('못 본 글');
       // 로그에는 글을 안 남긴다 — 몇 줄을 붙였는지만.
-      if (unseen) this.logger.info('세션이 못 본 대화방 글을 붙임', { lines: unseen.split('\n').filter((l) => l.startsWith('- ')).length });
+      // 번호표 줄 수도 남긴다 — 세나 알림의 번호표가 세션까지 닿는지 로그로 셀 길이 없었다(프롬프트 로그는 앞 300자뿐 · ic-20261123-1)
+      if (unseen) this.logger.info('세션이 못 본 대화방 글을 붙임', { lines: unseen.split('\n').filter((l) => l.startsWith('- ')).length,
+        refs: (unseen.match(/\[번호표 — /g) || []).length });
       // **Claude 가 막힌 동안 다른 엔진이 받은 것이 있으면 한 줄 알린다**(DM 폴백 · 위 `served`) — 내용은
       // 「못 본 대화방 글」이 싣는다. 세션이 마지막으로 돈 뒤의 장부만 세므로 돌아온 첫 차례에만 붙는다.
       // 다시 돌리는 차례면 그 메모(받은 시각 · 그 뒤의 글 · 이미 한 것)를 맨 앞에 — 보류 v2.
@@ -2099,6 +2103,8 @@ export class SlackHandler {
       // 세나 DM 답의 내부 번호 점검(`internal-labels.ts` · 사고 ic-20261123-4) — 훅은 DM 이면 늘 얹고(미리 띄우기 지문이
       // 차례마다 같게), 붙잡을지는 차례마다 정한다(사람이 친 말이고 번호를 묻는 말이 아닐 때)
       labelWant = wantGuard({ isDM, pushed: !!(event as any).pushed, drawer: !!event.drawer, userText: text || '' });
+      // 사람이 친 DM 이 이어 쓰는 세션이면 이 차례가 「지금 차례」 — 끊긴 앞 차례는 붙잡은 글을 안 올린다
+      if (isDM && !(event as any).pushed && session?.sessionId) claimTurn(session.sessionId, labelTurn);
       const sdkOpts: SdkRunOptions = {
         ...runOpts, env: sessionEnv, skills: 'all', effort: INTERACTIVE_EFFORT,
         appendSystemPrompt: stableNote,
@@ -2267,7 +2273,7 @@ export class SlackHandler {
             // 쥐고 있던 글 뒤에 도구 호출이 왔다 — 중간 글이라 버린다. 내부 번호 문이 붙잡은 것이면 거기서도 뺀다
             // (안 빼면 Stop 훅이 중간 글을 다시 쓰라고 돌려보내고, 못 풀면 차례 끝에 그대로 올린다)
             const dropped = replyBuf.tool();
-            for (const d of dropped) if (d.held) forgetHeld(labelSid, d.text);
+            for (const d of dropped) if (d.held) forgetHeld(labelTurn, d.text);
             if (dropped.length) this.logger.info('DM 중간 글을 올리지 않습니다', { n: dropped.length, chars: dropped.map((d) => d.text.length) });
           } else {
             const content = this.extractTextFromContent(contentParts);
@@ -2293,7 +2299,7 @@ export class SlackHandler {
               // 내부 번호가 든 세나 글은 올리지 않고 맡긴다 — Stop 훅이 같은 차례 안에서 풀어 다시 쓰게 한다.
               // `currentMessages` 에는 넣어 둔다 — 아래 결과 글(같은 글)이 다시 올리지 않게
               labelSid = assistantEvent.session_id || labelSid;
-              const decision = noteText(labelSid, content, labelWant, text || '');
+              const decision = noteText(labelSid, content, labelWant, text || '', labelTurn);
               // DM 은 바로 안 올리고 쥔다 — 뒤에 도구 호출이 오면 중간 글, 차례가 끝나면 답(`interim-text.ts`)
               if (isDM) replyBuf.text(content, decision === 'hold');
               else if (decision === 'post') await say({ text: this.formatMessage(content, false), thread_ts: replyTs });
@@ -2361,7 +2367,7 @@ export class SlackHandler {
           for (const t of replyBuf.flush()) await say({ text: this.formatMessage(t, false), thread_ts: replyTs });
           if (resultEvent.subtype === 'success' && resultEvent.result && !limited) {
             if (!currentMessages.includes(resultEvent.result)
-              && noteText(resultEvent.session_id || labelSid, resultEvent.result, labelWant, text || '') === 'post') {
+              && noteText(resultEvent.session_id || labelSid, resultEvent.result, labelWant, text || '', labelTurn) === 'post') {
               await say({ text: this.formatMessage(resultEvent.result, true), thread_ts: replyTs });
               tmark('마지막 글');
             }
@@ -2374,7 +2380,7 @@ export class SlackHandler {
       for (const t of replyBuf.flush()) await say({ text: this.formatMessage(t, false), thread_ts: replyTs });
       // 붙잡았는데 훅이 돌려보내지 못한 글은 그대로 올린다 — 답을 잃는 것보다 번호가 나가는 것이 낫다(`internal-labels.ts`)
       if (labelSid) {
-        const leftover = finishTurn(labelSid);
+        const leftover = finishTurn(labelTurn);
         if (leftover.length && !limitSeen) {
           this.logger.warn('내부 번호를 못 풀고 그대로 올립니다', { n: leftover.length });
           for (const t of leftover) await say({ text: this.formatMessage(t, true), thread_ts: replyTs });
@@ -2654,7 +2660,7 @@ export class SlackHandler {
       // 미룬 엔진 안내를 놓는다 — 터졌어도 여기서 놓고, 놓을 때 지금 모양을 한 줄로 낸다(사이 칸은 빠진다).
       releaseNotice?.();
       // 터진 차례의 내부 번호 기록을 지운다(끝까지 간 차례는 위 「스트림 닫힘」에서 이미 지웠다)
-      if (labelSid) finishTurn(labelSid);
+      finishTurn(labelTurn);
       this.activeProcesses.delete(sessionKey);
       { const m = readInflight(); delete m[sessionKey]; if (waitRec) delete m[waitRec]; writeInflight(m); }
       // **차례가 끝나면 캡처 가리킴을 비운다.** 안 비우면 다음 쓰기가 앞 차례의

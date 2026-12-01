@@ -118,6 +118,29 @@ delete process.env.LABEL_GUARD;
   eq('붙잡은 답을 돌려줌', L.finishTurn(sid), [INCIDENT.trim()]);
 }
 
+// 7-b. 겹친 차례(ic-20261123-4 재검토 · 11/27 08:00) — 사람이 새 DM 으로 앞 차례 A 를 끊었고(기다리지 않음), 새 차례 B 가
+//      같은 세션에서 번호 든 답을 붙잡은 뒤 A 가 먼저 끝났다. 예전에는 기록이 세션 하나라 A 의 차례 끝이 B 의 붙잡은 글을 그대로 올렸다
+{
+  const sid = 's-overlap';
+  const a = L.newTurn();
+  const b = L.newTurn();
+  ok('차례 표는 차례마다 다름', a !== b);
+  eq('A 가 번호 든 답을 붙잡음', L.noteText(sid, INCIDENT, true, USER, a), 'hold');
+  L.claimTurn(sid, b);                                   // 사람이 새 DM — B 가 지금 차례
+  eq('B 도 번호 든 답을 붙잡음', L.noteText(sid, '다른 답 q-1201-x-y 이에요', true, USER, b), 'hold');
+  eq('끊긴 A 의 차례 끝은 아무것도 안 올림', L.finishTurn(a), []);
+  const r = await stop(sid, '다른 답 q-1201-x-y 이에요');
+  eq('훅은 B 의 붙잡은 글을 돌려보냄', r.decision, 'block');
+  ok('돌려보내는 말에 A 의 글은 없음', !r.reason?.includes(INCIDENT));
+  eq('B 의 다시 쓴 답은 올림', L.noteText(sid, REWRITE, true, USER, b), 'post');
+  eq('B 의 차례 끝 남은 것 없음', L.finishTurn(b), []);
+  // 훅이 못 돈 B 는 붙잡은 글을 차례 끝에 그대로 받음(답을 잃지 않음 — 끊긴 것은 A 뿐)
+  const c = L.newTurn();
+  L.claimTurn(sid, c);
+  L.noteText(sid, INCIDENT, true, USER, c);
+  eq('지금 차례는 붙잡은 글을 돌려받음', L.finishTurn(c), [INCIDENT.trim()]);
+}
+
 // 8. 거르지 않는 차례는 번호가 있어도 올리고 훅도 그냥 둠
 {
   const sid = 's-off';

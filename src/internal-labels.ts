@@ -102,6 +102,7 @@ export function wantGuard(o: { isDM: boolean; pushed: boolean; drawer: boolean; 
 }
 
 interface Guard {
+  sessionId: string;
   question: string;
   held: string[];
   seen: Set<string>;
@@ -109,8 +110,28 @@ interface Guard {
   covered: Set<string> | null;
 }
 
+/**
+ * **기록은 차례마다 따로**(work-assistant ic-20261123-4 재검토, 11/30) — 예전에는 SDK 세션 번호 하나가 열쇠라, 사람이 새 DM 을
+ * 보내 앞 차례를 끊으면(`interrupt()` 만 하고 안 기다림) 두 차례가 한 기록을 나눠 썼다. 먼저 끝난 앞 차례의 `finishTurn` 이
+ * 새 차례가 붙잡은 글을 「못 풀고 그대로」 올렸다(11/27 08:00 봇 오류 로그 — 끊고 6초 뒤 붙잡고 1초 뒤 그대로 올림).
+ * 지금은 차례 표(`newTurn`)가 열쇠이고, 세션마다 「지금 차례」를 따로 든다. 훅은 지금 차례의 기록만 보고, 뒤 차례에 자리를
+ * 내준 차례는 끝날 때 붙잡은 글을 올리지 않는다 — 실장님이 이미 다음 말을 보냈고 그 답은 새 차례가 낸다.
+ */
 const guards = new Map<string, Guard>();
+const current = new Map<string, string>();
+let turnSeq = 0;
 const norm = (t: string) => (t || '').trim();
+
+/** 차례 하나의 표 — `handleMessage` 가 차례마다 하나 받는다. */
+export function newTurn(): string {
+  turnSeq += 1;
+  return `turn-${Date.now()}-${turnSeq}`;
+}
+
+/** 이어 쓰는 세션이면 차례가 시작할 때 「지금 차례」를 이 차례로 — 앞 차례가 아직 돌아도 훅과 차례 끝은 이 차례 것을 본다. */
+export function claimTurn(sessionId: string, turn: string): void {
+  if (sessionId && turn) current.set(sessionId, turn);
+}
 
 /** 훅이 봇이 마지막 글을 읽기를 기다리는 시간 */
 export const SEEN_WAIT_MS = 1500;
@@ -119,10 +140,11 @@ export const SEEN_WAIT_MS = 1500;
  * 봇이 읽은 세나 글 하나 — `'post'` 면 평소대로 올리고 `'hold'` 면 올리지 않는다.
  * `want` 가 거짓이면 늘 `'post'`(거르지 않는 차례).
  */
-export function noteText(sessionId: string, text: string, want: boolean, question = ''): 'post' | 'hold' {
+export function noteText(sessionId: string, text: string, want: boolean, question = '', turn = sessionId): 'post' | 'hold' {
   if (!want || !sessionId) return 'post';
-  let g = guards.get(sessionId);
-  if (!g) { g = { question, held: [], seen: new Set(), covered: null }; guards.set(sessionId, g); }
+  if (!current.has(sessionId)) current.set(sessionId, turn);
+  let g = guards.get(turn);
+  if (!g) { g = { sessionId, question, held: [], seen: new Set(), covered: null }; guards.set(turn, g); }
   const t = norm(text);
   g.seen.add(t);
   // 훅이 봇보다 먼저 읽고 돌려보낸 글이 뒤늦게 오면 올리지 않는다(머리말 「겨루기」)
@@ -136,19 +158,29 @@ export function noteText(sessionId: string, text: string, want: boolean, questio
 }
 
 /** 붙잡은 글이 중간 글이었다(뒤에 도구 호출이 옴, `interim-text.ts`) — 다시 쓰게 하지도, 차례 끝에 올리지도 않는다. */
-export function forgetHeld(sessionId: string, text: string): void {
-  const g = guards.get(sessionId);
+export function forgetHeld(turn: string, text: string): void {
+  const g = guards.get(turn);
   if (!g) return;
   const t = norm(text);
   g.held = g.held.filter((h) => h !== t);
 }
 
-/** 차례 끝 — 훅이 돌려보내지 못한 붙잡은 글(그대로 올릴 것)을 돌려주고 이 세션의 기록을 지운다. */
-export function finishTurn(sessionId: string): string[] {
-  const g = guards.get(sessionId);
-  guards.delete(sessionId);
+/**
+ * 차례 끝 — 훅이 돌려보내지 못한 붙잡은 글(그대로 올릴 것)을 돌려주고 이 차례의 기록을 지운다.
+ * 뒤 차례가 이미 「지금 차례」면 빈 목록 — 끊긴 차례의 붙잡은 글은 올리지 않는다(머리말).
+ */
+export function finishTurn(turn: string): string[] {
+  const g = guards.get(turn);
+  guards.delete(turn);
+  for (const [sid, t] of current) if (t === turn) current.delete(sid);
   if (!g) return [];
-  return g.held.filter((t) => !g.covered?.has(t));
+  const left = g.held.filter((t) => !g.covered?.has(t));
+  const now = current.get(g.sessionId);
+  if (now && now !== turn) {
+    if (left.length) logger.info('끊긴 차례의 붙잡은 답은 올리지 않습니다 — 뒤 차례가 답함', { n: left.length });
+    return [];
+  }
+  return left;
 }
 
 function rewriteReason(held: string[], labels: string[]): string {
@@ -170,7 +202,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function labelStopHook(input: any): Promise<Record<string, unknown>> {
   try {
     if (input?.hook_event_name !== 'Stop' || input?.stop_hook_active) return {};
-    const g = guards.get(input.session_id);
+    const turn = current.get(input.session_id);
+    const g = turn ? guards.get(turn) : undefined;
     if (!g || g.covered) return {};
     const last = norm(input.last_assistant_message ?? '');
     // 봇이 마지막 글을 아직 안 읽었으면 잠깐 기다린다(머리말 「겨루기」)

@@ -87,7 +87,7 @@ const src = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8')
 ok('배선: DM 글은 쥔다', /if \(isDM\) replyBuf\.text\(content, decision === 'hold'\)/.test(src));
 ok('배선: 채널만 바로 올린다', /else if \(decision === 'post'\) await say\(\{ text: this\.formatMessage\(content, false\)/.test(src));
 ok('배선: 도구 호출에 버린다', /const dropped = replyBuf\.tool\(\);/.test(src));
-ok('배선: 붙잡은 중간 글을 문에서 뺀다', /if \(d\.held\) forgetHeld\(labelSid, d\.text\)/.test(src));
+ok('배선: 붙잡은 중간 글을 문에서 뺀다', /if \(d\.held\) forgetHeld\(labelTurn, d\.text\)/.test(src));
 ok('배선: 결과와 스트림 끝 두 곳에서 올린다',
   (src.match(/for \(const t of replyBuf\.flush\(\)\) await say\(/g) ?? []).length === 2);
 // 터진 차례 — 마지막 답을 쥔 채 결과 전에 끊기면 catch 가 그 답을 올린다(재검토에서 찾음: 이 길이 없으면 답을 잃음)
