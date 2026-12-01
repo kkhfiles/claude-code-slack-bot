@@ -50,6 +50,7 @@ try {
     assert.equal(cwd, tmp);
     assert.equal(args[2], path.join(tmp, 'tools', 'publish_b2a_weekly_tests.py'));
     assert.ok(args.includes(slot));
+    assert.ok(!args.includes('--lab-evidence'));
     return { code: 0, stdout: JSON.stringify({ slot, status: 'published', commit: '1'.repeat(40) }) };
   };
   assert.equal(await helper.publishDiscoveryRound(slot, settings, publish), 'disabled');
@@ -58,6 +59,15 @@ try {
   assert.equal(launches, 1);
   assert.equal(await helper.publishDiscoveryRound(slot, enabled,
     async () => ({ code: 0, stdout: '{"status":"merged"}' })), 'failed');
+  const labEnabled = { ...enabled, publication: { ...enabled.publication, labEvidence: true } };
+  for (const [labStatus, expected] of [['published', 'published'], ['already-current', 'published'],
+    ['superseded', 'published'], ['failed', 'lab-failed'], [undefined, 'lab-failed']]) {
+    assert.equal(await helper.publishDiscoveryRound(slot, labEnabled, async (_file, args) => {
+      assert.ok(args.includes('--lab-evidence'));
+      return { code: 0, stdout: JSON.stringify({ slot, status: 'published', commit: '1'.repeat(40),
+        lab_status: labStatus }) };
+    }), expected);
+  }
 
   // Actual execFile bridge, using a tiny deterministic CLI in a temporary repo.
   const batch = path.join(tmp, 'mycelium', 'batch');
@@ -111,6 +121,14 @@ try {
     helper.gateDiscoveryReport = async () => { throw Error('other types must not call discovery gate'); };
     assert.equal((await scheduler.commitReportRun({ ...run, type: 'kg-regression' }, false, 'claude')).status, 'complete');
     assert.deepEqual(publications, [slot]);
+    const journal = [];
+    scheduler.appendAnalysisJournal = (schedule, event) => journal.push([schedule, event]);
+    helper.gateDiscoveryReport = async () => ({ ok: true, errors: [] });
+    helper.publishDiscoveryRound = async () => 'lab-failed';
+    assert.equal((await scheduler.commitReportRun(run, false, 'claude')).status, 'complete');
+    assert.deepEqual(journal.at(-1), ['saturday-00:00', {
+      kind: 'discovery-publication', slot, status: 'lab-failed',
+    }]);
   } finally {
     helper.gateDiscoveryReport = original;
     helper.publishDiscoveryRound = originalPublish;
