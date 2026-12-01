@@ -63,7 +63,7 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
   type HeldFile, type HeldItem } from './hold-replay';
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
-import { SENA_PLAN, SENA_START, SENA_WRITING, senaStep } from './dm-progress';
+import { isSenaWriting, senaLine, senaStep } from './dm-progress';
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
@@ -1985,9 +1985,9 @@ export class SlackHandler {
         ? prefetchNote(text || '') : Promise.resolve('');
 
       const statusEmoji = isPlanMode ? '📝' : '🤔';
-      // DM 은 세나 말투 한 줄(이모지 · 굵게 없음, `dm-progress.ts`) — 채널은 그대로
+      // DM 은 세나 말투 한 줄(이모지 · 굵게 없음, Tension 구간마다 여러 말에서 고름, `dm-progress.ts`) — 채널은 그대로
       const statusText = isPlanMode ? t('status.planning', locale) : t('status.thinking', locale);
-      const statusLine = isDM ? (isPlanMode ? SENA_PLAN : SENA_START) : `${statusEmoji} ${statusText}`;
+      const statusLine = isDM ? senaLine(isPlanMode ? 'plan' : 'start') : `${statusEmoji} ${statusText}`;
       // **보내 놓고 기다리지 않는다** (2026-08-31). 이 `ts` 를 처음 쓰는 곳은 스트림
       // 안(첫 도구 호출)이라 세션이 뜨는 3.7초 뒤다. 기다리면 슬랙 왕복 0.30초가
       // 그대로 차례 앞에 붙는다. **띄운 직후에 한 번 받아 둔다** — 거기서 기다리는
@@ -2288,7 +2288,7 @@ export class SlackHandler {
               // Rate limits are reliably detected via rate_limit_event (line ~524) and result.is_error (line ~616).
               currentMessages.push(content);
               if (statusMessageTs) {
-                const newStatusText = isDM ? SENA_WRITING : `✍️ ${t('status.writing', locale)}`;
+                const newStatusText = isDM ? (isSenaWriting(lastStatusText) ? lastStatusText : senaLine('writing')) : `✍️ ${t('status.writing', locale)}`;
                 if (newStatusText !== lastStatusText) {
                   lastStatusText = newStatusText;
                   statusRepeatCount = 1;

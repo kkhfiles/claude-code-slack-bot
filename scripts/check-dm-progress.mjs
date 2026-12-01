@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 const fails = [];
 const ok = (label, cond) => { if (!cond) fails.push(label); };
 
-const { senaStep, senaStatus, isSenaStatus, SENA_START, SENA_PLAN, SENA_WRITING } = await import('../dist/dm-progress.js');
+const { senaStep, senaStatus, isSenaStatus, isSenaWriting, senaLine, tensionBand, SENA_LINES } = await import('../dist/dm-progress.js');
 const { allStepLabels, stepLabel } = await import('../dist/drawer-progress.js');
 const { isStatusLine } = await import('../dist/single-message.js');
 
@@ -35,8 +35,35 @@ for (const l of labels) {
   ok(`「${l}」 → 「${s}」 해요체로 끝남`, /요$/.test(s ?? ''));
   ok(`「${s}」에 도구 이름 · 이모지 · 횟수 · 굵게 없음`, plain(s));
 }
-for (const s of [SENA_START, SENA_PLAN, SENA_WRITING]) ok(`「${s}」 꼴`, /요$/.test(s) && plain(s));
+const pooled = Object.values(SENA_LINES).flatMap((bands) => Object.values(bands).flat());
+for (const s of pooled) {
+  ok(`「${s}」 꼴`, /요$/.test(s) && plain(s));
+  ok(`「${s}」에 실장님 없음(실원 DM 에도 나감)`, !s.includes('실장님'));
+  ok(`「${s}」가 앞서 가지 않음`, !/거의 다|다 됐|다 찾았|직전/.test(s));
+}
 ok('모르는 도구도 한 줄', /요$/.test(senaStep('SomethingNew', {})));
+
+// ── 1-2. Tension 구간과 고르기 ───────────────────────────────────────────
+for (const [h, b] of [[0, 0], [12, 0], [13, 25], [37, 25], [38, 50], [64, 50], [65, 80], [89, 80], [90, 100], [100, 100]]) {
+  ok(`Tension ${h} → 구간 ${b}(받음 ${tensionBand(h)})`, tensionBand(h) === b);
+}
+for (const [kind, bands] of Object.entries(SENA_LINES)) {
+  const keys = Object.keys(bands).map(Number).sort((a, b) => a - b).join(',');
+  ok(`${kind} 구간 다섯(받음 ${keys})`, keys === '0,25,50,80,100');
+  for (const [band, lines] of Object.entries(bands)) {
+    ok(`${kind} ${band} 말 넷 이상 · 겹침 없음`, lines.length >= 4 && new Set(lines).size === lines.length);
+    // 고른 말이 그 구간 것이고, 바로 앞 세 번과 안 겹치고, 여러 말이 고루 나옴
+    const picks = Array.from({ length: 60 }, () => senaLine(kind, Number(band)));
+    ok(`${kind} ${band} 고른 말이 그 구간 것`, picks.every((s) => lines.includes(s)));
+    const near = Math.min(3, lines.length - 1);
+    ok(`${kind} ${band} 바로 앞 ${near}번과 안 겹침`, picks.every((s, i) => !picks.slice(Math.max(0, i - near), i).includes(s)));
+    ok(`${kind} ${band} 말이 고루 나옴`, new Set(picks).size === lines.length);
+  }
+}
+// 난수가 늘 0 이어도(가장 나쁜 쏠림) 바로 앞 말은 안 나옴
+const fixed = Array.from({ length: 10 }, () => senaLine('start', 50, () => 0));
+ok('난수가 쏠려도 이어서 같은 말 없음', fixed.every((s, i) => i === 0 || s !== fixed[i - 1]));
+ok('작성 줄 알아봄', SENA_LINES.writing[80].every(isSenaWriting) && !isSenaWriting(SENA_LINES.start[80][0]));
 
 // ── 2. 고르는 기준은 서랍과 같다 ─────────────────────────────────────────
 const bash = (command) => ['Bash', { command }];
@@ -55,7 +82,7 @@ for (const [[name, input], want] of cases) {
 }
 
 // ── 3. 상태 줄로 알아봄 ──────────────────────────────────────────────────
-for (const s of [SENA_START, SENA_PLAN, SENA_WRITING, ...labels.map(senaStatus)]) {
+for (const s of [...pooled, ...labels.map(senaStatus)]) {
   ok(`「${s}」를 상태 줄로 알아봄`, isStatusLine(s) && isSenaStatus(s));
 }
 ok('옛 상태 줄도 그대로 알아봄(채널)', isStatusLine('🤔 *생각 중...*'));
@@ -64,8 +91,8 @@ ok('세나 답은 상태 줄 아님', !isStatusLine('업무 판 보고 있어요
 // ── 4. 소스 배선 ─────────────────────────────────────────────────────────
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, '..', 'src', 'slack-handler.ts'), 'utf8');
-ok('DM 첫 상태 줄이 세나 말투', /isDM \? \(isPlanMode \? SENA_PLAN : SENA_START\)/.test(src));
-ok('DM 작성 줄이 세나 말투', /isDM \? SENA_WRITING/.test(src));
+ok('DM 첫 상태 줄이 세나 말투(Tension 구간에서 고름)', /isDM \? senaLine\(isPlanMode \? 'plan' : 'start'\)/.test(src));
+ok('DM 작성 줄이 세나 말투 · 이미 작성 줄이면 그대로', /isDM \? \(isSenaWriting\(lastStatusText\) \? lastStatusText : senaLine\('writing'\)\)/.test(src));
 ok('DM 도구 줄이 senaStep 으로 고쳐 씀', /if \(hasToolUse && isDM && statusMessageTs\)[\s\S]{0,400}senaStep\(/.test(src));
 const toolLine = src.indexOf("t('status.usingTool'");
 ok('도구 이름 줄은 채널에서만(!isDM)', toolLine > 0 && /if \(!isDM && statusMessageTs\)/.test(src.slice(toolLine - 400, toolLine)));
