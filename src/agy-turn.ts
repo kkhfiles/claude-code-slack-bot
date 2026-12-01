@@ -172,6 +172,7 @@ export function classifyAgy(r: { code: number; out: string; stderr: string; time
 
 export interface AgyCallOpts {
   rung: AgyRung;
+  model?: AgyModel;
   /** 앞에 `<system>` 으로 붙인다 — 백엔드의 `--system` 과 같은 모양(긴 글을 인자로 안 넘긴다). */
   system?: string;
   timeoutMs?: number;
@@ -227,7 +228,7 @@ function runBackend(argv: string[], o: { timeoutMs: number; env?: Record<string,
 export async function agyCall(prompt: string, opts: AgyCallOpts): Promise<AgyCallResult> {
   const t0 = Date.now();
   const store = opts.store ?? engineState;
-  const model = agyModel(opts.rung, opts.modelsFile);
+  const model = opts.model ?? agyModel(opts.rung, opts.modelsFile);
   const done = (kind: AgyKind, text = '', detail?: string): AgyCallResult =>
     ({ kind, text, rung: opts.rung, model, ms: Date.now() - t0, ...(detail ? { detail } : {}) });
   // 엔진 연습 — 안 띄우고 막힌 모양만. 사용량 소진은 진짜처럼 엔진 상태에 적는다.
@@ -338,15 +339,16 @@ export async function agyTurn(prompt: string, opts: AgyCallOpts): Promise<AgyTur
  * 건너뜀). 답 글을 돌려준다 · 못 하면 `null`. 부르는 쪽이 켜는 문(`agyRungsOn`)을 본다.
  */
 export async function agyText(label: string, prompt: string, opts: {
-  system?: string; store?: EngineState; drillScope?: DrillScope; modelsFile?: string;
+  system?: string; store?: EngineState; drillScope?: DrillScope; modelsFile?: string; model?: AgyModel;
 } = {}): Promise<{ text: string; rung: AgyRung; model: AgyModel } | null> {
   const store = opts.store ?? engineState;
   for (const rung of agyRungOrder(opts.modelsFile)) {
+    if (opts.model && rung !== 'agy-gemini') continue;
     if (agyRungBlocked(rung, store)) {
       logger.info(`${label} — ${rung} 건너뜀(막힘)`);
       continue;
     }
-    const r = await agyCall(prompt, { rung, system: opts.system, store, drillScope: opts.drillScope, modelsFile: opts.modelsFile });
+    const r = await agyCall(prompt, { ...opts, rung, store });
     if (r.kind === 'ok' && r.text.trim()) return { text: r.text.trim(), rung, model: r.model };
     logger.warn(`${label} — ${rung} 못 함(${r.kind}${r.detail ? ` · ${r.detail}` : ''})`);
   }

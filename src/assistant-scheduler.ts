@@ -40,7 +40,7 @@ import { boardLabel, boardPushAuthBroken, boardPushTarget, boardQueueEnabled, dr
 import { BoardPush } from './board-push';
 import type { ContactItem, QueueItem } from './board-queue';
 import { config } from './config';
-import { ladderEventLines, ladderTable, ladderText, sameTier, serviceCodex } from './model-ladder';
+import { ladderEventLines, ladderTable, ladderText, sameTier, serviceAgy, serviceCodex } from './model-ladder';
 import { ISSUE_HEAD, issueSourceLabel, summarizeIssues } from './issue-summary';
 import { ActionPipeline, parseWindow, reportLogAvailable, reportLogState, runReportLog } from './action-pipeline';
 import type { ThreadApi } from './action-pipeline';
@@ -3402,7 +3402,8 @@ export class AssistantScheduler {
     const primary = opts.model || config.defaultModel;
     const toolFree = Array.isArray(opts.tools) && opts.tools.length === 0;
     // 6단계 — codex 뒤에 agy 두 칸을 받는 일(켜는 문 `DM_FALLBACK_AGY=on` · `SpawnOpts.agyRung`).
-    const agyKind = agyRungsOn() ? opts.agyRung : undefined;
+    const agyProfile = serviceAgy(primary, opts.effort);
+    const agyKind = agyRungsOn() ? opts.agyRung ?? (toolFree && agyProfile ? 'text' : undefined) : undefined;
     let said = '';
     let via = '';
     let servedBy: Backend = 'codex';
@@ -3426,7 +3427,7 @@ export class AssistantScheduler {
         // codex 칸의 깊이는 1차의 것(서비스 폴백 대응표 · 표의 깊이가 아니다).
         effort: opts.effort,
         subscriptionOnly: !!subscriptionStop,
-        ...(agyKind ? { vendors: ['codex'] } : {}),
+        ...(agyKind || agyProfile ? { vendors: ['codex'] } : {}),
       });
       if (got) {
         said = got.text;
@@ -3515,8 +3516,9 @@ export class AssistantScheduler {
                              opts: SpawnOpts): Promise<{ text: string; via: string } | null> {
     try {
       const system = opts.systemPrompt ?? opts.appendSystemPrompt;
+      const model = serviceAgy(opts.model || config.defaultModel, opts.effort);
       if (kind === 'text') {
-        const a = await agyText(label, prompt, { system });
+        const a = await agyText(label, prompt, { system, model });
         return a ? { text: a.text, via: `agy ${a.model.label || a.model.alias}` } : null;
       }
       const root = workAssistantRoot();
@@ -3527,7 +3529,7 @@ export class AssistantScheduler {
           this.logger.warn(`${label} — agy 칸 재료(tasks.py brief)를 못 읽어 건너뜀`);
           return null;
         }
-        const a = await agyText(label, `${AGY_BRIEF_NOTE}\n\n${prompt}\n\n[재료 — tasks.py brief 출력]\n${brief.stdout.trim()}`, { system });
+        const a = await agyText(label, `${AGY_BRIEF_NOTE}\n\n${prompt}\n\n[재료 — tasks.py brief 출력]\n${brief.stdout.trim()}`, { system, model });
         return a ? { text: a.text, via: `agy ${a.model.label || a.model.alias}` } : null;
       }
       // focus — 한 줄을 받아 봇이 쓴다. 쓰는 길은 DM 칸과 같은 허용 목록 문 · 셸 없이.
@@ -3537,7 +3539,7 @@ export class AssistantScheduler {
         this.logger.warn(`${label} — agy 칸 재료(tasks.py json --slim)를 못 읽어 건너뜀`);
         return null;
       }
-      const a = await agyText(label, `${prompt}\n\n${AGY_FOCUS_NOTE}\n\n[재료 — tasks.py json --slim 출력]\n${slim.stdout.trim()}`, { system });
+      const a = await agyText(label, `${prompt}\n\n${AGY_FOCUS_NOTE}\n\n[재료 — tasks.py json --slim 출력]\n${slim.stdout.trim()}`, { system, model });
       const got = a ? parseFocusReply(a.text) : null;
       if (!a || !got) {
         if (a) this.logger.warn(`${label} — agy 답이 한 줄(JSON)이 아님`);

@@ -71,7 +71,7 @@ import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_L
   ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark } from './dm-fallback';
 import { isStatusLine, singleMessage } from './single-message';
 import { codexQuota } from './codex-quota';
-import { sameTier, serviceCodex } from './model-ladder';
+import { sameTier, serviceAgy, serviceCodex } from './model-ladder';
 import { readDrill } from './engine-drill';
 import { waitForFreshToken } from './token-wait';
 import { agyDisplay, agyModel, agyRungsOn, agyTurn, type AgyRung } from './agy-turn';
@@ -101,6 +101,11 @@ import {
  * 2~3/6 에 20~26초). 표와 해석은 work-assistant `docs/design.md`.
  */
 const INTERACTIVE_EFFORT = 'low' as const;
+
+function dmLadderFor(model: string | undefined): readonly Engine[] {
+  const ladder = dmLadder();
+  return serviceAgy(model, INTERACTIVE_EFFORT) ? ladder.filter((step) => step !== 'agy-claude') : ladder;
+}
 
 /**
  * 월 API 크레딧 칸(`claude-api`) 한 차례의 지출 상한 · 시간 상한(2026-10-21 사용자 확인). 상한은 호출이 끝난 뒤에
@@ -1934,6 +1939,7 @@ export class SlackHandler {
       cwdIsWorkAssistant: this.isWorkAssistantDir(workingDirectory),
     });
     const subscriptionStop = fbBase ? claudeSubscriptionStop() : null;
+    const ladder = dmLadderFor(channelModel);
     /** 띄우기 전에 Claude 를 건너뛰었나(엔진 상태가 막혔다고 함) — 그러면 아래 스트림이 비어 있다. */
     let claudeSkipped = false;
     /** 이 차례의 손잡이 — 터졌을 때(`catch`) 사람이 끊은 것인지 가른다. */
@@ -2114,7 +2120,7 @@ export class SlackHandler {
       // 다음 칸(GPT)이 비었으면 스트림 뒤에서 그리로 넘기고, 다 막혔으면 예전 한도 길로 모아 둔다.
       let pick: LadderPick = 'claude';
       if (fbBase && (subscriptionStop || engineState.isBlocked('claude'))) {
-        pick = pickEngine(await pickInput(), dmLadder());
+        pick = pickEngine(await pickInput(), ladder);
         claudeSkipped = pick !== 'claude';
         if (claudeSkipped) this.logger.warn('Claude 가 막혀 있어 띄우지 않습니다(DM 폴백)', { next: pick });
       }
@@ -2395,7 +2401,6 @@ export class SlackHandler {
       const claudeLimited = !!(rateLimitInfo || rateLimitMessageText || limitSeen);
       if ((claudeSkipped || claudeLimited) && fbBase && !claudeStopped) {
         const claudeBlock = subscriptionStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
-        const ladder = dmLadder();
         if (!claudeSkipped) {
           pick = pickEngine(await pickInput({
             claudeOutcome: claudeBlock.kind === 'overload' ? 'overload' : 'limited', writeRan: stepLog.writeRan,
@@ -3070,7 +3075,7 @@ export class SlackHandler {
       origin: target.channel.startsWith('D') ? 'replay' : 'channel', planMode: false, resumeCmd: false,
       hasFiles: !!it.files?.length, needsFull: it.needs === 'full',
       cwdIsWorkAssistant: this.isWorkAssistantDir(cwd), blocked: b,
-    }, dmLadder());
+    }, dmLadderFor(this.channelModels.get(target.channel) || config.defaultModel));
     return pick === 'hold' || pick === 'claude';
   }
 
@@ -3234,7 +3239,8 @@ export class SlackHandler {
       this.channelModels.get(config.assistant.dmChannel) || config.defaultModel);
     const base = loadModelLabels(undefined, primary, INTERACTIVE_EFFORT);
     const codex = serviceCodex(primary, INTERACTIVE_EFFORT)?.model ?? this.lastCodexModel ?? base.codex;
-    return { ...base, codex };
+    const gemini = serviceAgy(primary, INTERACTIVE_EFFORT)?.label ?? base.gemini;
+    return { ...base, codex, gemini };
   }
 
   /** 이 작업 디렉터리가 업무 비서 뿌리인가 — 대체 엔진의 규칙 · 쓰기 범위가 거기에 맞춰져 있다. */
@@ -3467,7 +3473,7 @@ export class SlackHandler {
     this.activeProcesses.set(sessionKey, handle);
     // agy 를 부르는 동안은 아무것도 안 쓴다 — 명령을 띄우기 직전에만 「결과 모름」 자리표를 붙인다.
     patchInflight(sessionKey, { engine: rung, steps: [...a.claudeSteps], sessionId: a.sessionId });
-    const model = agyModel(rung);
+    const model = (rung === 'agy-gemini' ? serviceAgy(a.claudeModel, INTERACTIVE_EFFORT) : undefined) ?? agyModel(rung);
     const display = agyDisplay(rung, model.label);
     a.status(`앞 엔진이 막혀서 ${displayFamily(display)} 가 이어서 하고 있어요${rung === 'agy-gemini' ? '(조금 느려요)' : ''}`);
     const fail = async (kind: string, detail?: string): Promise<FallbackResult> => {
@@ -3503,7 +3509,7 @@ export class SlackHandler {
       });
       this.logger.warn(`DM 폴백 — ${rung} 가 이어 받습니다`, { model: model.alias, priorWrites, origin: event.replay ? 'replay' : 'dm' });
       const r = await agyTurn(prompt, {
-        rung, system: [personaNote(workAssistantRoot(), undefined, 'output'), AGY_DM_RULES].filter(Boolean).join('\n\n'),
+        rung, model, system: [personaNote(workAssistantRoot(), undefined, 'output'), AGY_DM_RULES].filter(Boolean).join('\n\n'),
         drillScope: 'interactive', env: fallbackEnv(captureId),
         onSpawn: (k) => { kill = k; if (stopped) k(); },
       });

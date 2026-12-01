@@ -43,6 +43,7 @@ export interface ServiceTable {
   /** 모델마다 별칭 하나(옛 모양) 또는 깊이마다 「별칭-깊이」. */
   codex: Record<string, string | Record<string, string>>;
   agy: string[];
+  agyByEffort: Record<string, Record<string, string>>;
   codexIds: Record<string, string>;
   /** 별칭마다 받는 깊이 — 낮은 것부터. */
   codexEfforts: Record<string, string[]>;
@@ -55,16 +56,30 @@ export interface ServiceTable {
   agyLabels: Record<string, string>;
 }
 
-let serviceCache: { file: string; mtimeMs: number; table: ServiceTable | null } | null = null;
+let serviceCache: { key: string; table: ServiceTable | null } | null = null;
 let serviceWarned = false;
 
+function record(value: unknown): value is Record<string, any> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function mergeModels(base: Record<string, any>, local: Record<string, any>): Record<string, any> {
+  const cells = Object.entries(local).filter(([key]) => !key.startsWith('_')).map(([key, value]) => [key,
+    record(base[key]) && record(value) ? mergeModels(base[key], value) : value]);
+  return { ...base, ...Object.fromEntries(cells) };
+}
+
 export function serviceFallbackTable(file: string = modelsFile()): ServiceTable | null {
-  let mtimeMs = -1;
-  try { mtimeMs = fs.statSync(file).mtimeMs; } catch { /* 없다 */ }
-  if (serviceCache && serviceCache.file === file && serviceCache.mtimeMs === mtimeMs) return serviceCache.table;
+  const local = process.env.LLM_PLAYBOOK_CONFIG || (file === modelsFile() && !process.env.LLM_PLAYBOOK_MODELS
+    ? path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'llm-playbook', 'config.json') : '');
+  const stats = (p: string) => { try { const s = fs.statSync(p); return [s.mtimeMs, s.size]; } catch { return []; } };
+  const key = JSON.stringify([file, stats(file), local, stats(local)]);
+  if (serviceCache?.key === key) return serviceCache.table;
   let table: ServiceTable | null = null;
   try {
-    const t = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    const base = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    const overrides = local && fs.existsSync(local) ? JSON.parse(fs.readFileSync(local, 'utf-8')) : {};
+    const t = record(overrides) ? mergeModels(base, overrides) : base;
     const sf = t?.service_fallback;
     if (sf && typeof sf.codex === 'object' && sf.codex) {
       const codexIds: Record<string, string> = {};
@@ -81,6 +96,7 @@ export function serviceFallbackTable(file: string = modelsFile()): ServiceTable 
         codex: Object.fromEntries(Object.entries(sf.codex).filter(([k, v]) => !k.startsWith('_')
           && (typeof v === 'string' || (!!v && typeof v === 'object' && !Array.isArray(v))))) as ServiceTable['codex'],
         agy: Array.isArray(sf.agy) ? sf.agy.filter((x: unknown) => typeof x === 'string') : [],
+        agyByEffort: record(sf.agy_by_effort) ? sf.agy_by_effort : {},
         codexIds,
         codexEfforts,
         effortUp,
@@ -100,7 +116,7 @@ export function serviceFallbackTable(file: string = modelsFile()): ServiceTable 
     serviceWarned = true;
     logger.warn('모델 표에 service_fallback 이 없어 옛 대응(같은 등급 · 기본 codex 모델)으로 폴백합니다');
   }
-  serviceCache = { file, mtimeMs, table };
+  serviceCache = { key, table };
   return table;
 }
 
@@ -213,6 +229,16 @@ export function codexModelId(alias: string, file?: string): string | undefined {
 
 /** 1차 깊이를 모를 때 쓰는 대응표 줄 — Claude 의 기본 사고 깊이. */
 export const PRIMARY_DEFAULT_EFFORT = 'high';
+
+/** 지정된 모델과 사고 깊이의 Gemini 폴백을 공통 설정에서 찾는다. */
+export function serviceAgy(claudeModel: string | undefined, effort?: string): { alias: string; label: string } | undefined {
+  const table = serviceFallbackTable();
+  if (!table) return;
+  const family = claudeFamily(claudeModel, table);
+  const alias = family ? table.agyByEffort[family]?.[effort ?? PRIMARY_DEFAULT_EFFORT] : undefined;
+  const label = alias && table.agyLabels[alias];
+  if (typeof label === 'string' && label.startsWith('Gemini') && alias && !alias.startsWith('argon')) return { alias, label };
+}
 
 /** 「sol-high」 → 별칭 sol · 깊이 high. 별칭은 `codex.models` 에 있는 것 중 가장 긴 앞머리 · 없으면 null. */
 export function splitCodexSpec(spec: string, t: Pick<ServiceTable, 'codexIds'>): { alias: string; effort?: string } | null {
