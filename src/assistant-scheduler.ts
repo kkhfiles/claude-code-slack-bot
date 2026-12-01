@@ -3932,6 +3932,10 @@ export class AssistantScheduler {
       if (publication === 'failed') {
         this.logger.error('Discovery publication failed', { slot: run.slot });
         errorCollector.add('AssistantScheduler', `주간 시험 페이지 갱신 실패 (${run.slot})`);
+      } else if (publication === 'lab-failed') {
+        this.logger.error('Lab discovery evidence refresh failed', { slot: run.slot });
+        errorCollector.add('AssistantScheduler',
+          `Lab B2A 증빙 갱신 실패 (${run.slot}). 공개 등재 조회와 설치 파일 대조 기록을 확인해 주세요. 이전 증빙은 유지됩니다.`);
       }
     }
     return r;

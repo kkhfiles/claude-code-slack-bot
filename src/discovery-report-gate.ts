@@ -11,7 +11,7 @@ export interface DiscoverySettings {
   runRoot?: string;
   repetitions?: number;
   minimumUnits?: number;
-  publication?: { enabled: boolean; repoRoot?: string; safetyChecker?: string };
+  publication?: { enabled: boolean; repoRoot?: string; safetyChecker?: string; labEvidence?: boolean };
 }
 
 export interface DiscoveryGateResult { ok: boolean; errors: string[]; unknown?: boolean }
@@ -29,6 +29,7 @@ export function discoverySettings(value: unknown): DiscoverySettings {
   if (source.publication && typeof source.publication === 'object' && !Array.isArray(source.publication)) {
     const publication = source.publication as Record<string, unknown>;
     result.publication = { enabled: publication.enabled === true };
+    if (publication.labEvidence === true) result.publication.labEvidence = true;
     for (const key of ['repoRoot', 'safetyChecker'] as const) {
       if (typeof publication[key] === 'string') result.publication[key] = publication[key];
     }
@@ -65,7 +66,7 @@ const command: Command = (file, args, cwd, timeout = 60_000) => new Promise(reso
 
 export async function publishDiscoveryRound(
   slot: string, value: unknown, execute: Command = command,
-): Promise<'disabled' | 'published' | 'already-current' | 'failed'> {
+): Promise<'disabled' | 'published' | 'already-current' | 'failed' | 'lab-failed'> {
   const settings = discoverySettings(value);
   const publication = settings.publication;
   if (!publication?.enabled) return 'disabled';
@@ -73,12 +74,19 @@ export async function publishDiscoveryRound(
   if (!repoRoot || !safetyChecker || !settings.runRoot || !/^\d{4}-\d{2}-\d{2}$/.test(slot)
       || ![repoRoot, safetyChecker, settings.runRoot].every(value => path.isAbsolute(value))) return 'failed';
   try {
-    const response = await execute(pythonCommand('python'), ['-X', 'utf8',
+    const args = ['-X', 'utf8',
       path.join(repoRoot, 'tools', 'publish_b2a_weekly_tests.py'), '--slot', slot,
-      '--runs', settings.runRoot, '--safety-checker', safetyChecker], repoRoot, 20 * 60_000);
+      '--runs', settings.runRoot, '--safety-checker', safetyChecker];
+    if (publication.labEvidence) args.push('--lab-evidence');
+    const response = await execute(pythonCommand('python'), args, repoRoot, 20 * 60_000);
     const result = JSON.parse(response.stdout.trim());
     if (response.code === 0 && result.slot === slot && /^[a-f0-9]{40}$/.test(result.commit)
-        && (result.status === 'published' || result.status === 'already-current')) return result.status;
+        && (result.status === 'published' || result.status === 'already-current')) {
+      if (publication.labEvidence && !['published', 'already-current', 'superseded'].includes(result.lab_status)) {
+        return 'lab-failed';
+      }
+      return result.status;
+    }
   } catch { /* Report storage stays complete; the scheduler reports publication failure separately. */ }
   return 'failed';
 }
