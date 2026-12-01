@@ -45,9 +45,10 @@ try {
 
   const enabled = { ...settings, publication: { enabled: true, repoRoot: tmp, safetyChecker: path.join(tmp, 'checker.py') } };
   let launches = 0;
-  const publish = async (_file, args, cwd) => {
+  const publish = async (_file, args, cwd, timeout) => {
     launches++;
     assert.equal(cwd, tmp);
+    assert.equal(timeout, 27 * 60_000);
     assert.equal(args[2], path.join(tmp, 'tools', 'publish_b2a_weekly_tests.py'));
     assert.ok(args.includes(slot));
     assert.ok(!args.includes('--lab-evidence'));
