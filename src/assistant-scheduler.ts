@@ -3292,7 +3292,8 @@ export class AssistantScheduler {
     // 되돌리기 문이 따로 필요하다(도구를 여러 번 돌려 중간에 죽을 수 있다).
     if (!said) {
       const fb0 = Date.now();
-      said = await narrowCodex(rulesText, user, undefined, NARROW_MODEL, !!subscriptionStop);
+      // GPT 칸의 과금은 정지 중에도 장부의 물길대로(12/01 결정 정지중GPT과금 — 임박한 GPT 크레딧 먼저, 아니면 구독)
+      said = await narrowCodex(rulesText, user, undefined, NARROW_MODEL);
       // **센다.** 얼마나 도는지를 로그로만 알 수 있으면 아무도 안 센다 —
       // 이 레포에서 무시되는지·도는지를 세는 것은 `tasks.py events` 다.
       recordEvent('narrow-fallback', { why, ok: !!said, ms: Date.now() - fb0 });
@@ -3426,7 +3427,6 @@ export class AssistantScheduler {
         timeoutMs: opts.maxDurationMs,
         // codex 칸의 깊이는 1차의 것(서비스 폴백 대응표 · 표의 깊이가 아니다).
         effort: opts.effort,
-        subscriptionOnly: !!subscriptionStop,
         ...(agyKind || agyProfile ? { vendors: ['codex'] } : {}),
       });
       if (got) {

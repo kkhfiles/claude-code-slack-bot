@@ -102,11 +102,6 @@ import {
  */
 const INTERACTIVE_EFFORT = 'low' as const;
 
-function dmLadderFor(model: string | undefined): readonly Engine[] {
-  const ladder = dmLadder();
-  return serviceAgy(model, INTERACTIVE_EFFORT) ? ladder.filter((step) => step !== 'agy-claude') : ladder;
-}
-
 /**
  * 월 API 크레딧 칸(`claude-api`) 한 차례의 지출 상한 · 시간 상한(2026-10-21 사용자 확인). 상한은 호출이 끝난 뒤에
  * 재므로 한 호출만큼 넘을 수 있다(실측 — $0.05 상한에 $0.115). 봇과 같은 설정의 세션은 첫 호출에 시스템 지시
@@ -1939,7 +1934,7 @@ export class SlackHandler {
       cwdIsWorkAssistant: this.isWorkAssistantDir(workingDirectory),
     });
     const subscriptionStop = fbBase ? claudeSubscriptionStop() : null;
-    const ladder = dmLadderFor(channelModel);
+    const ladder = dmLadder();
     /** 띄우기 전에 Claude 를 건너뛰었나(엔진 상태가 막혔다고 함) — 그러면 아래 스트림이 비어 있다. */
     let claudeSkipped = false;
     /** 이 차례의 손잡이 — 터졌을 때(`catch`) 사람이 끊은 것인지 가른다. */
@@ -3075,7 +3070,7 @@ export class SlackHandler {
       origin: target.channel.startsWith('D') ? 'replay' : 'channel', planMode: false, resumeCmd: false,
       hasFiles: !!it.files?.length, needsFull: it.needs === 'full',
       cwdIsWorkAssistant: this.isWorkAssistantDir(cwd), blocked: b,
-    }, dmLadderFor(this.channelModels.get(target.channel) || config.defaultModel));
+    }, dmLadder());
     return pick === 'hold' || pick === 'claude';
   }
 
