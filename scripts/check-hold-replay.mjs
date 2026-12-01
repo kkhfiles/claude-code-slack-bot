@@ -24,6 +24,7 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hold-v2-'));
 process.env.ENGINE_STATE_FILE = path.join(TMP, 'engine-state.json');
+process.env.WORK_ASSISTANT_STATE = path.join(TMP, 'wa-state');
 process.env.HELD_FILES_DIR = path.join(TMP, 'held');
 process.env.WORK_ASSISTANT_HOME = path.join(TMP, 'wa-home');   // 새어 나간 호출이 있어도 운영 큐가 아니다
 process.env.WORK_EVENTS_FILE = path.join(TMP, 'events.jsonl');

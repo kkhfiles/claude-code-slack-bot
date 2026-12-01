@@ -929,7 +929,8 @@ try {
     // 처리 중 기록 — 재시작으로 끊기면 무엇이 돌았나(검사가 소스 자리를 센다)
     const sh = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
     ok('드레인 문이 사다리를 본다', /blocked: \(\) => this\.drainBlocked\(\)/.test(sh) && /skip: \(it\) => this\.drainSkip\(it\)/.test(sh));
-    ok('떠 보기는 Claude 가 맡을 때만', sh.includes("needsCanary: () => !engineState.isBlocked('claude') && needsCanary(engineState)"));
+    ok('구독이 정지됐거나 엔진이 막혔으면 Claude 호출로 확인하지 않음',
+      sh.includes("needsCanary: () => !claudeSubscriptionStop() && !engineState.isBlocked('claude') && needsCanary(engineState)"));
   }
 
   // ================================================================ ⑮ 예약 일 — 글 · 집중 한 줄 · 브리핑 · 회의 알림 판단

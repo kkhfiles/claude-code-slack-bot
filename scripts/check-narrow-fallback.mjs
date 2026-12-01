@@ -40,6 +40,7 @@ const ok = (label, cond) => { if (!cond) fails.push(label); };
 const NOBIN = 'codex-없는-이름-2026';
 // 엔진 상태 — codex 한 차례(`codexTurn`)가 적는 곳. 운영 파일에 안 쓰게.
 process.env.ENGINE_STATE_FILE = path.join(os.tmpdir(), `narrow-engine-${Date.now()}.json`);
+process.env.WORK_ASSISTANT_STATE = path.join(os.tmpdir(), `narrow-wa-state-${Date.now()}`);
 // 비용 원장 — 폴백 회차를 적는다(`recordFallbackRun`). 운영 원장에 시험 줄이 안 들어가게(2026-10-19).
 const COSTS = path.join(os.tmpdir(), `narrow-costs-${Date.now()}.json`);
 process.env.ASSISTANT_COSTS_FILE = COSTS;

@@ -49,6 +49,8 @@ process.env.WORK_EVENTS_FILE = evFile;
 const STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sessionfb-'));
 const engineFile = path.join(STATE_DIR, 'engine-state.json');
 process.env.ENGINE_STATE_FILE = engineFile;
+process.env.WORK_ASSISTANT_STATE = path.join(STATE_DIR, 'wa-state');
+fs.mkdirSync(process.env.WORK_ASSISTANT_STATE);
 process.env.BRIEFING_DELIVERED_FILE = path.join(STATE_DIR, 'briefing-delivered.json');
 process.env.ANALYSIS_RETRY_FILE = path.join(STATE_DIR, 'analysis-retry.json');
 // 업무 비서 홈도 임시로 — 쓰기 차례가 끝나면 봇이 볼트를 대신 커밋한다(2026-10-19). 홈이 운영 레포면 **진짜 볼트**에
