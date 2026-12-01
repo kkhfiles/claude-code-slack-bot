@@ -78,7 +78,8 @@ export async function publishDiscoveryRound(
       path.join(repoRoot, 'tools', 'publish_b2a_weekly_tests.py'), '--slot', slot,
       '--runs', settings.runRoot, '--safety-checker', safetyChecker];
     if (publication.labEvidence) args.push('--lab-evidence');
-    const response = await execute(pythonCommand('python'), args, repoRoot, 20 * 60_000);
+    // The publisher waits up to 25 minutes for builds and needs time to write its receipt.
+    const response = await execute(pythonCommand('python'), args, repoRoot, 27 * 60_000);
     const result = JSON.parse(response.stdout.trim());
     if (response.code === 0 && result.slot === slot && /^[a-f0-9]{40}$/.test(result.commit)
         && (result.status === 'published' || result.status === 'already-current')) {
