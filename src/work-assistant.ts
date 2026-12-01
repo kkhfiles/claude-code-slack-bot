@@ -1307,7 +1307,7 @@ export function narrowSetsToObject(text: string): string {
  * `BOARD_NARROW_FALLBACK=off` 로 끈다.
  */
 export async function narrowCodex(
-  system: string, user: string, timeoutMs = 90_000, claudeModel?: string,
+  system: string, user: string, timeoutMs = 90_000, claudeModel?: string, subscriptionOnly = false,
 ): Promise<string> {
   if (process.env.BOARD_NARROW_FALLBACK === 'off') return '';
   try {
@@ -1317,6 +1317,7 @@ export async function narrowCodex(
       effort: narrowCodexEffort(claudeModel),
       system,
       timeoutMs,
+      subscriptionOnly,
     });
     if (!got) return '';
     return narrowSetsToObject(got.text);

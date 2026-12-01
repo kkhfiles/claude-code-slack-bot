@@ -31,6 +31,7 @@ const ENV = {
   ENGINE_STATE_FILE: path.join(TMP, 'engine-state.json'),
   RATE_LIMIT_UNTIL_FILE: path.join(TMP, 'rate-limit-until.json'),
   HELD_FILES_DIR: path.join(TMP, 'held'),
+  WORK_ASSISTANT_STATE: path.join(TMP, 'wa-state'),
   WORK_ASSISTANT_HOME: path.join(TMP, 'wa-home'),
   WORK_EVENTS_FILE: path.join(TMP, 'events.jsonl'),
   INFLIGHT_SESSIONS_FILE: path.join(TMP, 'inflight.json'),
@@ -84,8 +85,9 @@ config.bot.allowUsers = ['U_ME'];
 const nowSec = () => Math.floor(Date.now() / 1000);
 const silent = { info() {}, warn() {}, error() {}, debug() {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const subStops = path.join(ENV.WORK_ASSISTANT_STATE, 'stanley', 'sub-stops.json');
 const reset = () => {
-  for (const f of [ENV.ENGINE_STATE_FILE, ENV.FALLBACK_LEDGER_FILE, ENV.ENGINE_DRILL_FILE, ENV.INFLIGHT_SESSIONS_FILE]) {
+  for (const f of [ENV.ENGINE_STATE_FILE, ENV.FALLBACK_LEDGER_FILE, ENV.ENGINE_DRILL_FILE, ENV.INFLIGHT_SESSIONS_FILE, subStops]) {
     fs.rmSync(f, { force: true });
   }
 };
@@ -338,6 +340,18 @@ try {
     ok('꺼짐 — 막히지 않은 차례의 Claude 글은 그대로 올린다', allText(s2.posts).includes('Claude 답'));
     const s3 = await scenario({ fallback: false, claude: 'overload' });
     ok('꺼짐 — 과부하 원문(529)도 안 올리고 안내', !allText(s3.posts).includes('529') && allText(s3.posts).includes('⏳'));
+  }
+
+  {
+    const writeStop = (until) => {
+      fs.mkdirSync(path.dirname(subStops), { recursive: true });
+      fs.writeFileSync(subStops, JSON.stringify({ claude: { at: nowSec() - 20, until } }));
+    };
+    const active = await scenario({ before: () => writeStop(nowSec() + 600) });
+    eq('구독 정지 중 — Claude 호출 없이 GPT로 전환', [claudeCalls.length, active.codex.length], [0, 1]);
+    eq('구독 정지 중 — 공유 엔진 차단을 만들지 않음', engineState.blocked('claude'), null);
+    const expired = await scenario({ before: () => writeStop(nowSec() - 1) });
+    eq('구독 정지 종료 — Claude 기본 경로 복구', [claudeCalls.length, expired.codex.length], [1, 0]);
   }
 
   // ================================================================ ③ 띄우기 전 — Claude 가 막혀 있으면 안 띄우고 GPT

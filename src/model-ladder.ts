@@ -248,7 +248,7 @@ interface LadderTable {
 const RETRY_MS = 10 * 60_000;
 let cached: { at: number; table: LadderTable | null } | null = null;
 
-function runLadder(args: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+function runLadder(args: string[], timeoutMs: number, subscriptionOnly = false): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     let proc: ReturnType<typeof spawn>;
     try {
@@ -257,7 +257,8 @@ function runLadder(args: string[], timeoutMs: number): Promise<{ code: number; s
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         // 사다리의 claude 칸은 Claude Code 를 띄운다 — 키가 넘어가면 구독 대신 그 키로 과금된다.
-        env: withoutApiKey({ ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', CLAUDE_SCHEDULED: '1' }),
+        env: withoutApiKey({ ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', CLAUDE_SCHEDULED: '1',
+          ...(subscriptionOnly ? { LLM_PLAYBOOK_BILLING: 'subscription' } : {}) }),
       });
     } catch (err) {
       resolve({ code: -1, stdout: '', stderr: String(err) });
@@ -318,7 +319,7 @@ export async function sameTier(claudeModel: string | undefined, backend: string)
 export async function ladderText(
   label: string,
   prompt: string,
-  opts: { model: string; system?: string; vendors?: string[]; timeoutMs?: number; effort?: string },
+  opts: { model: string; system?: string; vendors?: string[]; timeoutMs?: number; effort?: string; subscriptionOnly?: boolean },
 ): Promise<{ text: string; backend: string; model: string } | null> {
   const vendors = opts.vendors ?? ['codex', 'agy'];
   const svc = vendors.includes('codex') ? serviceCodex(opts.model, opts.effort) : null;
@@ -338,7 +339,7 @@ export async function ladderText(
 export function ladderCodexOnce(
   label: string,
   prompt: string,
-  opts: { model: string; effort?: string; system?: string; timeoutMs?: number },
+  opts: { model: string; effort?: string; system?: string; timeoutMs?: number; subscriptionOnly?: boolean },
 ): Promise<{ text: string; backend: string; model: string } | null> {
   return ladderOnce(label, prompt, { ...opts, vendors: ['codex'] });
 }
@@ -346,7 +347,7 @@ export function ladderCodexOnce(
 async function ladderOnce(
   label: string,
   prompt: string,
-  opts: { model: string; system?: string; vendors: string[]; timeoutMs?: number; effort?: string },
+  opts: { model: string; system?: string; vendors: string[]; timeoutMs?: number; effort?: string; subscriptionOnly?: boolean },
 ): Promise<{ text: string; backend: string; model: string } | null> {
   const id = Math.random().toString(16).slice(2, 10);
   const dir = os.tmpdir();
@@ -365,7 +366,7 @@ async function ladderOnce(
       fs.writeFileSync(sf, opts.system, 'utf-8');
       args.push('--system-file', sf);
     }
-    const r = await runLadder(args, budget + 30_000);
+    const r = await runLadder(args, budget + 30_000, opts.subscriptionOnly);
     const last = r.stdout.trim().split('\n').pop() || '';
     let summary: { backend?: string; model?: string; attempts?: { backend: string; why: string }[] } = {};
     try { summary = JSON.parse(last); } catch { /* 요약이 없으면 아래에서 실패로 */ }

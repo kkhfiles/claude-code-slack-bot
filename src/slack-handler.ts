@@ -67,7 +67,7 @@ import { SENA_PLAN, SENA_START, SENA_WRITING, senaStep } from './dm-progress';
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
-  appendLedger, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
+  appendLedger, claudeSubscriptionStop, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
   ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark } from './dm-fallback';
 import { isStatusLine, singleMessage } from './single-message';
 import { codexQuota } from './codex-quota';
@@ -1933,6 +1933,7 @@ export class SlackHandler {
       origin, planMode: isPlanMode, resumeCmd: !!resumeData,
       cwdIsWorkAssistant: this.isWorkAssistantDir(workingDirectory),
     });
+    const subscriptionStop = fbBase ? claudeSubscriptionStop() : null;
     /** 띄우기 전에 Claude 를 건너뛰었나(엔진 상태가 막혔다고 함) — 그러면 아래 스트림이 비어 있다. */
     let claudeSkipped = false;
     /** 이 차례의 손잡이 — 터졌을 때(`catch`) 사람이 끊은 것인지 가른다. */
@@ -1948,7 +1949,7 @@ export class SlackHandler {
     const pickInput = async (o: Pick<PickInput, 'claudeOutcome' | 'writeRan'> = {}): Promise<PickInput> => ({
       origin, planMode: isPlanMode, resumeCmd: !!resumeData, hasFiles: processedFiles.length > 0,
       needsFull: !!event.needsFull, cwdIsWorkAssistant: this.isWorkAssistantDir(workingDirectory),
-      blocked: await this.ladderBlocked(), ...o,
+      blocked: { ...await this.ladderBlocked(), ...(subscriptionStop ? { claude: true } : {}) }, ...o,
     });
     /**
      * 이 보류를 ⏸ 엔진 안내가 대신 말했나(2026-10-16) — 그러면 ⏳ 한도 안내 대신 상태 줄 「⏸ 모아 둠」과 ✋ 만 남긴다
@@ -2112,7 +2113,7 @@ export class SlackHandler {
       // **DM 폴백 — 띄우기 전**: 엔진 상태가 Claude 가 막혔다고 하면 안 띄운다(띄워도 한도 글만 받는다).
       // 다음 칸(GPT)이 비었으면 스트림 뒤에서 그리로 넘기고, 다 막혔으면 예전 한도 길로 모아 둔다.
       let pick: LadderPick = 'claude';
-      if (engineState.isBlocked('claude') && fbBase) {
+      if (fbBase && (subscriptionStop || engineState.isBlocked('claude'))) {
         pick = pickEngine(await pickInput(), dmLadder());
         claudeSkipped = pick !== 'claude';
         if (claudeSkipped) this.logger.warn('Claude 가 막혀 있어 띄우지 않습니다(DM 폴백)', { next: pick });
@@ -2393,7 +2394,7 @@ export class SlackHandler {
       // 아래 예전 한도 길이 실패 표시와 안내를 맡는다. Claude 의 보통 오류는 안 넘긴다(예전 오류 길).
       const claudeLimited = !!(rateLimitInfo || rateLimitMessageText || limitSeen);
       if ((claudeSkipped || claudeLimited) && fbBase && !claudeStopped) {
-        const claudeBlock = currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
+        const claudeBlock = subscriptionStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
         const ladder = dmLadder();
         if (!claudeSkipped) {
           pick = pickEngine(await pickInput({
@@ -2584,7 +2585,7 @@ export class SlackHandler {
         markDone = this.markTurnFailed(captureId, 'limit', stepLog, session?.sessionId, event, processedFiles);
         // **언제 다시 할지는 엔진 상태가 정한다** — 사용량 소진은 서버가 준 시각, 과부하는 10분부터.
         // 전에는 시각을 못 읽으면 5시간으로 잡아 529 한 번에 큐를 다섯 시간 세웠다.
-        const block = currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
+        const block = subscriptionStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
         turnBlock = block;
 
         // ⏸ 안내가 말하는 차례면 ⏳ 안내 · 「취소」 버튼을 안 올린다(2026-10-16 · 사용자 결정) — 셋이 한꺼번에 나갔다.
@@ -3003,7 +3004,7 @@ export class SlackHandler {
       if (dmFallbackOn()) await codexQuota.refresh();
       const rep = await drainHeld({
         blocked: () => this.drainBlocked(),
-        needsCanary: () => !engineState.isBlocked('claude') && needsCanary(engineState),
+        needsCanary: () => !claudeSubscriptionStop() && !engineState.isBlocked('claude') && needsCanary(engineState),
         skip: (it) => this.drainSkip(it),
         canary: () => this.canaryClaude(),
         pending: (n) => pendingHeld(n),
@@ -3038,6 +3039,7 @@ export class SlackHandler {
   private drainBlocked(): boolean {
     if (!dmFallbackOn()) return stillBlocked();
     const b = ladderBlockedMap(engineState);
+    if (claudeSubscriptionStop()) b.claude = true;
     return dmLadder().every((e) => b[e]);
   }
 
@@ -3060,6 +3062,7 @@ export class SlackHandler {
   private drainSkip(it: HeldItem): boolean {
     if (!dmFallbackOn()) return false;
     const b = ladderBlockedMap(engineState);
+    if (claudeSubscriptionStop()) b.claude = true;
     if (!b.claude) return false;
     const target = replayTarget(it, config.assistant.dmChannel);
     const cwd = this.workingDirManager.getWorkingDirectory(target.channel, target.thread, config.bot.allowUsers[0]);

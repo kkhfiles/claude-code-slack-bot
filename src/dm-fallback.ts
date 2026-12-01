@@ -11,6 +11,7 @@
  * 여기서 센다(내용은 세션 앞에 붙는 「못 본 대화방 글」이 이미 싣는다).
  */
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { ENGINES, engineState, type Block, type Engine, type EngineState, type EngineStateData } from './engine-state';
 import { isAgyRung } from './engine-ladder';
@@ -24,6 +25,18 @@ import type { CodexStep } from './work-assistant';
 /** 켜는 문 — 부를 때마다 읽는다(검사가 환경 변수를 바꿔 끼운다). */
 export function dmFallbackOn(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.DM_FALLBACK === 'on';
+}
+
+/** 세나가 기록한 구독 정지. 공유 엔진 상태를 바꾸지 않고 이 차례의 경로만 정한다. */
+export function claudeSubscriptionStop(now = Date.now() / 1000, dir = process.env.WORK_ASSISTANT_STATE
+  || path.join(os.homedir(), '.claude', 'state')): Block | null {
+  try {
+    const stop = JSON.parse(fs.readFileSync(path.join(dir, 'stanley', 'sub-stops.json'), 'utf8')).claude;
+    if (!Number.isFinite(stop?.until) || stop.until <= now) return null;
+    return { kind: 'auth', until: stop.until, since: Number.isFinite(stop.at) ? stop.at : now, untilKnown: false };
+  } catch {
+    return null;
+  }
 }
 
 /**

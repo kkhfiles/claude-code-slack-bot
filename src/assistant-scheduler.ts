@@ -32,7 +32,7 @@ export function withSena(rules: string): string {
 import { engineState } from './engine-state';
 import { codexQuota } from './codex-quota';
 import { every, noteConfig, once, type RunFailure, type Task } from './recurring';
-import { dmFallbackOn, dmLadder } from './dm-fallback';
+import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
 import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
 import { buildImproveBlocks, improveEnabled, improvePreviewText,
   IMPROVE_DECISIONS, IMPROVE_ID_RE } from './improve-message';
@@ -3232,11 +3232,12 @@ export class AssistantScheduler {
     let said = '';
     // 왜 1차가 못 했나 — 관찰 기록에 그대로 실어 보낸다.
     let why = '';
+    const subscriptionStop = claudeSubscriptionStop();
     // **Claude 가 막혔다고 엔진 상태가 말하면 1차를 안 띄운다**(2026-10-19) — 띄워도 한도 글만 받고 끝난다.
     // 곧장 아래 codex 칸으로 간다(예약 세션의 `spawnOrFallback` 과 같은 규칙).
-    if (engineState.isBlocked('claude')) {
-      why = 'claude-blocked';
-      this.logger.warn('좁은 길 — Claude 가 막혀 있어(엔진 상태) 1차를 안 띄우고 codex 로 갑니다');
+    if (subscriptionStop || engineState.isBlocked('claude')) {
+      why = subscriptionStop ? 'claude-subscription-stopped' : 'claude-blocked';
+      this.logger.warn(`좁은 길 — Claude 가 막혀 있어(${why}) 1차를 안 띄우고 codex 로 갑니다`);
     } else {
       try {
         const result = await this.spawnSession(user, {
@@ -3291,7 +3292,7 @@ export class AssistantScheduler {
     // 되돌리기 문이 따로 필요하다(도구를 여러 번 돌려 중간에 죽을 수 있다).
     if (!said) {
       const fb0 = Date.now();
-      said = await narrowCodex(rulesText, user, undefined, NARROW_MODEL);
+      said = await narrowCodex(rulesText, user, undefined, NARROW_MODEL, !!subscriptionStop);
       // **센다.** 얼마나 도는지를 로그로만 알 수 있으면 아무도 안 센다 —
       // 이 레포에서 무시되는지·도는지를 세는 것은 `tasks.py events` 다.
       recordEvent('narrow-fallback', { why, ok: !!said, ms: Date.now() - fb0 });
@@ -3340,12 +3341,13 @@ export class AssistantScheduler {
   ): Promise<SessionResult> {
     let result: SessionResult | null = null;
     let why = '';
-    if (engineState.isBlocked('claude')) {
-      why = 'claude-blocked';
-      this.logger.warn(`${label} — Claude 가 막혀 있어 1차를 안 띄웁니다(엔진 상태)`);
+    const subscriptionStop = claudeSubscriptionStop();
+    if (subscriptionStop || engineState.isBlocked('claude')) {
+      why = subscriptionStop ? 'claude-subscription-stopped' : 'claude-blocked';
+      this.logger.warn(`${label} — Claude 가 막혀 있어 1차를 안 띄웁니다(${why})`);
       result = {
         text: '', costUsd: 0, sessionId: '', subtype: 'rate-limited', isError: true, rateLimited: true,
-        toolCalls: 0, servedBy: 'claude', rateLimitResetsAt: engineState.blockedUntil('claude') ?? undefined,
+        toolCalls: 0, servedBy: 'claude', rateLimitResetsAt: subscriptionStop?.until ?? engineState.blockedUntil('claude') ?? undefined,
       };
     } else {
       try {
@@ -3423,6 +3425,7 @@ export class AssistantScheduler {
         timeoutMs: opts.maxDurationMs,
         // codex 칸의 깊이는 1차의 것(서비스 폴백 대응표 · 표의 깊이가 아니다).
         effort: opts.effort,
+        subscriptionOnly: !!subscriptionStop,
         ...(agyKind ? { vendors: ['codex'] } : {}),
       });
       if (got) {
