@@ -9,6 +9,9 @@ const SESSION_NAMES = new Set(SESSION_ENV.names.map((n) => n.toUpperCase()));
  * 그 세션의 메시지 통로를 자기 것으로 안다. pm2 데몬과 앱이 세션에서 띄워져 이 변수를 들고 있었다(2026-11-02 확인).
  * **접두사로 통째 빼지 않는다** — `CLAUDE_CODE_USE_BEDROCK`(`config.ts`) · `CODEX_QUOTA_PYTHON`(`codex-quota.ts`)처럼
  * 봇이 읽는 같은 접두사 변수가 있다. 목록 정본은 `session-env.json`(재시작 스크립트도 같은 파일을 읽는다).
+ * **과금 키(`ANTHROPIC_API_KEY` · `ANTHROPIC_AUTH_TOKEN`)도 이 목록에 있다**(2026-12-01) — 키가 든 셸에서 재시작하자 pm2 저장 환경에
+ * 박혀, 봇이 부르는 세나 한 시간 점검(파이썬 공통 입구)이 「구독 길 거부」로 11/30 20시부터 하루 가까이 멈췄다. 크레딧 키는
+ * 장부의 키 파일에서 `withApiKey` 가 따로 넣으므로 영향 없다. 구독 토큰(`CLAUDE_CODE_OAUTH_TOKEN`)은 봇이 써야 해서 안 뺀다.
  */
 export function isSessionEnv(name: string): boolean {
   const k = name.toUpperCase();
