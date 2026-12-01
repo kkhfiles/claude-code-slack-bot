@@ -91,6 +91,36 @@ try {
   fs.utimesSync(live, later, later);
   eq('② 고친 뒤 — 다음 차례부터 따라옴', ml.serviceLadder('dm', live), ['claude', 'codex']);
 
+  const userConfig = path.join(TMP, 'user-config.json');
+  const previousConfig = process.env.LLM_PLAYBOOK_CONFIG;
+  try {
+    process.env.LLM_PLAYBOOK_CONFIG = userConfig;
+    fs.writeFileSync(userConfig, JSON.stringify({ service_fallback: {
+      codex: { opus: { medium: 'sol-low' } },
+      agy_by_effort: {
+        opus: { low: 'hydrogen-medium', medium: 'neon-low' },
+        sonnet: { low: 'hydrogen-low' },
+        haiku: { medium: 'hydrogen-low' },
+      },
+    } }));
+    for (const [model, effort, codex, gemini] of [
+      ['opus', 'low', 'sol-low', 'hydrogen-medium'],
+      ['opus', 'medium', 'sol-low', 'neon-low'],
+      ['sonnet', 'low', 'terra-low', 'hydrogen-low'],
+      ['haiku', 'medium', 'terra-low', 'hydrogen-low'],
+    ]) {
+      const gpt = ml.serviceCodex(model, effort);
+      eq(`② 사용자 설정 ${model} ${effort}`,
+        [gpt && `${gpt.alias}-${gpt.effort}`, ml.serviceAgy(model, effort)?.alias], [codex, gemini]);
+    }
+    eq('② 미지정 Opus high는 기존 설정', ml.serviceAgy('opus', 'high'), undefined);
+    fs.writeFileSync(userConfig, '{}');
+    eq('② 사용자 설정 삭제를 다시 읽음', ml.serviceAgy('opus', 'low'), undefined);
+  } finally {
+    if (previousConfig === undefined) delete process.env.LLM_PLAYBOOK_CONFIG;
+    else process.env.LLM_PLAYBOOK_CONFIG = previousConfig;
+  }
+
   // ③ 이상한 표 → 기본 차례 · 안 던짐
   const broken = path.join(TMP, 'broken.json');
   fs.writeFileSync(broken, '{ 깨진');
