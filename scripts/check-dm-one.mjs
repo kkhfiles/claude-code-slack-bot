@@ -29,12 +29,17 @@ const b = buildDeskBullets(2, 8, site);
 ok('처리 제안과 메일 — 머리 불릿과 하위 불릿 링크',
   b === '• 데스크 처리 제안과 메일\n    ◦ <https://desk.example/actions/|처리 제안 2건>\n    ◦ <https://desk.example/actions/|조용히 처리한 메일 8건>');
 ok('못 읽음은 글로', (buildDeskBullets(null, 0, site) ?? '').includes('처리 제안 못 읽음'));
+const sq = buildDeskBullets(0, 0, site, { stuck: 1, queued: 3 }) ?? '';
+ok('멈춤과 검토 대기도 하위 불릿(12/02 재검토)', sq.includes('멈춘 처리 제안 1건') && sq.includes('검토 대기 3건'));
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => fs.readFileSync(path.join(here, '..', 'src', f), 'utf-8');
 const sched = read('assistant-scheduler.ts');
 const deliver = sched.slice(sched.indexOf('private async deliverBriefing('), sched.indexOf('private async postNasQueue('));
 ok('브리핑이 묶음 불릿을 붙임', /const bullets = await digestMorning\(\);/.test(deliver) && /result\.text \+ extra/.test(deliver));
+ok('보낸 뒤에만 묶음 확정(12/02 재검토)',
+  deliver.indexOf('await digestMorningAck()') > deliver.indexOf('await this.sendMessage(result.text + extra'));
+ok('처리 제안 몫은 데스크 길일 때만(12/02 재검토)', /if \(alertRouteOn\(\)\) \{[\s\S]*buildDeskBullets/.test(deliver));
 ok('붙인 날은 처리 제안 한 줄을 따로 안 보냄',
   /this\.deskLineDay = kstDate\(new Date\(\)\);/.test(deliver)
   && /if \(this\.deskLineDay === kstDate\(new Date\(\)\)\) return;/.test(sched));
@@ -49,4 +54,4 @@ if (fails.length) {
   console.error('check:dmone 실패\n- ' + fails.join('\n- '));
   process.exit(1);
 }
-console.log('check:dmone 통과 — 도구 이름 4, 처리 제안 불릿 3, 배선 5');
+console.log('check:dmone 통과 — 도구 이름 4, 처리 제안 불릿 4, 배선 7');

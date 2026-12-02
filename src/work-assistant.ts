@@ -914,7 +914,7 @@ export async function mailQuiet(): Promise<{ count: number; threads: number; new
 
 /**
  * 08시 한 통에 붙일 묶음 불릿(첫 줄 없이) — `sena_digest.py morning`. 스위치 dm_one 이 꺼졌거나 이미 묶음이 나갔으면 빈 글이고,
- * 붙이면 그 시각 묶음은 보낸 것으로 적힌다(12/02 실장님 결정 아침한통 「한통」). 못 읽으면 빈 글 — 브리핑은 그대로 나감.
+ * 붙이면 그 시각 묶음을 잡아 둔다 — 보낸 뒤 `digestMorningAck` 로 확정(12/02 실장님 결정 아침한통 「한통」). 못 읽으면 빈 글.
  */
 export async function digestMorning(): Promise<string> {
   try {
@@ -922,6 +922,19 @@ export async function digestMorning(): Promise<string> {
     return code === 0 ? stdout.trim() : '';
   } catch {
     return '';
+  }
+}
+
+/**
+ * 08시 한 통을 보낸 뒤 — `digestMorning` 이 잡아 둔 묶음을 보낸 것으로 확정한다(12/02 재검토: 먼저 「보냄」으로 적어 전송이 실패하면
+ * 그날 묶음이 사라졌다). 확정을 못 해도 브리핑 자국이 찍혀 있으면 묶음이 보낸 것으로 본다.
+ */
+export async function digestMorningAck(): Promise<boolean> {
+  try {
+    const { code, stdout } = await runTasks(['morning-ack'], 30_000, 'bin/sena_digest.py');
+    return code === 0 && stdout.trim() === 'ok';
+  } catch {
+    return false;
   }
 }
 

@@ -14,7 +14,7 @@ import { isWorkAssistantEnabled, briefNudge, quickUpdate,
   noteUpdate, stageUpdate, summaryCandidates, summaryApply,
   refreshBoardIfChanged, isQuietPeriod, sessionFocusWithin, currentStore,
   offsitePush, commitHarvest, remindDue, remindDone, deliverHeld, finishDrawerTurn, closeDrawerCapture, captureToInbox,
-  workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, digestMorning, boardOutputToTell, dropCapture,
+  workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, digestMorning, digestMorningAck, boardOutputToTell, dropCapture,
   offDays, ymd, narrowTask, narrowCard, narrowApply, narrowCodex, codexTurn, codexWritableDirs, commitVaultLeftovers,
   improveGather, improveAccept, improveShow, improvePosted, improveDecide, runTasks, sessionDmClosed } from './work-assistant';
 import * as sessionDm from './session-dm';
@@ -2882,15 +2882,26 @@ export class AssistantScheduler {
     const bullets = await digestMorning();
     let extra = '';
     let mailNewest = '';
+    let deskCarried = false;
     if (bullets) {
-      const d = reportLogAvailable() ? await this.actionPipeline.digestCount().catch(() => null) : null;
-      const m = await mailQuiet();
-      mailNewest = m?.newest ?? '';
-      const desk = buildDeskBullets(d ? d.need : null, m ? m.threads : null, d?.site || DESK_SITE);
-      extra = `\n\n${bullets}${desk ? `\n${desk}` : ''}`;
-      this.deskLineDay = kstDate(new Date());
+      extra = `\n\n${bullets}`;
+      // 처리 제안과 메일 몫은 데스크로 보내는 길(ALERT_ROUTE_DESK)일 때만 — 꺼져 있으면 예전 요약과 카드가 따로 가므로 두 번 셈
+      if (alertRouteOn()) {
+        const d = reportLogAvailable() ? await this.actionPipeline.digestCount().catch(() => null) : null;
+        const m = await mailQuiet();
+        mailNewest = m?.newest ?? '';
+        const desk = buildDeskBullets(d ? d.need : null, m ? m.threads : null, d?.site || DESK_SITE,
+          { stuck: d?.stuck, queued: d?.queued });
+        if (desk) extra += `\n${desk}`;
+        deskCarried = true;
+      }
     }
     await this.sendMessage(result.text + extra + this.formatErrorReport());
+    // 보낸 뒤에만 확정한다 — 못 보내면 묶음이 그날 다시 낸다
+    if (bullets && !(await digestMorningAck())) {
+      this.logger.warn('08시 한 통 — 묶음 확정을 못 적음 · 브리핑 자국이 찍히면 묶음은 다시 안 보냄');
+    }
+    if (deskCarried) this.deskLineDay = kstDate(new Date());
     if (mailNewest && !(await mailQuietMark(mailNewest))) {
       this.logger.warn(`08시 한 통 — 메일 처리 표시를 못 옮김 · 다음 한 줄이 또 셈 (${mailNewest})`);
     }

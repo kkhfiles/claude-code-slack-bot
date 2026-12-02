@@ -33,11 +33,15 @@ export function holdNotice(kind: string, env: NodeJS.ProcessEnv = process.env): 
 /**
  * 08시 한 통의 처리 제안과 메일 몫 — 묶음 머리 불릿 아래 하위 불릿으로(12/02 실장님 「링크는 하위 불릿으로」). 둘 다 0 이면 null.
  */
-export function buildDeskBullets(proposals: number | null, mail: number | null, site: string): string | null {
+export function buildDeskBullets(proposals: number | null, mail: number | null, site: string,
+                                 extra: { stuck?: number; queued?: number } = {}): string | null {
   const url = `${site.replace(/\/+$/, '')}/actions/`;
   const subs: string[] = [];
   if (proposals === null) subs.push('    ◦ 처리 제안 못 읽음');
   else if (proposals > 0) subs.push(`    ◦ <${url}|처리 제안 ${proposals}건>`);
+  // 한 줄(buildDeskLine)이 싣던 두 신호 — 검토 대기가 아침마다 남으면 밤 검토가 멈춘 것(12/02 재검토: 한 통에서 빠졌음)
+  if (extra.stuck) subs.push(`    ◦ <${url}|멈춘 처리 제안 ${extra.stuck}건>`);
+  if (extra.queued) subs.push(`    ◦ <${url}|검토 대기 ${extra.queued}건>`);
   if (mail === null) subs.push('    ◦ 메일 처리 못 셈');
   else if (mail > 0) subs.push(`    ◦ <${url}|조용히 처리한 메일 ${mail}건>`);
   return subs.length ? ['• 데스크 처리 제안과 메일', ...subs].join('\n') : null;
