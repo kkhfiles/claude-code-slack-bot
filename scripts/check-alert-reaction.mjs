@@ -52,7 +52,9 @@ const block = unseenBlock([result], {
   clock: () => '09:00',
 });
 ok(`스레드 첫 글 뒤 알림 번호표 (${block.split('\n')[1]})`, block.includes('[번호표 — 슬랙 화면에는 안 보임: 알림 r-abc-1]'));
-ok('알림 번호표에는 알림 답 쓰는 법이 붙음', block.includes('sena_alerts.py who --id'));
+ok('알림 번호표에는 알림 답 쓰는 법이 붙음(결과 번호로 결과 장부)', block.includes('sena_results.py ask --rid') && block.includes('sena_results.py answer --rid'));
+// work-assistant `bin/sena_alerts.py` 에 who 하위 명령이 없다(set, list, clear 뿐 · 12/02 확인) — 모델이 부르면 rc 2 로 끝나고 이름으로 짐작하게 된다
+ok('없는 명령(sena_alerts.py who)을 가리키지 않음', !block.includes('sena_alerts.py who'));
 ok('알림 번호표만 있으면 물음 번호 안내는 안 붙음', !block.includes('stanley_send.py --question'));
 
 // 소스 — 반응 이벤트를 받고, 결과 DM 이 번호표를 싣는다

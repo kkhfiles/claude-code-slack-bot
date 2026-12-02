@@ -41,7 +41,8 @@ export const WAKE_REF_EVENT = 'sena_wake_dm';
 
 /**
  * 알림 번호표(2026-11-24 실장님 결정 슬랙답 「스레드와 이모지」) — 세션 지시 결과 DM 에 그 알림 번호(r-…)를 안 보이게 싣는다.
- * 실장님이 그 글에 스레드로 답하거나 반응 이모지를 달면 세나가 이 번호로만 대상을 정한다(`sena_alerts.py who`). 글의 「자세히」
+ * 실장님이 그 글에 스레드로 답하거나 반응 이모지를 달면 세나가 이 번호로만 대상을 정한다(`r-` 뒤가 결과 번호 — 결과 장부
+ * `sena_results.py` 가 원래 세션을 안다. 설계안에 있던 `sena_alerts.py who` 는 만들어지지 않았다 · 12/02 확인). 글의 「자세히」
  * 링크에도 번호가 있으나 긴 결과는 붙이는 글이 MAX_CHARS 에서 잘려 번호가 사라진다.
  */
 export const ALERT_REF_EVENT = 'sena_alert_ref';
@@ -178,8 +179,10 @@ export function unseenBlock(msgs: SlackMsg[], o: UnseenOpts): string {
   // 알림 번호표(11/24) — 그 글에 단 사람 말은 서랍의 「알림 답」과 같다
   if (shown.some((p) => p.refs.startsWith('알림 '))) {
     lines.push(
-      '세나 글 뒤 [번호표 — 알림 r-…] 는 그 알림의 번호다. 사람 말이 그 글에 대한 답이면 `[알림 답]` 규칙대로 대상은 '
-      + '`bin/sena_alerts.py who --id <번호>` 로만 정한다 — 글이나 이름으로 짐작하지 않는다.',
+      '세나 글 뒤 [번호표 — 알림 r-…] 는 그 알림의 번호다. 사람 말이 그 글에 대한 답이면 대상은 이 번호로만 정한다 — '
+      + '글이나 이름으로 짐작하지 않는다. `r-` 뒤가 결과 번호다(결과 장부가 원래 세션을 안다) — 결정을 고르는 말이면 '
+      + '`bin/sena_results.py answer --rid <결과 번호> …`, 원래 세션에 더 전할 말이면 '
+      + '`bin/sena_results.py ask --rid <결과 번호> --text-file <파일>`. `r-` 가 아닌 번호는 짐작하지 말고 그 알림만 되묻는다.',
     );
   }
   if (o.frame) return [...lines, ...o.frame.footer].join('\n');
