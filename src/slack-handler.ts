@@ -64,6 +64,7 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
   type HeldFile, type HeldItem } from './hold-replay';
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
 import { isSenaWriting, senaLine, senaStep } from './dm-progress';
+import { guardDrawerLeak } from './drawer-leak';
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
@@ -1314,6 +1315,9 @@ export class SlackHandler {
    */
   async handleMessage(event: MessageEvent, say: (msg: any) => Promise<{ ts?: string }>) {
     const { user, channel, thread_ts, ts, text, files } = event;
+    // 서랍 차례가 아닌 길(도구 허락 뒤 재개, 대체 엔진)로 불린 세나 세션이 서랍 답 모양 JSON 으로 답해도 DM 에는 answer 만
+    // (`drawer-leak.ts`, 12/02 16:31 재발). 서랍 차례는 JSON 그대로 받아 서랍에 써야 하므로 감싸지 않는다
+    if (!event.drawer) say = guardDrawerLeak(say);
 
     if (!this.isAllowedUser(user)) {
       this.logger.warn('Rejected message from unauthorized user', { user, channel });

@@ -25,6 +25,7 @@
     "check:sessiondm": "node scripts/check-session-dm.mjs",
     "check:dailywording": "node scripts/check-daily-wording.mjs",
     "check:dmprogress": "node scripts/check-dm-progress.mjs",
+    "check:drawerleak": "node scripts/check-drawer-leak.mjs",
     "check:threadhint": "node scripts/check-thread-hint.mjs",
     "check:resumepicker": "node scripts/check-resume-picker.mjs",
     "check:alertreact": "node scripts/check-alert-reaction.mjs",

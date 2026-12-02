@@ -211,7 +211,8 @@ const messages: Record<string, Record<Locale, string>> = {
   },
   'permission.resuming': {
     en: 'Resuming with approved tools...',
-    ko: '승인된 도구로 재개 중...',
+    // 세나 말투(12/02 실장님 「세나 말투랑 이상한 답변」 — 「🔓 승인된 도구로 재개 중...」)
+    ko: '허락해 주셔서 이어서 할게요.',
   },
 
   // --- Misc ---
