@@ -65,6 +65,19 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
 import { isSenaWriting, senaLine, senaStep } from './dm-progress';
 import { guardDrawerLeak } from './drawer-leak';
+
+/** 엔진 바뀜은 엔진 안내 한 통이 알림 — 켜져 있으면 DM 답 꼬리 줄(「↪ GPT 가 대신 답했어요」)은 안 붙임(12/02 검토 — 한 일을
+ *  안내, 꼬리, 진행 줄로 세 번 알림). 서랍 차례는 안내가 안 가므로 꼬리를 그대로 둠 */
+function engineNoticeOnly(): boolean { return process.env.ENGINE_NOTICE === 'on'; }
+
+/** 권한 단추의 도구 이름을 하는 일로(12/02 「권한 거부: `Bash`」 — 세나 글에 도구 이름 금지). 모르는 도구는 「다른 도구」 */
+export function toolPlain(tool: string): string {
+  if (tool === 'Bash' || tool === 'PowerShell') return 'PC 명령';
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) return '파일 고치기';
+  if (/^(WebFetch|WebSearch)$/.test(tool)) return '웹 보기';
+  if (tool.startsWith('mcp__')) return '연결된 서비스';
+  return '다른 도구';
+}
 import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
@@ -2807,12 +2820,12 @@ export class SlackHandler {
     });
     setTimeout(() => this.pendingDenials.delete(denialId), 10 * 60 * 1000);
 
-    const toolList = uniqueTools.map(tl => `\`${tl}\``).join(', ');
+    const toolList = uniqueTools.map(toolPlain).join(', ');
     const elements: any[] = [
       // Per-tool "Allow" buttons (max 3)
       ...uniqueTools.slice(0, 3).map(tool => ({
         type: 'button',
-        text: { type: 'plain_text', text: t('permission.allowTool', locale, { toolName: tool }) },
+        text: { type: 'plain_text', text: t('permission.allowTool', locale, { toolName: toolPlain(tool) }) },
         action_id: `allow_denied_tool_${tool}`,
         value: JSON.stringify({ denialId, tool }),
       })),
@@ -3342,7 +3355,7 @@ export class SlackHandler {
         // 판에서 온 차례가 「조용히」로 답했으면 답이 안 보이므로 표시 줄도 안 올린다.
         // 엔진이 바뀐 첫 답에만 붙인다(V3 · `shouldMark`) — 서랍 차례는 늘(서랍 답에 남는 글).
         if (!((event as any).pushed && isQuietReply(reply))
-            && ((event as any).drawer || shouldMark('claude-api', a.block, claudeWrites || undefined))) {
+            && ((event as any).drawer || (!engineNoticeOnly() && shouldMark('claude-api', a.block, claudeWrites || undefined)))) {
           const marker = claudeApiMarkerLines({ block: a.block, ...(claudeWrites ? { handover: claudeWrites } : {}) }).join('\n');
           await a.say({ text: marker, blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: marker }] }], thread_ts: a.replyTs });
         }
@@ -3383,7 +3396,7 @@ export class SlackHandler {
     const handle: TurnHandle = { interrupt: () => { stopped = true; kill?.(); } };
     this.activeProcesses.set(sessionKey, handle);
     patchInflight(sessionKey, { engine: 'codex', steps: [...a.claudeSteps, CODEX_INFLIGHT_STEP], sessionId: a.sessionId });
-    a.status('Claude 가 막혀서 GPT 가 이어서 하고 있어요');
+    a.status('이어서 답을 만들고 있어요');
     try {
       const claudeWrites = a.claudeSteps.filter((s) => s.write).length;
       const context = event.replay ? (event.replayNote ?? '') : await this.getBotUserId()
@@ -3432,7 +3445,7 @@ export class SlackHandler {
         // 판에서 온 차례가 「조용히」로 답했으면 답이 안 보이므로 표시 줄도 안 올린다.
         // 엔진이 바뀐 첫 답에만 붙인다(V3 · `shouldMark`) — 서랍 차례는 늘(서랍 답에 남는 글).
         if (!((event as any).pushed && isQuietReply(reply))
-            && ((event as any).drawer || shouldMark('codex', a.block, claudeWrites || undefined))) {
+            && ((event as any).drawer || (!engineNoticeOnly() && shouldMark('codex', a.block, claudeWrites || undefined)))) {
           const marker = markerLines({ model, block: a.block, ...(claudeWrites ? { handover: claudeWrites } : {}) }).join('\n');
           await a.say({ text: marker, blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: marker }] }], thread_ts: a.replyTs });
         }
@@ -3480,7 +3493,7 @@ export class SlackHandler {
     patchInflight(sessionKey, { engine: rung, steps: [...a.claudeSteps], sessionId: a.sessionId });
     const model = (rung === 'agy-gemini' ? serviceAgy(a.claudeModel, INTERACTIVE_EFFORT) : undefined) ?? agyModel(rung);
     const display = agyDisplay(rung, model.label);
-    a.status(`앞 엔진이 막혀서 ${displayFamily(display)} 가 이어서 하고 있어요${rung === 'agy-gemini' ? '(조금 느려요)' : ''}`);
+    a.status(`이어서 답을 만들고 있어요${rung === 'agy-gemini' ? '(조금 느려요)' : ''}`);
     const fail = async (kind: string, detail?: string): Promise<FallbackResult> => {
       appendLedger({ channel, engine: rung, model: display, captureId, outcome: kind });
       const next = await a.nextAfter(rung);
@@ -3576,7 +3589,7 @@ export class SlackHandler {
         const body = [quiet ? '' : plan.reply, report, held].filter(Boolean).join('\n\n');
         if (body) await a.say({ text: this.formatMessage(body, true), thread_ts: a.replyTs });
         // 엔진이 바뀐 첫 답에만 붙인다(V3 · `shouldMark`) — 서랍 차례는 늘(서랍 답에 남는 글).
-        if ((event as any).drawer || shouldMark(rung, a.block, priorWrites || undefined)) {
+        if ((event as any).drawer || (!engineNoticeOnly() && shouldMark(rung, a.block, priorWrites || undefined))) {
           const marker = agyMarkerLines({
             display, claudeBlock: a.block, above: a.ladder.slice(0, Math.max(0, a.ladder.indexOf(rung))),
             st: engineState.load(), nowSec: engineState.nowSec(), ...(priorWrites ? { handover: priorWrites } : {}),

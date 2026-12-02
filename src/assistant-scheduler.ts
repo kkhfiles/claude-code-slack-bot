@@ -14,14 +14,14 @@ import { isWorkAssistantEnabled, briefNudge, quickUpdate,
   noteUpdate, stageUpdate, summaryCandidates, summaryApply,
   refreshBoardIfChanged, isQuietPeriod, sessionFocusWithin, currentStore,
   offsitePush, commitHarvest, remindDue, remindDone, deliverHeld, finishDrawerTurn, closeDrawerCapture, captureToInbox,
-  workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, boardOutputToTell, dropCapture,
+  workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, digestMorning, boardOutputToTell, dropCapture,
   offDays, ymd, narrowTask, narrowCard, narrowApply, narrowCodex, codexTurn, codexWritableDirs, commitVaultLeftovers,
   improveGather, improveAccept, improveShow, improvePosted, improveDecide, runTasks, sessionDmClosed } from './work-assistant';
 import * as sessionDm from './session-dm';
 import { agyRungsOn, agyText } from './agy-turn';
 import { AGY_BRIEF_NOTE, AGY_FOCUS_NOTE, parseTaskList, parseFocusReply, runActions, validateActions } from './agy-actions';
 import type { QuickOutcome } from './work-assistant';
-import { alertRouteOn, buildDeskLine, holdNotice, DESK_SITE } from './alert-route';
+import { alertRouteOn, buildDeskLine, buildDeskBullets, holdNotice, DESK_SITE } from './alert-route';
 import { personaNote } from './persona';
 import { alertRefMetadata } from './dm-context';
 
@@ -960,6 +960,8 @@ export class AssistantScheduler {
   private focusBusy = false;
   /** 브리핑이 도는 중 — 예약 · 놓친 것 · 회복 뒤 다시가 겹쳐 두 번 올리지 않게. */
   private briefingBusy = false;
+  /** 08시 한 통이 처리 제안 줄을 실은 날(한국 날짜) — 그날 postDeskLine 은 따로 안 보냄 */
+  private deskLineDay = '';
   /** 한도 재시도 계획을 지금 돌리는 중 — 기동 · 회복이 겹쳐 같은 계획을 두 번 돌리지 않게. */
   private retryBusy = false;
   private summaryTimer: Task | null = null;
@@ -1747,6 +1749,8 @@ export class AssistantScheduler {
    * **올린 뒤에** 표시를 옮긴다 — 못 올린 날은 다음 한 줄이 같이 센다.
    */
   private async postDeskLine(): Promise<void> {
+    // 08시 한 통이 오늘 이미 실었으면 따로 안 보냄(`deliverBriefing`)
+    if (this.deskLineDay === kstDate(new Date())) return;
     try {
       const d = reportLogAvailable() ? await this.actionPipeline.digestCount() : null;
       const m = await mailQuiet();
@@ -2873,7 +2877,23 @@ export class AssistantScheduler {
     if (got !== 'ok') return got;
     // 추정 비용 줄(24시간 · 7일 · 30일 달러)은 브리핑에서 뺐다 — 구독이라 청구액이 아닌 추정 달러였다
     // (2026-11-30 실장 결정 「문구반영 — 매일까지」). 숫자는 `-cost` 로 본다
-    await this.sendMessage(result.text + this.formatErrorReport());
+    // 08시 한 통(12/02 실장님 결정 아침한통 「한통」, 스위치 dm_one) — 묶음 불릿과 처리 제안 줄을 브리핑에 붙여 한 통으로. 꺼져
+    // 있으면 묶음 불릿이 빈 글이고 예전처럼 브리핑만
+    const bullets = await digestMorning();
+    let extra = '';
+    let mailNewest = '';
+    if (bullets) {
+      const d = reportLogAvailable() ? await this.actionPipeline.digestCount().catch(() => null) : null;
+      const m = await mailQuiet();
+      mailNewest = m?.newest ?? '';
+      const desk = buildDeskBullets(d ? d.need : null, m ? m.threads : null, d?.site || DESK_SITE);
+      extra = `\n\n${bullets}${desk ? `\n${desk}` : ''}`;
+      this.deskLineDay = kstDate(new Date());
+    }
+    await this.sendMessage(result.text + extra + this.formatErrorReport());
+    if (mailNewest && !(await mailQuietMark(mailNewest))) {
+      this.logger.warn(`08시 한 통 — 메일 처리 표시를 못 옮김 · 다음 한 줄이 또 셈 (${mailNewest})`);
+    }
     this.markBriefingDelivered(how, result.servedBy);
     return 'posted';
   }

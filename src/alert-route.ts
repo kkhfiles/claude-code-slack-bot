@@ -30,6 +30,19 @@ export function holdNotice(kind: string, env: NodeJS.ProcessEnv = process.env): 
  * 아침 한 줄 — 「🗂 처리 제안 N건 · 메일 처리 M건 — desk 에서 보기」. 둘 다 0 이면 null(안 보낸다).
  * `null` 값은 못 읽은 것 — 0 과 섞으면 못 읽은 날이 「없음」으로 읽혀서 따로 적는다.
  */
+/**
+ * 08시 한 통의 처리 제안과 메일 몫 — 묶음 머리 불릿 아래 하위 불릿으로(12/02 실장님 「링크는 하위 불릿으로」). 둘 다 0 이면 null.
+ */
+export function buildDeskBullets(proposals: number | null, mail: number | null, site: string): string | null {
+  const url = `${site.replace(/\/+$/, '')}/actions/`;
+  const subs: string[] = [];
+  if (proposals === null) subs.push('    ◦ 처리 제안 못 읽음');
+  else if (proposals > 0) subs.push(`    ◦ <${url}|처리 제안 ${proposals}건>`);
+  if (mail === null) subs.push('    ◦ 메일 처리 못 셈');
+  else if (mail > 0) subs.push(`    ◦ <${url}|조용히 처리한 메일 ${mail}건>`);
+  return subs.length ? ['• 데스크 처리 제안과 메일', ...subs].join('\n') : null;
+}
+
 export function buildDeskLine(proposals: number | null, mail: number | null, site: string,
                               extra: { stuck?: number; queued?: number } = {}): string | null {
   const parts: string[] = [];

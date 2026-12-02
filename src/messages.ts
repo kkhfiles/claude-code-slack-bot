@@ -199,15 +199,15 @@ const messages: Record<string, Record<Locale, string>> = {
   // --- Permission denial (CLI mode) ---
   'permission.denied': {
     en: 'Permission denied for: {{tools}}. The task was paused.',
-    ko: '권한 거부: {{tools}} — 작업 일시 중지',
+    ko: '이 일을 이어 하려면 {{tools}}을 허락해 주셔야 해요. 허락하실 때까지 멈춰 있을게요.',
   },
   'permission.allowTool': {
     en: 'Allow {{toolName}}',
-    ko: '{{toolName}} 허용',
+    ko: '{{toolName}} 허락',
   },
   'permission.allowAllAndResume': {
     en: 'Allow All & Resume',
-    ko: '모두 허용 & 계속',
+    ko: '모두 허락하고 이어서',
   },
   'permission.resuming': {
     en: 'Resuming with approved tools...',
