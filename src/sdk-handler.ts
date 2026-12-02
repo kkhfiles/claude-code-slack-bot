@@ -366,13 +366,19 @@ export class SdkHandler {
    * ⚠️ **여기서 터져도 아무 일도 없어야 한다** — 이것은 빠르게 하는 장치이지
    * 반영의 일부가 아니다.
    */
-  prewarm(opts: SdkRunOptions, ttlMs: number = SdkHandler.WARM_TTL_MS): void {
+  /**
+   * `since` — 부른 차례가 자기 `runQuery` 직전에 읽은 `runCount`. 주면 그 뒤에 같은 세션의 다른 차례가 시작됐는지를
+   * 본다(앞 차례를 끊고 들어온 차례, 앞 차례가 끝나기를 기다리던 차례가 이 차례의 뒤처리 중에 먼저 뜬 경우). 안 주면
+   * 부탁받은 때부터 잰다.
+   */
+  prewarm(opts: SdkRunOptions, ttlMs: number = SdkHandler.WARM_TTL_MS, since?: number): void {
     // 크레딧을 명시한 칸(`claude-api`)은 미리 띄우지 않는다 — 폴백 차례는 드물어 맞을 일이 없다. 장부가 키를 준 보통 차례는
     // 미리 띄운다: 같은 `buildOptions` 를 지나 키가 지문(환경)에 들어가므로, 키가 바뀌거나 구독으로 돌면 그 자리는 안 맞고 새로 뜬다.
     if (opts.billing === 'api') { skipWarm('api', opts); return; }
     // 부탁받은 때의 차례 번호 — 메모리를 재는 동안 같은 세션의 다음 차례가 시작됐는지 가른다(`superseded`).
     const sid = opts.resumeSessionId ?? opts.session?.sessionId ?? '';
-    const askedAt = this.runSeq;
+    // 차례 쪽이 자기 시작 직전 번호(`since`)를 주면 그것부터 — 이 차례 자신의 시작(since + 1)은 같은 세션이어도 안 센다.
+    const askedAt = since === undefined ? this.runSeq : since + 1;
     // 메모리를 잴 수단이 있으면 재고 띄운다(비동기) · 없으면 곧바로(시험이 이 길이다).
     if (this.memorySample) {
       this.memorySample()
@@ -391,6 +397,8 @@ export class SdkHandler {
    */
   private runSeq = 0;
   private sessionRuns = new Map<string, number>();
+  /** 지금까지 시작한 차례 수 — 차례 쪽이 `runQuery` 직전에 읽어 `prewarm` 의 `since` 로 넘긴다. */
+  get runCount(): number { return this.runSeq; }
   /** 세션별 기록은 이만큼만 — 오래된 것부터 버린다(봇이 며칠 떠 있어도 안 불어나게). */
   static SESSION_RUNS_KEEP = 200;
 

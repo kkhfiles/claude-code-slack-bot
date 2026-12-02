@@ -1910,6 +1910,8 @@ export class SlackHandler {
     // 줄일 값이 있는지는 재 봐야 안다 — 짐작으로 손대지 않는다.
     // 미리 띄우기는 차례가 **끝난 뒤**에 하므로, 그때 쓸 옵션을 여기 들어 둔다.
     let sdkOptsForWarm: SdkRunOptions | null = null;
+    // 이 차례가 `runQuery` 직전에 읽은 차례 수 — 그 뒤 같은 세션의 다음 차례가 먼저 떴으면 미리 띄우지 않는다(`prewarm` 의 `since`)
+    let warmSince: number | undefined;
     // 내부 번호 점검(`internal-labels.ts`) — 이 차례에 거르나, 어느 세나 세션인가. `finally` 가 기록을 지운다
     let labelWant = false;
     let labelSid = '';
@@ -2143,6 +2145,7 @@ export class SlackHandler {
         claudeSkipped = pick !== 'claude';
         if (claudeSkipped) this.logger.warn('Claude 가 막혀 있어 띄우지 않습니다(DM 폴백)', { next: pick });
       }
+      warmSince = this.sdkHandler.runCount;
       const cliProcess: AsyncIterable<CliEvent> & TurnHandle = claudeSkipped
         ? skippedTurn()
         : this.sdkHandler.runQuery(sessionPrompt, sdkOpts);
@@ -2742,13 +2745,13 @@ export class SlackHandler {
       // Claude 가 막혀 GPT 가 받은 차례(DM 폴백) 뒤에도 안 띄운다 — 다음 차례도 Claude 를 건너뛰어 그냥 남는다.
       // 메일 후보 차례 뒤에는 그 차례의 웹 도구 제한을 빼고 띄운다 — 다음 차례는 대개 DM, 서랍이다(`warmOptsAfter`).
       // 안 띄우면 까닭을 관찰 기록에 남긴다(`skipWarm` · 2026-12-03) — 다음 차례의 「자리 없음」을 가른다.
-      // 사람이 끊은 차례(`turnStopped`) 뒤에도 안 띄운다(2026-12-03). 메모리를 재는 동안 같은 세션의 다음 차례가
-      // 시작된 경우는 `SdkHandler.prewarmNow` 가 접는다(`superseded`).
+      // 사람이 끊은 차례(`turnStopped`) 뒤에도 안 띄운다(2026-12-03). 이 차례가 뜬 뒤 같은 세션의 다음 차례가 먼저
+      // 시작된 경우(이 차례를 끊고 들어옴, 메모리를 재는 동안 뜸)는 `SdkHandler.prewarmNow` 가 접는다(`superseded`).
       if (sdkOptsForWarm) {
         const skip = turnStopped ? 'stopped' : event.resumeSessionId ? 'resumed'
           : claudeSkipped ? 'claude_skipped' : fallbackDone ? 'fallback' : '';
         if (skip) skipWarm(skip, sdkOptsForWarm);
-        else this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), SdkHandler.CHAT_WARM_TTL_MS);
+        else this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), SdkHandler.CHAT_WARM_TTL_MS, warmSince);
       }
 
       if (session?.sessionId) {

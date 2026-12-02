@@ -512,8 +512,26 @@ const NARROW = { ...OPTS, tools: [], settingSources: [], skipMcp: true, appendSy
   eq('세션이 없는 길은 안 접는다', [calls.length, h.warmCount], [2, 1]);
   h.dropAllWarm('시험');
 
+  // 앞 차례를 끊고 들어온 차례가 앞 차례의 뒤처리보다 먼저 뜬 경우 — 차례 쪽이 자기 시작 직전 번호(`since`)를 넘기면 접는다
+  fs.rmSync(EVENTS, { force: true });
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  const since = h.runCount;
+  h.runQuery('앞 차례', SESSION_OPTS);
+  h.runQuery('끊고 들어온 차례', SESSION_OPTS);
+  h.prewarm(SESSION_OPTS, 60_000, since);          // 앞 차례의 뒤처리
+  eq('뒤처리보다 먼저 뜬 다음 차례가 있으면 안 띄운다', [calls.length, h.warmCount, evs()], [2, 0, ['superseded']]);
+  const since2 = h.runCount;
+  h.runQuery('혼자인 차례', SESSION_OPTS);
+  h.runQuery('다른 방', OTHER);
+  h.prewarm(SESSION_OPTS, 60_000, since2);
+  eq('자기 시작과 다른 세션은 안 센다', [calls.length, h.warmCount], [5, 1]);
+  h.dropAllWarm('시험');
+
   const sh = fs.readFileSync(path.join(ROOT, 'dist', 'slack-handler.js'), 'utf8');
   eq('사람이 끊은 차례 뒤에는 안 띄운다', /turnStopped \? 'stopped'/.test(sh), true);
+  eq('차례 쪽이 시작 직전 번호를 넘긴다',
+    /warmSince = this\.sdkHandler\.runCount;\s*const cliProcess/.test(sh) && /CHAT_WARM_TTL_MS, warmSince\)/.test(sh), true);
 }
 
 if (fails.length) {
