@@ -425,6 +425,33 @@ const NARROW = { ...OPTS, tools: [], settingSources: [], skipMcp: true, appendSy
   eq('제한을 안 빼면 DM 차례가 못 쓴다', calls.length, 2);
 }
 
+// 26. **안 띄운 까닭이 관찰 기록에 남는다** (2026-12-03) — 메모리 문, 크레딧 명시 칸, 띄우기 실패. 문턱은 그대로다.
+{
+  const CHAT = { ...OPTS, env: { WORK_ASSISTANT_CAPTURE_FILE: 'x.json' } };
+  const skips = () => (fs.existsSync(EVENTS)
+    ? fs.readFileSync(EVENTS, 'utf-8').split('\n').filter(Boolean).map((x) => JSON.parse(x)) : [])
+    .filter((e) => e.kind === 'prewarm_skip').map((e) => [e.why, e.mode ?? '']);
+  fs.rmSync(EVENTS, { force: true });
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  h.memoryHigh = () => true;
+  h.prewarm(CHAT);
+  h.memoryHigh = () => false;
+  h.prewarm({ ...CHAT, billing: 'api' });
+  SdkHandler.queryFn = () => { throw new Error('띄우기 실패'); };
+  h.prewarm(CHAT);
+  SdkHandler.queryFn = fakeQuery;
+  h.prewarm(CHAT);                     // 띄운 것은 안 적는다
+  eq('생략 까닭 셋이 남는다', skips(), [['memory', 'chat'], ['api', 'chat'], ['error', 'chat']]);
+  eq('띄운 것은 하나', [calls.length, h.warmCount], [1, 1]);
+  h.dropAllWarm('시험');
+
+  // 차례 쪽이 안 띄우는 셋(옛 세션을 이어 감, Claude 를 건너뜀, 폴백이 받음)도 까닭을 남긴다
+  const sh = fs.readFileSync(path.join(ROOT, 'dist', 'slack-handler.js'), 'utf8');
+  eq('차례 쪽 생략 까닭 셋', ['resumed', 'claude_skipped', 'fallback'].every((w) => sh.includes(`'${w}'`))
+    && /skipWarm\)\(skip, sdkOptsForWarm\)/.test(sh), true);
+}
+
 if (fails.length) {
   console.log(`실패 ${fails.length}건\n`);
   for (const f of fails) console.log('  ✗ ' + f);
@@ -435,5 +462,5 @@ if (fails.length) {
     + '터져도 평소대로 · 넣고 닫힘 · 캡처 id 가 옵션에 안 박힘 · 갈린 칸을 말함 · '
     + '세션을 이어받는 차례도 맞음 · 떼면 못 씀 · 부르는 쪽이 옵션을 안 고침 · '
     + '남의 자리를 안 버림 · 자리 둘 · 같은 지문 한 자리 · 차면 오래된 것부터 · 메모리 높으면 안 띄움 · 자리별 유지 시간 · '
-    + '메모리 문 85·80 이력 · 띄우기 직전 측정 · 규칙 파일이 바뀌면 안 씀 · 좁은 길이 같은 객체로 띄움 · 메일 차례 뒤에는 웹 제한을 빼고 띄움)');
+    + '메모리 문 85·80 이력 · 띄우기 직전 측정 · 규칙 파일이 바뀌면 안 씀 · 좁은 길이 같은 객체로 띄움 · 메일 차례 뒤에는 웹 제한을 빼고 띄움 · 안 띄운 까닭을 남김)');
 }

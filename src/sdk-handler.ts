@@ -369,7 +369,7 @@ export class SdkHandler {
   prewarm(opts: SdkRunOptions, ttlMs: number = SdkHandler.WARM_TTL_MS): void {
     // 크레딧을 명시한 칸(`claude-api`)은 미리 띄우지 않는다 — 폴백 차례는 드물어 맞을 일이 없다. 장부가 키를 준 보통 차례는
     // 미리 띄운다: 같은 `buildOptions` 를 지나 키가 지문(환경)에 들어가므로, 키가 바뀌거나 구독으로 돌면 그 자리는 안 맞고 새로 뜬다.
-    if (opts.billing === 'api') return;
+    if (opts.billing === 'api') { skipWarm('api', opts); return; }
     // 메모리를 잴 수단이 있으면 재고 띄운다(비동기) · 없으면 곧바로(시험이 이 길이다).
     if (this.memorySample) {
       this.memorySample()
@@ -387,6 +387,7 @@ export class SdkHandler {
       // 종료 문턱(90%)을 앞당기면 안 된다. 미리 띄운 것은 다시 띄우면 그만인 것이다.
       if (this.memoryHigh()) {
         if (this.warms.size) this.dropAllWarm('메모리가 높음');
+        skipWarm('memory', opts);
         return;
       }
       const built = this.buildOptions('', opts);
@@ -413,6 +414,7 @@ export class SdkHandler {
       this.logger.info('세션을 미리 띄워 둠', { slots: this.warms.size, ttlMin: Math.round(ttlMs / 60_000) });
     } catch (err) {
       this.logger.error('미리 띄우기 실패 (평소대로 돕니다)', err);
+      skipWarm('error', opts);
     }
   }
 
@@ -480,8 +482,7 @@ export class SdkHandler {
     // **맞았나 · 왜 안 맞았나를 관찰 기록에 남긴다** (2026-10-02) — 로그 한 줄로는 하루에 몇 번
     // 맞았는지를 못 센다. 미리 띄우기가 있는 두 길(좁은 길 · 대화 세션)만 적는다 — 분석 세션까지
     // 「없음」으로 적으면 맞힌 비율이 저절로 낮아 보인다. 값은 안 싣고 칸 이름만(`warmDiff`).
-    const mode = opts.env?.ASSISTANT_MODE === 'narrow' ? 'narrow'
-      : opts.env?.WORK_ASSISTANT_CAPTURE_FILE ? 'chat' : '';
+    const mode = warmModeOf(opts);
     const w = this.warms.get(key);
     if (w) {
       // 날짜가 바뀌었으면 안 쓴다 — 띄울 때의 오늘 날짜를 들고 있어, 자정을 넘긴 차례가 어제로 답한다(90분 보관 재검토 2026-11-26)
@@ -785,6 +786,22 @@ export class WarmMemoryGate {
     } else this.lowStreak = 0;
     return this.high;
   }
+}
+
+/** 미리 띄우기가 있는 두 길 — 좁은 길(`narrow`)과 세나 대화(`chat`). 그 밖은 빈 글자(관찰 기록에 안 적음). */
+export function warmModeOf(opts: SdkRunOptions): '' | 'narrow' | 'chat' {
+  return opts.env?.ASSISTANT_MODE === 'narrow' ? 'narrow'
+    : opts.env?.WORK_ASSISTANT_CAPTURE_FILE ? 'chat' : '';
+}
+
+/**
+ * **미리 띄우기를 생략한 까닭을 관찰 기록에 남긴다**(2026-12-03) — 전에는 메모리 문이 닫혀 안 띄운 것이 기록에
+ * 없어서, 다음 차례의 「자리 없음(none)」이 왜 났는지 못 갈랐다. 까닭은 짧은 영문 낱말 하나(값과 프롬프트는 안 실음).
+ * 문턱은 안 바꾼다 — 세기만 한다.
+ */
+export function skipWarm(why: string, opts?: SdkRunOptions): void {
+  const mode = opts ? warmModeOf(opts) : '';
+  recordEvent('prewarm_skip', mode ? { why, mode } : { why });
 }
 
 /**

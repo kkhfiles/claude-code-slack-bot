@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { CliHandler, type CliEvent, type CliAssistantEvent, type CliInitEvent, type CliResultEvent, type CliRateLimitEvent } from './cli-handler';
-import { SdkHandler, SdkProcess, SdkRunOptions, warmOptsAfter } from './sdk-handler';
+import { SdkHandler, SdkProcess, SdkRunOptions, skipWarm, warmOptsAfter } from './sdk-handler';
 import { PendingDenial } from './types';
 import { Logger } from './logger';
 import { caught, every, type Task } from './recurring';
@@ -2741,8 +2741,11 @@ export class SlackHandler {
       // 옛 세션을 이어 간 차례(보류 v2) 뒤에는 안 띄운다 — 다음 차례는 원래 세션이라 지문이 안 맞는다.
       // Claude 가 막혀 GPT 가 받은 차례(DM 폴백) 뒤에도 안 띄운다 — 다음 차례도 Claude 를 건너뛰어 그냥 남는다.
       // 메일 후보 차례 뒤에는 그 차례의 웹 도구 제한을 빼고 띄운다 — 다음 차례는 대개 DM, 서랍이다(`warmOptsAfter`).
-      if (sdkOptsForWarm && !event.resumeSessionId && !claudeSkipped && !fallbackDone) {
-        this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), SdkHandler.CHAT_WARM_TTL_MS);
+      // 안 띄우면 까닭을 관찰 기록에 남긴다(`skipWarm` · 2026-12-03) — 다음 차례의 「자리 없음」을 가른다.
+      if (sdkOptsForWarm) {
+        const skip = event.resumeSessionId ? 'resumed' : claudeSkipped ? 'claude_skipped' : fallbackDone ? 'fallback' : '';
+        if (skip) skipWarm(skip, sdkOptsForWarm);
+        else this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), SdkHandler.CHAT_WARM_TTL_MS);
       }
 
       if (session?.sessionId) {
