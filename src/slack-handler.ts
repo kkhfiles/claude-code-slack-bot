@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { CliHandler, type CliEvent, type CliAssistantEvent, type CliInitEvent, type CliResultEvent, type CliRateLimitEvent } from './cli-handler';
-import { SdkHandler, SdkProcess, SdkRunOptions } from './sdk-handler';
+import { SdkHandler, SdkProcess, SdkRunOptions, warmOptsAfter } from './sdk-handler';
 import { PendingDenial } from './types';
 import { Logger } from './logger';
 import { caught, every, type Task } from './recurring';
@@ -2048,7 +2048,8 @@ export class SlackHandler {
         model: channelModel,
         permissionMode: isPlanMode ? 'plan' as const : botPermLevel,
         allowedTools,
-        // 메일 후보 차례는 웹 도구를 막는다 — 미리 띄운 세션은 옵션 지문이 달라 안 쓰이고 새로 띄운다(warmKey)
+        // 메일 후보 차례는 웹 도구를 막는다 — 미리 띄운 세션은 옵션 지문이 달라 안 쓰이고 새로 띄운다(warmKey).
+        // 이 차례 뒤에 미리 띄울 때는 이 제한을 빼고 DM 모양으로 띄운다(`warmOptsAfter`)
         ...(event.noWeb ? { disallowedTools: ['WebFetch', 'WebSearch'] } : {}),
         env: queryEnv,
         // 엔진 연습(`.engine-drill.json`)은 대화 차례에만 — 예약 일은 `scope: all` 일 때만 받는다.
@@ -2739,8 +2740,9 @@ export class SlackHandler {
       // 아니다. `prewarm` 이 통째로 `try` 로 감싸여 있다.
       // 옛 세션을 이어 간 차례(보류 v2) 뒤에는 안 띄운다 — 다음 차례는 원래 세션이라 지문이 안 맞는다.
       // Claude 가 막혀 GPT 가 받은 차례(DM 폴백) 뒤에도 안 띄운다 — 다음 차례도 Claude 를 건너뛰어 그냥 남는다.
+      // 메일 후보 차례 뒤에는 그 차례의 웹 도구 제한을 빼고 띄운다 — 다음 차례는 대개 DM, 서랍이다(`warmOptsAfter`).
       if (sdkOptsForWarm && !event.resumeSessionId && !claudeSkipped && !fallbackDone) {
-        this.sdkHandler.prewarm(sdkOptsForWarm, SdkHandler.CHAT_WARM_TTL_MS);
+        this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), SdkHandler.CHAT_WARM_TTL_MS);
       }
 
       if (session?.sessionId) {

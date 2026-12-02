@@ -788,6 +788,19 @@ export class WarmMemoryGate {
 }
 
 /**
+ * 차례가 끝난 뒤 미리 띄울 옵션 — **그 차례에만 붙은 도구 제한(`disallowedTools`)을 뺀다**(2026-12-03).
+ * 메일 후보 차례(`noWeb`)만 웹 도구를 막는데, 그 옵션 그대로 띄우면 다음 DM, 서랍 차례와 지문이 늘 갈려
+ * 메일 차례 뒤의 대화 차례가 매번 새로 떴다. 세션 위치(`session` 객체)를 비롯한 나머지 칸은 같은 값 그대로다.
+ * 미리 띄운 세션은 지문이 실제 차례와 같을 때만 쓰이므로, 웹을 막아야 하는 메일 차례가 이 자리를 받는 일은 없다
+ * (`check-prewarm` 25). 제한이 없으면 받은 객체를 그대로 돌려준다.
+ */
+export function warmOptsAfter(opts: SdkRunOptions): SdkRunOptions {
+  if (!opts.disallowedTools) return opts;
+  const { disallowedTools: _limitOfThisTurn, ...rest } = opts;
+  return rest;
+}
+
+/**
  * 두 지문이 **어느 칸에서** 갈렸나. 로그 한 줄에 담을 만큼만 낸다.
  *
  * ⚠️ **값을 안 찍는다** — 지문에는 OAuth 토큰과 시스템 프롬프트가 들어 있다.

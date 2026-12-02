@@ -34,7 +34,7 @@ const MOD = path.join(ROOT, 'dist', 'sdk-handler.js');
 // **require 보다 먼저** 정한다(모듈이 읽을 때 경로를 굳힌다).
 const EVENTS = path.join(fs.mkdtempSync(path.join(process.env.TEMP || '/tmp', 'warm-ev-')), 'ev.jsonl');
 process.env.WORK_EVENTS_FILE = EVENTS;
-const { SdkHandler, warmKey, warmDiff, pushableInput, settingsDigest } = require(MOD);
+const { SdkHandler, warmKey, warmDiff, pushableInput, settingsDigest, warmOptsAfter } = require(MOD);
 
 const fails = [];
 function eq(label, got, want) {
@@ -214,10 +214,11 @@ const SESSION_OPTS = {
 //     실제로 되살릴 때 `resumeSessionId` 를 덧씌워 `resumeSessionAt` 이 갈렸다.
 {
   const src = fs.readFileSync(path.join(ROOT, 'dist', 'slack-handler.js'), 'utf8');
-  const m = src.match(/sdkHandler\.prewarm\(([^)]*)\)/);
+  // 2026-12-03 부터 `warmOptsAfter` 한 겹을 지난다 — 그 함수가 도구 제한 말고는 아무것도 안 바꾸는지는 25번이 본다
+  const m = src.match(/sdkHandler\.prewarm\(\(0, sdk_handler_1\.warmOptsAfter\)\(([^)]*)\),([^)]*)\)/);
   // 둘째 인자(보관 시간)는 옵션이 아니라 지문에 안 든다 — 첫 인자만 본다
-  eq('미리 띄우기에 옵션을 그대로 넘긴다', m && m[1].split(',')[0].trim(), 'sdkOptsForWarm');
-  eq('세나 대화 차례 뒤 보관은 90분', m && /CHAT_WARM_TTL_MS/.test(m[1]), true);
+  eq('미리 띄우기에 옵션을 그대로 넘긴다', m && m[1].trim(), 'sdkOptsForWarm');
+  eq('세나 대화 차례 뒤 보관은 90분', m && /CHAT_WARM_TTL_MS/.test(m[2]), true);
   const { SdkHandler: H } = require(MOD);
   eq('세나 대화 보관 90분 · 기본 30분', [H.CHAT_WARM_TTL_MS, H.WARM_TTL_MS], [90 * 60_000, 30 * 60_000]);
 }
@@ -394,6 +395,36 @@ const NARROW = { ...OPTS, tools: [], settingSources: [], skipMcp: true, appendSy
   eq('프롬프트 글은 안 싣는다', JSON.stringify(ev).includes('맞음') || JSON.stringify(ev).includes('다름'), false);
 }
 
+// 25. **메일 후보 차례 뒤에는 웹 제한을 빼고 DM 모양으로 띄운다** (2026-12-03) — 메일 차례(`noWeb`)만 웹 도구를
+//     막아서, 그 옵션 그대로 띄우면 다음 DM, 서랍 차례가 늘 「다름(disallowedTools)」으로 새로 떴다.
+//     ⛔ 거꾸로 **메일 차례가 웹이 열린 자리를 받으면 안 된다** — 지문이 다르니 안 받는지를 같이 본다.
+{
+  const WEB_OFF = ['WebFetch', 'WebSearch'];
+  const MAIL = { ...SESSION_OPTS, disallowedTools: WEB_OFF };
+  eq('제한이 없으면 받은 객체 그대로', warmOptsAfter(SESSION_OPTS) === SESSION_OPTS, true);
+  const w = warmOptsAfter(MAIL);
+  eq('도구 제한만 빠진다', Object.keys(w).sort(), Object.keys(SESSION_OPTS).sort());
+  eq('세션 위치는 같은 객체', w.session === MAIL.session, true);
+  eq('받은 객체는 안 고친다', MAIL.disallowedTools, WEB_OFF);
+
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  h.prewarm(w);
+  h.runQuery('메일 후보', MAIL);
+  eq('메일 차례는 웹이 열린 자리를 안 받는다', [calls.length, h.warmCount], [2, 1]);
+  eq('새로 띄운 메일 차례는 웹을 막는다', calls[1]?.options?.disallowedTools, WEB_OFF);
+  h.runQuery('DM', SESSION_OPTS);
+  eq('다음 DM 차례가 그 자리를 쓴다', [calls.length, h.warmCount], [2, 0]);
+  eq('미리 띄운 자리에는 웹 제한이 없다', calls[0].options.disallowedTools, undefined);
+
+  // 짝 — 옛 모양(제한을 안 뺌)으로 띄우면 DM 차례가 못 쓴다. 위 단언이 무엇을 보는지 증명한다.
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  h.prewarm(MAIL);
+  h.runQuery('DM', SESSION_OPTS);
+  eq('제한을 안 빼면 DM 차례가 못 쓴다', calls.length, 2);
+}
+
 if (fails.length) {
   console.log(`실패 ${fails.length}건\n`);
   for (const f of fails) console.log('  ✗ ' + f);
@@ -404,5 +435,5 @@ if (fails.length) {
     + '터져도 평소대로 · 넣고 닫힘 · 캡처 id 가 옵션에 안 박힘 · 갈린 칸을 말함 · '
     + '세션을 이어받는 차례도 맞음 · 떼면 못 씀 · 부르는 쪽이 옵션을 안 고침 · '
     + '남의 자리를 안 버림 · 자리 둘 · 같은 지문 한 자리 · 차면 오래된 것부터 · 메모리 높으면 안 띄움 · 자리별 유지 시간 · '
-    + '메모리 문 85·80 이력 · 띄우기 직전 측정 · 규칙 파일이 바뀌면 안 씀 · 좁은 길이 같은 객체로 띄움)');
+    + '메모리 문 85·80 이력 · 띄우기 직전 측정 · 규칙 파일이 바뀌면 안 씀 · 좁은 길이 같은 객체로 띄움 · 메일 차례 뒤에는 웹 제한을 빼고 띄움)');
 }
