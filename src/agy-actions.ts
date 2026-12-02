@@ -127,7 +127,7 @@ export const AGY_DM_RULES = [
   '{"op":"add","title":"…","est":2,"importance":"H|M|L","size":"XS|S|M|L","soft":"YYYY-MM-DD","hard":"YYYY-MM-DD","next":"…","remind":"YYYY-MM-DD HH:MM","jira":"KEY-1"}',
   '  — title · est 필수. 모르면 est 2 · soft 다음 영업일+5일 · importance M · size M',
   '{"op":"update","id":"TSK-5","sets":{"칸":"값"}}',
-  '  — 칸: 제목 · 요약 · 상태(대기/진행중/완료/취소) · 중요도 · 크기 · 추정 시간 · 실제 소요 · 하드 마감 · 소프트 마감 · 내 차례 · 알림 · 다음 행동 · 메모 · 지라',
+  '  — 칸: 제목 · 요약 · 상태(대기/진행중/완료/취소) · 중요도 · 크기 · 추정 시간 · 실제 소요 · 하드 마감 · 소프트 마감 · 내 차례 · 알림 · 다음 행동 · 메모 · 지라 · 함께(주고받는 부서원 이름과 직함, 쉼표로)',
   '  — 날짜 칸과 알림만 빈 값("")으로 지울 수 있다. 하드 마감이 있으면 소프트 마감은 아무 데도 안 쓰인다.',
   '{"op":"log","id":"TSK-5","text":"진행 내용"}   (정기 업무 id 도 받는다)',
   '{"op":"defer","id":"TSK-5","reason":"사람이 한 말","soft":"YYYY-MM-DD"}',
@@ -418,13 +418,22 @@ const EXEC_TYPE = ['L0 수동', 'L1 AI보조', 'L2 AI실행+승인', 'L3 자동'
 /** 메일 판정 갈래 — `mail.py` 의 `BRANCHES` 와 같다. 「?」는 틀렸는데 정답 모름(`WRONG`). */
 const MAIL_BRANCHES = ['등록', '갱신', '회신', '버림', '물음'] as const;
 
-type SetKind = 'title' | 'line' | 'text' | 'status' | 'imp' | 'size' | 'num' | 'date' | 'remind' | 'jira';
+type SetKind = 'title' | 'line' | 'text' | 'people' | 'status' | 'imp' | 'size' | 'num' | 'date' | 'remind' | 'jira';
 /** `update` 가 바꿀 수 있는 칸 — 연기 횟수 · 사유는 `defer` 로, 작업 디렉터리 · 출처 · 순서는 안 받는다. */
 const SET_FIELDS: Record<string, SetKind> = {
   '제목': 'title', '요약': 'text', '상태': 'status', '중요도': 'imp', '크기': 'size',
   '추정 시간': 'num', '실제 소요': 'num', '하드 마감': 'date', '소프트 마감': 'date', '내 차례': 'date',
   '알림': 'remind', '다음 행동': 'line', '메모': 'text', '지라': 'jira',
+  // 이 업무로 주고받는 부서원(이름과 직함, 쉼표로 · 볼트 키 people) — 08:55 데일리 전 알림이 이 칸으로 고른다(12/02)
+  '함께': 'people',
 };
+
+/** 「함께」 — 글 칸과 같은 600자, 줄마다 나눠 적었으면 쉼표로 이어 한 줄(볼트는 쉼표로 잇는 이름 목록). */
+function people(v: unknown, name: string): string {
+  if (typeof v !== 'string') throw new Reject(`${name}: 글자가 아님`);
+  const joined = v.split(/\r\n?|\n/).map((s) => s.trim().replace(/,+$/, '').trim()).filter(Boolean).join(', ');
+  return line(joined, 600, name);
+}
 
 function setValue(k: string, v: unknown): string {
   // **제 칸만 본다** — 평범한 객체라 `constructor` · `toString` · `__proto__` 가 원형에서 딸려 와 목록을 통과했다.
@@ -440,6 +449,7 @@ function setValue(k: string, v: unknown): string {
     case 'title': return line(raw, 120, k);
     case 'line': return line(raw, 200, k);
     case 'text': return body(raw, 600, k);
+    case 'people': return people(raw, k);
     case 'status': return oneOf(raw, STATUS, k);
     case 'imp': return oneOf(raw, IMPORTANCE, k);
     case 'size': return oneOf(raw, SIZE, k);

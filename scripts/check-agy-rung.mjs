@@ -422,6 +422,14 @@ try {
     eq('글 칸은 비울 수 없음', one({ op: 'update', id: 'TSK-5', sets: { '다음 행동': '' } }).rejected[0]?.why, '다음 행동: 비울 수 없는 칸');
     eq('날짜 칸은 비울 수 있음', one({ op: 'update', id: 'TSK-5', sets: { '하드 마감': '' } }).ok[0]?.argv, ['update', '--id=TSK-5', '--set=하드 마감=']);
     eq('상태 낱말', one({ op: 'update', id: 'TSK-5', sets: { '상태': '끝' } }).rejected[0]?.why, '상태: 대기/진행중/완료/취소 중 하나만');
+    // 「함께」(12/02) — Claude · GPT 가 막혀 agy 로 넘어간 차례에서도 쓴다. 줄마다 적었으면 쉼표로 이어 한 줄
+    eq('함께 — 한 줄은 그대로', one({ op: 'update', id: 'TSK-5', sets: { '함께': '홍길동 전임, 김철수 선임' } }).ok[0]?.argv,
+      ['update', '--id=TSK-5', '--set=함께=홍길동 전임, 김철수 선임']);
+    eq('함께 — 줄바꿈은 쉼표로 이어 한 줄', one({ op: 'update', id: 'TSK-5', sets: { '함께': '홍길동 전임,\r\n김철수 선임\n\n 이영희 책임 ' } }).ok[0]?.argv,
+      ['update', '--id=TSK-5', '--set=함께=홍길동 전임, 김철수 선임, 이영희 책임']);
+    eq('함께 — 비울 수 없음', one({ op: 'update', id: 'TSK-5', sets: { '함께': '' } }).rejected[0]?.why, '함께: 비울 수 없는 칸');
+    eq('함께 — 600자 넘으면 거절', one({ op: 'update', id: 'TSK-5', sets: { '함께': '가'.repeat(601) } }).rejected[0]?.why, '함께: 600자를 넘음');
+    eq('함께 — 제어 문자 거절', one({ op: 'update', id: 'TSK-5', sets: { '함께': '홍길동\t전임' } }).rejected[0]?.why, '함께: 제어 문자가 있음');
     eq('quick — 번호표 번호 안 받음', one({ op: 'quick', text: '3 완료' }).rejected[0]?.why, '항목마다 TSK-n 으로 시작해야 함');
     eq('quick — TSK 로 시작', one({ op: 'quick', text: 'TSK-5 완료 · TSK-7 1h' }).ok[0]?.argv, ['quick', '--text=TSK-5 완료 · TSK-7 1h']);
     eq('정기 — 목록에 있는 id 만', [one({ op: 'recurring_done', id: 'devrel-sync' }).ok.length,
