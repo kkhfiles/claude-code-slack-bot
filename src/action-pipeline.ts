@@ -106,6 +106,13 @@ export interface PipelineDeps {
    * 제안 기록은 report-log 에 그대로 남고 desk 와 아침 한 줄이 보여 준다.
    */
   hold?: (kind: string) => boolean;
+  /**
+   * 밤과 쉬는 날인가 — 참이면 처리 흐름이 차례 중에 낸 알림을 `nightQueue` 파일에 쌓고, 업무일 08시 뒤 첫 2분 점검이
+   * `flushNight` 로 보낸다(2026-12-02 실장님 결정 밤스레드글 「아침으로」 — 11/27, 11/28 01시 스레드 글 3통이 결정 G25
+   * 「밤과 휴일 → 다음 업무일 첫 묶음」과 어긋남). 실장님이 부른 차례의 답(`announce`)은 그대로 바로.
+   */
+  night?: () => boolean;
+  nightQueue?: string;
 }
 
 /**
@@ -892,7 +899,7 @@ export class ActionPipeline {
         errorCollector.add('처리 제안', `${id} next 실패 — ${spec?.error}`);
         return 'error';
       }
-      await this.tell(spec.notify);
+      await this.tell(spec.notify, true);
       if (spec.job === 'again') continue;
       if (spec.job === 'busy') return 'busy';
       if (spec.job === 'wait' || spec.job === 'done') return 'stop';
@@ -953,16 +960,18 @@ export class ActionPipeline {
       return 'error';
     }
     this.logger.info(`${id} ${spec.title} → ${done.result} · ${done.state}`);
-    await this.tell(done.notify);
+    await this.tell(done.notify, true);
     return done.result === 'rate-limited' ? 'rate-limited' : 'next';
   }
 
-  private async tell(notes?: FlowNotice[]): Promise<void> {
-    for (const n of notes || []) {
-      if (this.deps.hold?.(n.kind)) {
-        this.logger.info(`${n.id} ${n.kind} 알림은 안 보냄 — desk 와 아침 한 줄로`);
-        continue;
-      }
+  private async tell(notes?: FlowNotice[], job = false): Promise<void> {
+    const keep = (notes || []).filter((n) => {
+      if (!this.deps.hold?.(n.kind)) return true;
+      this.logger.info(`${n.id} ${n.kind} 알림은 안 보냄 — desk 와 아침 한 줄로`);
+      return false;
+    });
+    if (job && keep.length && this.queueNight(keep)) return;
+    for (const n of keep) {
       try {
         let done = false;
         if (this.deps.thread) {
@@ -977,6 +986,44 @@ export class ActionPipeline {
         this.logger.warn('처리 제안 알림을 못 보냄', err);
       }
     }
+  }
+
+  /** 밤이면 알림을 아침 몫 파일에 쌓는다 — 쌓았으면 true. 못 쌓으면 false 로 바로 보낸다(알림을 잃지 않게). */
+  private queueNight(notes: FlowNotice[]): boolean {
+    const q = this.deps.nightQueue;
+    if (!q || !this.deps.night?.()) return false;
+    try {
+      fs.mkdirSync(path.dirname(q), { recursive: true });
+      fs.appendFileSync(q, notes.map((n) => JSON.stringify(n)).join('\n') + '\n', 'utf-8');
+      this.logger.info(`처리 제안 알림 ${notes.length}건 — 밤이라 다음 업무일 아침으로(${notes.map((n) => n.id).join(', ')})`);
+      return true;
+    } catch (err) {
+      this.logger.warn('밤 알림을 못 쌓음 — 바로 보냄', err);
+      return false;
+    }
+  }
+
+  /**
+   * 밤에 쌓은 알림을 보낸다 — 2분 점검이 부르고, 밤과 쉬는 날에는 아무것도 안 함. 보낸 수를 돌려준다.
+   * 보내기 전에 파일을 `.sending` 으로 옮겨, 보내는 사이 새로 쌓이는 것과 섞이지 않고 두 점검이 같은 글을 두 번 보내지 않게 한다.
+   * 보내다 죽어 `.sending` 이 남았으면 다음 점검이 그것부터 보낸다.
+   */
+  async flushNight(): Promise<number> {
+    const q = this.deps.nightQueue;
+    if (!q || this.deps.night?.()) return 0;
+    const sending = `${q}.sending`;
+    if (!fs.existsSync(sending)) {
+      try { fs.renameSync(q, sending); } catch { return 0; }
+    }
+    const notes: FlowNotice[] = [];
+    for (const ln of fs.readFileSync(sending, 'utf-8').split('\n')) {
+      if (!ln.trim()) continue;
+      try { notes.push(JSON.parse(ln)); } catch { this.logger.warn('밤 알림 한 줄을 못 읽음 — 건너뜀'); }
+    }
+    await this.tell(notes);
+    fs.rmSync(sending, { force: true });
+    if (notes.length) this.logger.info(`밤에 쌓은 처리 제안 알림 ${notes.length}건을 보냄`);
+    return notes.length;
   }
 
   // ── 제안 스레드(2026-10-12 사용자 결정) ─────────────────────────────

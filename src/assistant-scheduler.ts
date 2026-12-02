@@ -1046,6 +1046,14 @@ export class AssistantScheduler {
       afterResume: () => this.postActionDigest(),
       // 새로 생긴 제안의 즉시 알림은 `ALERT_ROUTE_DESK=on` 이면 안 보낸다 — desk 와 아침 한 줄로(2026-11-26 「세나정리」)
       hold: (kind) => holdNotice(kind),
+      // 밤(20~08시)과 쉬는 날에 처리 흐름이 낸 알림은 다음 업무일 08시 뒤 첫 2분 점검으로(2026-12-02 「아침으로」, 결정 G25).
+      // 끄는 문은 ACTION_NIGHT_HOLD=off
+      night: () => {
+        if (process.env.ACTION_NIGHT_HOLD === 'off') return false;
+        const d = new Date();
+        return d.getHours() < 8 || d.getHours() >= 20 || this.isNonWorkingDay(d).skip;
+      },
+      nightQueue: process.env.ACTION_NIGHT_QUEUE || path.join(os.homedir(), '.claude', 'state', 'stanley', 'action-night.jsonl'),
     });
   }
 
@@ -2190,6 +2198,12 @@ export class AssistantScheduler {
     if (this.heldBusy) return 0;
     this.heldBusy = true;
     try {
+      // 밤에 쌓은 처리 제안 알림 — 업무일 낮이면 보냄(밤과 쉬는 날에는 flushNight 가 아무것도 안 함). 넘어져도 보류 점검은 그대로
+      try {
+        await this.actionPipeline.flushNight();
+      } catch (err) {
+        this.logger.warn('밤에 쌓은 처리 제안 알림을 못 보냄', err);
+      }
       const { items: done, fail, errors } = await deliverHeld();
       if (done.length && !(await isQuietPeriod())) {
         await this.sendMessage(done.map((d) => `📨 ${d.line}`).join('\n'));

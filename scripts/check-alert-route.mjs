@@ -104,6 +104,31 @@ const pipe = (hold) => {
   ok('못 읽은 것은 시스템 이슈로', errorCollector.getAndClear().some((e) => e.message.includes('rc 1 · 시험')));
 }
 
+// ②-2 밤 알림은 아침으로(2026-12-02 「아침으로」) — 처리 흐름이 차례 중에 낸 것만 쌓고, 실장님이 부른 차례의 답은 바로
+{
+  const Q = path.join(TMP, 'night', 'action-night.jsonl');
+  let night = true;
+  const posts = [];
+  const p = new ActionPipeline({
+    run: async () => ({}), session: async () => { throw new Error('시험이 세션을 불렀다'); },
+    post: async (text) => { posts.push(text); }, night: () => night, nightQueue: Q,
+  });
+  await p.tell([NOTICE('result'), NOTICE('stuck')], true);
+  eq('밤에 처리 흐름이 낸 알림은 안 보냄', posts.length, 0);
+  eq('아침 몫 파일에 두 줄', fs.readFileSync(Q, 'utf-8').trim().split('\n').length, 2);
+  await p.tell([NOTICE('reviewed')]);
+  eq('실장님이 부른 차례의 답은 밤에도 바로', posts.length, 1);
+  eq('밤에는 쌓인 것을 안 보냄', await p.flushNight(), 0);
+  night = false;
+  eq('낮이 되면 쌓인 두 통을 보냄', await p.flushNight(), 2);
+  eq('보낸 글 수', posts.length, 3);
+  ok('보낸 뒤 파일이 비워짐', !fs.existsSync(Q) && !fs.existsSync(`${Q}.sending`));
+  eq('쌓인 것이 없으면 0', await p.flushNight(), 0);
+  const q2 = new ActionPipeline({ run: async () => ({}), session: async () => ({}), post: async (t) => { posts.push(t); } });
+  await q2.tell([NOTICE('result')], true);
+  eq('night 가 없으면 예전처럼 바로', posts.length, 4);
+}
+
 // ③ 아침 한 줄
 const SITE = 'https://desk.example';
 eq('둘 다 있으면 한 줄', buildDeskLine(25, 3, SITE), '🗂 처리 제안 25건 · 메일 처리 3건 — <https://desk.example/actions/|desk 에서 보기>');
