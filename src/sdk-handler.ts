@@ -370,19 +370,47 @@ export class SdkHandler {
     // 크레딧을 명시한 칸(`claude-api`)은 미리 띄우지 않는다 — 폴백 차례는 드물어 맞을 일이 없다. 장부가 키를 준 보통 차례는
     // 미리 띄운다: 같은 `buildOptions` 를 지나 키가 지문(환경)에 들어가므로, 키가 바뀌거나 구독으로 돌면 그 자리는 안 맞고 새로 뜬다.
     if (opts.billing === 'api') { skipWarm('api', opts); return; }
+    // 부탁받은 때의 차례 번호 — 메모리를 재는 동안 같은 세션의 다음 차례가 시작됐는지 가른다(`superseded`).
+    const sid = opts.resumeSessionId ?? opts.session?.sessionId ?? '';
+    const askedAt = this.runSeq;
     // 메모리를 잴 수단이 있으면 재고 띄운다(비동기) · 없으면 곧바로(시험이 이 길이다).
     if (this.memorySample) {
       this.memorySample()
         .then((pct) => { if (pct !== null) this.memoryGate.observe(pct); })
         .catch(() => { /* 못 재면 마지막 판정을 그대로 쓴다 */ })
-        .finally(() => this.prewarmNow(opts, ttlMs));
+        .finally(() => this.prewarmNow(opts, ttlMs, sid, askedAt));
       return;
     }
-    this.prewarmNow(opts, ttlMs);
+    this.prewarmNow(opts, ttlMs, sid, askedAt);
   }
 
-  private prewarmNow(opts: SdkRunOptions, ttlMs: number): void {
+  /**
+   * 차례 번호 — `runQuery` 가 시작될 때마다 하나 올리고, 세션별 마지막 시작 번호를 들고 있다(2026-12-03).
+   * 메모리를 재는 사이(PowerShell 한 번) 같은 세션의 다음 차례가 이미 시작됐으면, 지금 띄우는 것은 그 차례가 못 썼고
+   * 그 차례가 끝나면 이어 갈 지점이 옮겨 가 영영 안 맞는다 — 띄우면 낡은 위치로 자리만 90분 차지한다.
+   */
+  private runSeq = 0;
+  private sessionRuns = new Map<string, number>();
+  /** 세션별 기록은 이만큼만 — 오래된 것부터 버린다(봇이 며칠 떠 있어도 안 불어나게). */
+  static SESSION_RUNS_KEEP = 200;
+
+  private noteRun(sid: string): void {
+    this.runSeq += 1;
+    if (!sid) return;
+    this.sessionRuns.delete(sid);
+    this.sessionRuns.set(sid, this.runSeq);
+    while (this.sessionRuns.size > SdkHandler.SESSION_RUNS_KEEP) {
+      this.sessionRuns.delete(this.sessionRuns.keys().next().value as string);
+    }
+  }
+
+  private prewarmNow(opts: SdkRunOptions, ttlMs: number, sid = '', askedAt = this.runSeq): void {
     try {
+      // **부탁받은 뒤 같은 세션의 다음 차례가 시작됐으면 안 띄운다** — 위 `runSeq` 설명.
+      if (sid && (this.sessionRuns.get(sid) ?? 0) > askedAt) {
+        skipWarm('superseded', opts);
+        return;
+      }
       // **메모리가 높으면 안 띄우고 들고 있던 것도 버린다** — 빠르게 하는 장치가 감시기의
       // 종료 문턱(90%)을 앞당기면 안 된다. 미리 띄운 것은 다시 띄우면 그만인 것이다.
       if (this.memoryHigh()) {
@@ -438,6 +466,8 @@ export class SdkHandler {
   get warmCount(): number { return this.warms.size; }
 
   runQuery(prompt: string, opts: SdkRunOptions): SdkProcess {
+    // 차례가 시작됐다는 표시 — 메모리를 재며 기다리던 미리 띄우기가 이 세션이면 접는다(`prewarmNow`)
+    this.noteRun(opts.resumeSessionId ?? opts.session?.sessionId ?? '');
     // 크레딧으로 띄운 흐름 — 쓴 금액 · 크레딧 오류는 `credit-route.ts` 가 본다. 보통 길은 내보내기 전의 크레딧 오류를 구독으로 한 번 다시
     // 엔진 상태 열쇠 — 장부가 키를 준 보통 차례는 `claude-api`, 구독이면 `claude`. 11/27 물길 `all` 뒤로 보통 차례가 크레딧으로
     // 돌면서도 `claude`(구독) 칸에 「됐다」를 적어, 구독이 카드 한도로 멈춘 11/30 에도 그 칸이 12:25 성공으로 남았다

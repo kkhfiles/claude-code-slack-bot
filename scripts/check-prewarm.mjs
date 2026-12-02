@@ -452,6 +452,70 @@ const NARROW = { ...OPTS, tools: [], settingSources: [], skipMcp: true, appendSy
     && /skipWarm\)\(skip, sdkOptsForWarm\)/.test(sh), true);
 }
 
+// 27. **메모리를 재는 동안 같은 세션의 다음 차례가 시작됐으면 안 띄운다** (2026-12-03) — 그 차례는 이미 새로 떴고,
+//     끝나면 이어 갈 지점이 옮겨 가 이 자리는 영영 안 맞는다(낡은 위치로 90분 자리만 차지). 사람이 끊은 차례 뒤에도 안 띄운다.
+{
+  const later = () => { let done; const p = new Promise((r) => { done = r; }); return { p, done }; };
+  const evs = () => (fs.existsSync(EVENTS)
+    ? fs.readFileSync(EVENTS, 'utf-8').split('\n').filter(Boolean).map((x) => JSON.parse(x)) : [])
+    .filter((e) => e.kind === 'prewarm_skip').map((e) => e.why);
+  const OTHER = { ...OPTS, session: { sessionId: 'zzz-999', lastAssistantUuid: 'u-1' } };
+  const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
+
+  // 기다리는 사이 같은 세션의 차례가 시작됨 → 접음
+  fs.rmSync(EVENTS, { force: true });
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  let s = later();
+  h.memorySample = () => s.p;
+  h.prewarm(SESSION_OPTS);
+  h.runQuery('다음 차례', SESSION_OPTS);
+  eq('다음 차례는 새로 뜬다', calls.length, 1);
+  s.done(70);
+  await settle();
+  eq('재는 동안 다음 차례가 시작되면 안 띄운다', [calls.length, h.warmCount], [1, 0]);
+  eq('까닭은 superseded', evs(), ['superseded']);
+
+  // 다른 세션의 차례는 상관없다
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  s = later();
+  h.memorySample = () => s.p;
+  h.prewarm(SESSION_OPTS);
+  h.runQuery('다른 방', OTHER);
+  s.done(70);
+  await settle();
+  eq('다른 세션의 차례는 접지 않는다', [calls.length, h.warmCount], [2, 1]);
+  h.dropAllWarm('시험');
+
+  // 이 차례 자신의 시작(부탁보다 먼저)은 안 센다
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  h.runQuery('이 차례', SESSION_OPTS);
+  s = later();
+  h.memorySample = () => s.p;
+  h.prewarm(SESSION_OPTS);
+  s.done(70);
+  await settle();
+  eq('앞서 시작한 이 차례는 안 센다', [calls.length, h.warmCount], [2, 1]);
+  h.dropAllWarm('시험');
+
+  // 세션이 없는 길(좁은 길)은 다음 차례가 시작돼도 그 자리가 그다음 차례에 맞는다 — 안 접는다
+  h = new SdkHandler(mcp);
+  calls.length = 0;
+  s = later();
+  h.memorySample = () => s.p;
+  h.prewarm(NARROW);
+  h.runQuery('좁은 길', NARROW);
+  s.done(70);
+  await settle();
+  eq('세션이 없는 길은 안 접는다', [calls.length, h.warmCount], [2, 1]);
+  h.dropAllWarm('시험');
+
+  const sh = fs.readFileSync(path.join(ROOT, 'dist', 'slack-handler.js'), 'utf8');
+  eq('사람이 끊은 차례 뒤에는 안 띄운다', /turnStopped \? 'stopped'/.test(sh), true);
+}
+
 if (fails.length) {
   console.log(`실패 ${fails.length}건\n`);
   for (const f of fails) console.log('  ✗ ' + f);
@@ -462,5 +526,6 @@ if (fails.length) {
     + '터져도 평소대로 · 넣고 닫힘 · 캡처 id 가 옵션에 안 박힘 · 갈린 칸을 말함 · '
     + '세션을 이어받는 차례도 맞음 · 떼면 못 씀 · 부르는 쪽이 옵션을 안 고침 · '
     + '남의 자리를 안 버림 · 자리 둘 · 같은 지문 한 자리 · 차면 오래된 것부터 · 메모리 높으면 안 띄움 · 자리별 유지 시간 · '
-    + '메모리 문 85·80 이력 · 띄우기 직전 측정 · 규칙 파일이 바뀌면 안 씀 · 좁은 길이 같은 객체로 띄움 · 메일 차례 뒤에는 웹 제한을 빼고 띄움 · 안 띄운 까닭을 남김)');
+    + '메모리 문 85·80 이력 · 띄우기 직전 측정 · 규칙 파일이 바뀌면 안 씀 · 좁은 길이 같은 객체로 띄움 · 메일 차례 뒤에는 웹 제한을 빼고 띄움 · 안 띄운 까닭을 남김 · '
+    + '재는 동안 같은 세션의 다음 차례가 시작되면 안 띄움 · 끊은 차례 뒤 안 띄움)');
 }
