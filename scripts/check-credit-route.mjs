@@ -39,6 +39,10 @@ const eq = (label, got, want) => {
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'check-credit-route-'));
 // 엔진 상태는 임시 파일에 — 안 옮기면 저장소 자리의 운영 파일(`.engine-state.json`)에 막힘과 성공을 적는다(⑧이 막힘을 적는다)
 process.env.ENGINE_STATE_FILE = path.join(TMP, 'engine-state.json');
+// 관찰 기록도 임시 파일에 — 안 옮기면 아래 미리 띄우기 장면이 운영 기록(`~/.claude/state/work-events.jsonl`)에 `prewarm` 줄을
+// 적는다(11/26~12/02 그 파일의 prewarm 1,303줄 중 1,066줄이 이 검사의 줄이었다). **require 보다 먼저**(모듈이 경로를 굳힌다)
+const EVENTS = path.join(TMP, 'work-events.jsonl');
+process.env.WORK_EVENTS_FILE = EVENTS;
 
 const cr = require(path.join(DIST, 'credit-route.js'));
 const { SdkHandler } = require(path.join(DIST, 'sdk-handler.js'));
@@ -241,6 +245,9 @@ try {
   await drain(h.runQuery('말', opts({ noSessionPersistence: true })));
   eq('미리 띄움 — 장부가 구독으로 돌면 키 든 자리를 안 씀', [spawned.length, spawned.at(-1)?.key ?? null], [3, null]);
   h.dropAllWarm('검사 끝');
+  // 위 장면의 `prewarm` 줄이 임시 파일로 갔는가 — 0줄이면 운영 기록으로 샜다는 뜻
+  const evLines = fs.existsSync(EVENTS) ? fs.readFileSync(EVENTS, 'utf-8').split('\n').filter((l) => l.includes('"kind":"prewarm"')) : [];
+  ok('미리 띄움 기록 — 임시 파일로 감(운영 기록에 안 씀)', evLines.length > 0);
 
   // ⑦ 진짜 파이썬 명령 + 임시 장부 -------------------------------------------------------------------------
   cr.runner.run = realRun;

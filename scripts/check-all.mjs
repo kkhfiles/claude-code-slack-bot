@@ -53,11 +53,19 @@ console.log('됨');
 // (`cleared`)은 봇이 다시 뜰 때 그 앞의 진짜 실패까지 버리게 한다. 검사마다 따로 안 고치고 여기서 한 번에 돌린다.
 // **파일은 검사마다 따로** — 하나를 같이 쓰면 앞 검사가 남긴 줄을 뒤 검사가 되읽어 건수를 세는 검사가 깨진다(calbase).
 const errorsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-check-errors-'));
+// **관찰 기록(`~/.claude/state/work-events.jsonl`)도 같은 까닭으로 옮긴다** (2026-12-03) — 미리 띄우기 줄(`prewarm`)을
+// 검사가 적어 11/26~12/02 그 파일의 prewarm 1,303줄 중 1,066줄이 검사 줄이었다(하루 활동 요약이 적중률을 잘못 셈).
+// 스스로 임시 파일을 정하는 검사는 그 값이 이긴다(모듈을 부르기 전에 덮어쓴다). 검사마다 따로인 까닭은 위와 같다.
 
 const failed = [];
 for (const name of names) {
   process.stdout.write(`${name} … `);
-  const env = { ...process.env, BOT_ERRORS_FILE: path.join(errorsDir, `${name.replace(/[^\w-]/g, '_')}.jsonl`) };
+  const slug = name.replace(/[^\w-]/g, '_');
+  const env = {
+    ...process.env,
+    BOT_ERRORS_FILE: path.join(errorsDir, `${slug}.jsonl`),
+    WORK_EVENTS_FILE: path.join(errorsDir, `${slug}.events.jsonl`),
+  };
   const r = spawnSync('npm', ['run', '--silent', name], {
     cwd: ROOT, shell: true, encoding: 'utf-8', timeout: PER_CHECK_MS, env,
   });
