@@ -12,7 +12,7 @@
  * 켜는 문은 `.env` 의 `ALERT_ROUTE_DESK=on`(기본 꺼짐) — 코드 배포와 떼어 두고 실장님 확인 뒤에 켠다.
  */
 
-/** report-log 가 site 를 못 알려 줄 때 쓰는 desk 주소 — 정본은 report-log `tools/flow.py` 의 `SITE`. */
+/** report-log 가 site 를 못 알려 주고 work-assistant `config.json` 의 `desk_url` 도 못 읽을 때(`deskOrigin`) 쓰는 desk 주소 — 정본은 report-log `tools/flow.py` 의 `SITE`. */
 export const DESK_SITE = 'https://desk.dispatchflow.cc';
 
 export function alertRouteOn(env: NodeJS.ProcessEnv = process.env): boolean {

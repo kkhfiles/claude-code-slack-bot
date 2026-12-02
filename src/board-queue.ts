@@ -187,6 +187,23 @@ export function boardOrigin(): string | null {
   }
 }
 
+/**
+ * 데스크 주소(호스트까지) — `boardOrigin` 과 같이 `work-assistant` 의 `config.json` `desk_url` 한 곳에서 읽는다.
+ * 못 읽거나 https 가 아니면 null — 부르는 쪽이 기본값(`alert-route.ts` 의 `DESK_SITE`)으로 떨어진다.
+ */
+export function deskOrigin(): string | null {
+  const root = config.workAssistant.root;
+  if (!root) return null;
+  const url = readJson<{ desk_url?: string }>(path.join(root, 'config.json'), {}).desk_url;
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function token(): { id: string; secret: string } | null {
   const t = readJson<{ id?: string; secret?: string }>(TOKEN_FILE, {});
   return t.id && t.secret ? { id: t.id, secret: t.secret } : null;

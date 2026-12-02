@@ -36,7 +36,7 @@ import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
 import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
 import { buildImproveBlocks, improveEnabled, improvePreviewText,
   IMPROVE_DECISIONS, IMPROVE_ID_RE } from './improve-message';
-import { boardLabel, boardPushAuthBroken, boardPushTarget, boardQueueEnabled, drain, event as recordEvent } from './board-queue';
+import { boardLabel, boardPushAuthBroken, boardPushTarget, boardQueueEnabled, deskOrigin, drain, event as recordEvent } from './board-queue';
 import { BoardPush } from './board-push';
 import type { ContactItem, QueueItem } from './board-queue';
 import { config } from './config';
@@ -1754,7 +1754,7 @@ export class AssistantScheduler {
     try {
       const d = reportLogAvailable() ? await this.actionPipeline.digestCount() : null;
       const m = await mailQuiet();
-      const line = buildDeskLine(d ? d.need : null, m ? m.threads : null, d?.site || DESK_SITE,
+      const line = buildDeskLine(d ? d.need : null, m ? m.threads : null, d?.site || deskOrigin() || DESK_SITE,
         { stuck: d?.stuck, queued: d?.queued });
       if (!line) return;
       await this.sendMessage(line);
@@ -2890,7 +2890,7 @@ export class AssistantScheduler {
         const d = reportLogAvailable() ? await this.actionPipeline.digestCount().catch(() => null) : null;
         const m = await mailQuiet();
         mailNewest = m?.newest ?? '';
-        const desk = buildDeskBullets(d ? d.need : null, m ? m.threads : null, d?.site || DESK_SITE,
+        const desk = buildDeskBullets(d ? d.need : null, m ? m.threads : null, d?.site || deskOrigin() || DESK_SITE,
           { stuck: d?.stuck, queued: d?.queued });
         if (desk) extra += `\n${desk}`;
         deskCarried = true;
