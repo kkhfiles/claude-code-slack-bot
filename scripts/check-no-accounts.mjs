@@ -22,6 +22,10 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+// 관찰 기록은 임시 파일에 — 아래 `prewarm({billing:'api'})` 장면이 `prewarm_skip` 줄을 운영 기록(`~/.claude/state/work-events.jsonl`)에
+// 적는다(12/03 독립 검토가 단독 실행으로 재현). **require 보다 먼저**(모듈이 경로를 굳힌다)
+process.env.WORK_EVENTS_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'noaccounts-')), 'work-events.jsonl');
+
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'src');

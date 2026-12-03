@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { drawerAnswer } from './drawer-leak';
 
 export const TEXT_MAX = 2000;
 export const INPUT_MAX = 160;
@@ -74,7 +75,10 @@ export function endEpisode(id: string, o: {
   steps: EpisodeStep[]; writeRan: boolean; engine?: string; outcome?: string; answer?: string; session?: string;
 }): void {
   const steps = o.steps.map((s) => ({ name: s.name, input: (s.input || '').slice(0, INPUT_MAX), done: s.done, ...(s.error ? { error: true } : {}) }));
-  const head = (o.answer || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+  // 서랍 답 모양(```json {facts, answer…})이면 실장님께 간 말(answer)에서 첫 줄을 뽑는다 — 가공 전 첫 줄은 「```json」이라
+  // 회고가 「서랍 답이 코드 표시로 나갔다」로 오탐했다(12/02 q-1202-retro-1, 12/03 조사: 서랍 화면에는 0건)
+  const said = drawerAnswer(o.answer || '') ?? (o.answer || '');
+  const head = said.split('\n').map((l) => l.trim()).find(Boolean) || '';
   append({
     id, kind: 'turn-end', at: new Date().toISOString(), source: '봇 기록',
     session: o.session || undefined, engine: o.engine, outcome: o.outcome, wrote: o.writeRan,

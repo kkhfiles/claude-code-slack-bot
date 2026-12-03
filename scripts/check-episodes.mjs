@@ -43,6 +43,11 @@ try {
   eq('끝 — 출처는 「봇 기록」, 답은 첫 줄만', [rows[1].source, rows[1].answer_head], ['봇 기록', '고쳤어요 — 판에 반영했습니다.']);
   eq('끝 — 도구 입력은 잘라서', rows[1].steps[1].input.length, ep.INPUT_MAX);
   eq('끝 — 도구 입력의 업무 번호', rows[1].tasks, ['TSK-48']);
+  // 서랍 답 모양은 실장님께 간 말(answer)의 첫 줄 — 가공 전 첫 줄 「```json」을 남기면 회고가 오탐(12/02 q-1202-retro-1)
+  const did = ep.startEpisode({ ts: '1762400002.000002', text: '[서랍 차례 ' + 'a'.repeat(32) + '] 뭐 있어?', pushed: false });
+  ep.endEpisode(did, { steps: [], writeRan: false, outcome: 'ok', answer: '```json\n{"facts": [], "answer": "어젯밤 회고 한 장이 있어요.\\n둘째 줄"}\n```' });
+  const dlast = JSON.parse(fs.readFileSync(path.join(DIR, files[0]), 'utf-8').trim().split('\n').pop());
+  eq('끝 — 서랍 답 모양이면 answer 의 첫 줄', dlast.answer_head, '어젯밤 회고 한 장이 있어요.');
   const pushedId = ep.startEpisode({ ts: '1762400001.000001', text: '[진행판] TSK-9 「y」\n완료', pushed: true });
   const last = JSON.parse(fs.readFileSync(path.join(DIR, files[0]), 'utf-8').trim().split('\n').pop());
   eq('봇이 넘긴 말은 「봇이 넘김」', [last.id, last.source, last.where], [pushedId, '봇이 넘김', 'board']);
