@@ -44,6 +44,7 @@
     "test": "node scripts/check-all.mjs",
     "check:cli": "node scripts/check-cli-contract.mjs",
     "check:fresh": "node scripts/check-fresh-dist.mjs",
+    "check:isolate": "node scripts/check-isolate.mjs",
     "check:limit": "node scripts/check-limit-detection.mjs",
     "check:noaccounts": "node scripts/check-no-accounts.mjs",
     "check:creditroute": "node scripts/check-credit-route.mjs",

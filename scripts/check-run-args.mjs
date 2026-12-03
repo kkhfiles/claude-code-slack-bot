@@ -104,7 +104,8 @@ function run(args, { quote }) {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: useShell,
-      env: { ...process.env, HOME: home, USERPROFILE: home, PYTHONIOENCODING: 'utf-8' },
+      // 상태 폴더도 그 홈 아래로 — 공통 모듈(`lib/fresh-dist.mjs`)이 정한 임시 상태 폴더 대신 아래 `seenFile` 이 보는 곳
+      env: { ...process.env, HOME: home, USERPROFILE: home, WORK_ASSISTANT_STATE: path.join(home, '.claude', 'state'), PYTHONIOENCODING: 'utf-8' },
       windowsHide: true,
     });
     let stdout = '';

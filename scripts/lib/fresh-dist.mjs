@@ -68,3 +68,38 @@ if (!process.env.LLM_PLAYBOOK_CREDITS) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-credits-'));
   process.env.LLM_PLAYBOOK_CREDITS = path.join(dir, 'none', 'api-credits.json');
 }
+
+// **검사를 하나씩 돌려도 운영 기록에 안 쓴다**(2026-12-03) — `npm test`(check-all)는 오류 기록과 관찰 기록을 검사마다
+// 임시 파일로 넘기지만, `npm run check:xxx` 로 따로 돌리면 그 값이 없어 운영 파일(`~/.claude/state/work-events.jsonl` 등)에
+// 시험 줄이 쌓였다(11/26~12/02 관찰 기록의 미리 띄우기 줄 1,303줄 중 1,066줄). 검사마다 막지 않고 여기서 한 번에 막는다 —
+// 봇 코드가 환경 변수로 받는 운영 자리(기본값이 집 폴더 `~/.claude/state`, 저장소 루트, 대화 봇 폴더)를 모두 임시 폴더로
+// 돌린다. 환경 변수 없이 집 폴더에 박힌 자리(`slack-handler.ts` 의 `capturePointer`)는 여기서 못 막는다.
+// 자리를 직접 정하는 검사는 이 값을 덮어쓴다(이미 정해진 값은 안 건드린다).
+// **새 운영 자리를 `process.env.X || 기본 경로` 로 만들면 여기에도 한 줄** — 빠지면 `check:isolate` 가 잡는다.
+// 검사가 일부러 운영 자리를 읽는 값(`REPORT_LOG_STATE` 자동 기록 클론 · `SENA_SETTINGS_FILE` 유머 설정 · 설정 파일과
+// 캡처 큐 자리를 함께 정하는 `WORK_ASSISTANT_HOME`)은 뺐다 — 목록은 `ISOLATE_SKIP`.
+export const ISOLATE_FILES = [
+  // 집 폴더 아래 (`~/.claude/state/…`)
+  'WORK_EVENTS_FILE', 'BOT_ERRORS_FILE', 'TURN_FAIL_ALERT_FILE', 'MEMORY_WATCHDOG_EVENTS_FILE', 'MEMORY_WATCHDOG_OPTIONS_FILE',
+  'SENA_SESSION_DM_FILE', 'SENA_CARD_FILE', 'BOARD_QUEUE_DONE_FILE', 'BOT_TIMERS_FILE',
+  // 저장소 루트 (`.inflight-sessions.json` 등 — 운영 폴더에서 검사를 돌리면 운영 파일)
+  'INFLIGHT_SESSIONS_FILE', 'FALLBACK_LEDGER_FILE', 'ENGINE_DRILL_FILE', 'ACTIONS_THREADS_FILE', 'ACTIONS_RESUME_FILE',
+  'BRIEFING_DELIVERED_FILE', 'ANALYSIS_RETRY_FILE', 'ASSISTANT_COSTS_FILE',
+];
+export const ISOLATE_DIRS = ['SENA_EPISODES_DIR', 'SENA_IDENTITY_DIR', 'HELD_FILES_DIR', 'WORK_ASSISTANT_STATE', 'CHATBOT_ALIVE_DIR'];
+export const ISOLATE_SKIP = ['REPORT_LOG_STATE', 'REPORT_LOG_REPO', 'SENA_SETTINGS_FILE', 'WORK_ASSISTANT_HOME'];
+
+{
+  const open = [...ISOLATE_FILES, ...ISOLATE_DIRS].filter((k) => !process.env[k]);
+  if (open.length) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-isolated-'));
+    for (const k of open) {
+      const p = path.join(dir, k.toLowerCase());
+      // 파이썬 `tasks.py` 의 상태 폴더는 있어야 쓴다(봇의 `codexWritableDirs` 도 있는 폴더만 센다)
+      if (k === 'WORK_ASSISTANT_STATE') fs.mkdirSync(p, { recursive: true });
+      process.env[k] = p;
+    }
+    // 검사가 끝나면 지운다 — 검사마다 폴더 하나라 안 지우면 `npm test` 한 번에 백 개씩 쌓인다. 못 지워도 실패로 안 친다.
+    process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 그만 */ } });
+  }
+}

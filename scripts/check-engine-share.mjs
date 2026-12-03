@@ -33,13 +33,19 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-share-'));
 process.env.ENGINE_STATE_FILE = path.join(TMP, 'singleton.json');
 process.env.RATE_LIMIT_UNTIL_FILE = path.join(TMP, 'singleton-legacy.json');
 
-const { EngineState, LOCK_WAIT_MS, LOCK_STALE_MS } = require(path.join(DIST, 'engine-state.js'));
+const { EngineState, LOCK_WAIT_MS, LOCK_STALE_MS, engineState } = require(path.join(DIST, 'engine-state.js'));
 const { EngineRecovery, RECOVERY_SLACK_MS } = require(path.join(DIST, 'engine-recovery.js'));
 const { EngineNotice } = require(path.join(DIST, 'engine-notice.js'));
 
+// **운영 파일을 안 건드렸나를 수정 시각으로 안 본다**(2026-12-03) — 운영 봇이 시험 도중 그 파일에 정상으로 쓰면
+// 시각이 바뀌어 검사가 실패했다(push 앞 검사에서 한 번). 대신 둘을 본다 — ① 봇 전체가 쓰는 하나가 임시 자리를
+// 가리킴(시험이 운영 경로를 아예 안 연다) ② 운영 파일에 이 시험만 쓰는 열쇠(`pycount` · 아래 망치질)가 없음.
 const PROD = path.join(ROOT, '.engine-state.json');
-const prodStamp = () => (fs.existsSync(PROD) ? fs.statSync(PROD).mtimeMs : null);
-const prodBefore = prodStamp();
+const TEST_MARK = 'pycount';
+const prodHasMark = () => {
+  try { return Object.hasOwn(JSON.parse(fs.readFileSync(PROD, 'utf-8')), TEST_MARK); } catch { return false; }
+};
+const insideTmp = (f) => path.resolve(f).startsWith(path.resolve(TMP) + path.sep);
 
 const fails = [];
 const eq = (label, got, want) => {
@@ -301,7 +307,8 @@ try {
     pyLine = ` · 동시 ${N}+${N}번 잃음 0`;
   }
 
-  eq('운영 상태 파일을 안 건드렸다', prodStamp(), prodBefore);
+  ok(`봇 전체가 쓰는 하나가 임시 자리를 가리킴 — ${engineState.file}`, insideTmp(engineState.file));
+  ok(`운영 상태 파일에 시험 표식(${TEST_MARK})이 없음`, !prodHasMark());
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });
 }
