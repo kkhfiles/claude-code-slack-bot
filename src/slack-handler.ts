@@ -1943,6 +1943,8 @@ export class SlackHandler {
     /** 연속 오류 알림이 쓰는 것 — 오류 글과 사람이 끊었는지(끊은 것은 오류로 안 센다). */
     let turnErrorText = '';
     let turnStopped = false;
+    /** 도구 허락 버튼을 띄웠거나 계획 모드라 실장님 손을 기다리며 멈춘 차례 — 캡처를 닫지 않는다(`closesTurnCapture`). */
+    let awaitingUser = false;
     let markDone: Promise<void> | null = null;
     // 일하다 끊긴 차례를 같은 세션으로 이어 갔으면, 끝나고 이 대화의 세션을 원래대로 돌린다 —
     // 안 돌리면 이 방의 다음 차례가 옛 세션을 이어받아 그 사이의 대화를 잃는다.
@@ -2357,6 +2359,7 @@ export class SlackHandler {
           const denials = resultEvent.permission_denials || [];
           if (!isPlanMode && denials.length > 0 && (resultEvent.session_id || session?.sessionId)) {
             const sid = resultEvent.session_id || session?.sessionId || '';
+            awaitingUser = true;
             await this.showPermissionDenialButtons(
               channel, replyTs, user,
               denials, sid, say, locale
@@ -2715,7 +2718,8 @@ export class SlackHandler {
       // 답 장부만 쓴 차례는 `tasks.py` 쓰기가 없어 캡처가 열린 채 남았다. 서랍 차례와 같은 길(`--if-open`)이고, 닫는
       // 조건은 `closesTurnCapture` 한 곳(오류, 한도, 보류, 끊음, 실패 표시, 서랍, 메일은 안 닫음)
       if (closesTurnCapture({ captureId, isDM, drawer: event.drawer, mail: event.mail,
-        outcome: outcomeFrom(turnBlock, cliError || turnThrew), stopped: turnStopped, failMarked: !!markDone })) {
+        outcome: outcomeFrom(turnBlock, cliError || turnThrew), stopped: turnStopped, failMarked: !!markDone,
+        awaitingUser: awaitingUser || isPlanMode })) {
         await closeDmCapture(captureId);
       }
       // 세나 일지 끝 줄 — 돈 도구, 쓰기, 답 첫 줄(봇이 본 그대로). 대체 엔진이 받았으면 그 몫도 함께

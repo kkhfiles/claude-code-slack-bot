@@ -63,6 +63,7 @@ try {
   }
   eq('사람이 끊은 차례는 안 닫는다', closesTurnCapture({ ...base, stopped: true }), false);
   eq('실패 표시(보류)를 남긴 차례는 안 닫는다', closesTurnCapture({ ...base, failMarked: true }), false);
+  eq('허락 버튼이나 계획 실행 버튼을 기다리는 차례는 안 닫는다', closesTurnCapture({ ...base, awaitingUser: true }), false);
   eq('서랍 차례는 서랍 쪽이 닫는다', closesTurnCapture({ ...base, drawer: true }), false);
   eq('메일 차례는 파이썬 판정이 닫는다', closesTurnCapture({ ...base, mail: true }), false);
   eq('DM 이 아닌 방은 안 닫는다', closesTurnCapture({ ...base, isDM: false }), false);

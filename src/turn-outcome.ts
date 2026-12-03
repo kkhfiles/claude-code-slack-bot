@@ -196,11 +196,13 @@ export function isHeldOutcome(o: { outcome?: TurnResult } | undefined | void): b
  * - 메일 후보 차례 — 판정이 다 쌓이면 파이썬이 닫는다(`mail.py close_capture_if_done`). 물음이 남은 캡처는
  *   일부러 열어 둔다
  * - DM 이 아닌 방 — 이번 결정의 범위 밖이다
+ * - 실장님 손을 기다리며 멈춘 차례(도구 허락 버튼, 계획 모드 실행 버튼) — 결과는 ok 지만 일은 안 끝났고, 허락 뒤 재개는
+ *   새 차례라 원래 캡처를 다시 잇지 않는다(12/03 독립 검토)
  */
 export function closesTurnCapture(t: {
   captureId: string; isDM: boolean; drawer?: boolean; mail?: boolean;
-  outcome: TurnResult; stopped: boolean; failMarked: boolean;
+  outcome: TurnResult; stopped: boolean; failMarked: boolean; awaitingUser?: boolean;
 }): boolean {
   return !!t.captureId && t.isDM && !t.drawer && !t.mail
-    && t.outcome === 'ok' && !t.stopped && !t.failMarked;
+    && t.outcome === 'ok' && !t.stopped && !t.failMarked && !t.awaitingUser;
 }
