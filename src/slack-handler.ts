@@ -19,7 +19,7 @@ import { CalendarPoller } from './calendar-poller';
 import { config } from './config';
 import { Locale, t, formatTime, formatDateTime, getHelpText as getHelpTextI18n } from './messages';
 import { getVersionInfo, checkForUpdates } from './version';
-import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil } from './rate-limit-utils';
+import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
 import { stillBlocked } from './rate-limit-until';
 import { engineState, type Block, type Engine } from './engine-state';
 import { currentClaudeBlock, thrownClaudeBlock } from './engine-tap';
@@ -83,7 +83,8 @@ import { StepLog, closesTurnCapture, isHeldOutcome, isWriteTool, outcomeFrom, ty
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
   appendLedger, claudeSubscriptionStop, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
-  ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark } from './dm-fallback';
+  ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark, onAutoSubscriptionStop, recordAutoSubscriptionStop,
+  localSubscriptionBlock, markAutoSubscriptionNotified } from './dm-fallback';
 import { isStatusLine, singleMessage } from './single-message';
 import { codexQuota } from './codex-quota';
 import { sameTier, serviceAgy, serviceCodex } from './model-ladder';
@@ -1931,6 +1932,8 @@ export class SlackHandler {
     let turnHandle: TurnHandle | null = null;
     /** 거절 이벤트 · 한도/과부하 표시 메시지를 봤나 — 넘길 차례면 그 뒤의 Claude 글(한도 글)을 안 올린다. */
     let limitSeen = false;
+    /** 이 차례에 Claude 가 「구독 접근 막힘」을 냈으면 스스로 적은 구독 멈춤(2026-12-04 · `recordAutoSubscriptionStop`). */
+    let autoSubStop: Block | null = null;
     /** 폴백이 끝을 맡았나(답 · 실패 표시 · 한도 안내) — 그러면 아래 예전 한도 길은 건너뛴다. */
     let fallbackDone = false;
     let turnEngine: Engine = 'claude';
@@ -2218,6 +2221,15 @@ export class SlackHandler {
           // API 오류를 대신 전하는 메시지(SDK `error` 칸) — 한도 · 과부하면 거절 이벤트와 같게 본다.
           const apiError = (assistantEvent as any).error;
           if (apiError === 'rate_limit' || apiError === 'overloaded') limitSeen = true;
+          // 구독 접근 막힘(결제 실패 · 해지)도 막힘으로 — 12/01 메일 후보 DM 다섯 통이 이 글을 그대로 냈다. 글은 API 오류
+          // 표시(`error` 칸)가 붙은 메시지에서만 본다 — 보통 답이 이 사고를 설명하며 같은 문구를 쓸 수 있다.
+          if (apiError) {
+            const errText = this.extractTextFromContent(assistantEvent.message?.content || []);
+            if (errText && isSubscriptionOffText(errText)) {
+              limitSeen = true;
+              autoSubStop = autoSubStop ?? recordAutoSubscriptionStop(errText) ?? localSubscriptionBlock();
+            }
+          }
 
           // 이어 갈 지점(`resumeSessionAt`)은 차례가 성공으로 끝났을 때만 적는다(아래 `result`) — 도구를 부르다 끊긴
           // 메시지를 적으면 Claude 가 대화를 읽을 때 그 메시지를 빼서 「No message found with message.uuid」로 다음
@@ -2349,6 +2361,16 @@ export class SlackHandler {
                 rateLimitMessageText = resultText;
               }
             }
+            // 구독 접근 막힘 — 오류 결과의 글이라 보통 답과 안 섞인다(전송 탭도 같은 것을 적음 · 같은 막힘이면 알림은 한 번)
+            const offText = resultErrorText(resultEvent);
+            if (isSubscriptionOffText(offText)) {
+              limitSeen = true;
+              // 못 적었으면 이 차례만 쓰는 막힘 — 아래 `currentClaudeBlock` 이 공유 엔진 상태에 적지 않게(독립 검토)
+              autoSubStop = autoSubStop ?? recordAutoSubscriptionStop(offText) ?? localSubscriptionBlock();
+              // 앞서 쥔 같은 오류 글도 버린다 — 그 글에 API 오류 표시가 안 붙어 왔으면 위 어시스턴트 길이 못 거른다
+              const gone = replyBuf.discard((t) => isSubscriptionOffText(t));
+              if (gone.length) this.logger.info('구독 접근 막힘 글을 올리지 않습니다', { n: gone.length });
+            }
           }
 
           // 막힌 차례의 결과 글(한도 글 그대로)도 안 올린다 — 위 어시스턴트 글과 같은 까닭. 글로 읽는 것은
@@ -2393,7 +2415,7 @@ export class SlackHandler {
       // 아래 예전 한도 길이 실패 표시와 안내를 맡는다. Claude 의 보통 오류는 안 넘긴다(예전 오류 길).
       const claudeLimited = !!(rateLimitInfo || rateLimitMessageText || limitSeen);
       if ((claudeSkipped || claudeLimited) && fbBase && !claudeStopped) {
-        const claudeBlock = subscriptionStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
+        const claudeBlock = subscriptionStop ?? autoSubStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
         if (!claudeSkipped) {
           pick = pickEngine(await pickInput({
             claudeOutcome: claudeBlock.kind === 'overload' ? 'overload' : 'limited', writeRan: stepLog.writeRan,
@@ -2583,7 +2605,7 @@ export class SlackHandler {
         markDone = this.markTurnFailed(captureId, 'limit', stepLog, session?.sessionId, event, processedFiles);
         // **언제 다시 할지는 엔진 상태가 정한다** — 사용량 소진은 서버가 준 시각, 과부하는 10분부터.
         // 전에는 시각을 못 읽으면 5시간으로 잡아 529 한 번에 큐를 다섯 시간 세웠다.
-        const block = subscriptionStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
+        const block = subscriptionStop ?? autoSubStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
         turnBlock = block;
 
         // ⏸ 안내가 말하는 차례면 ⏳ 안내 · 「취소」 버튼을 안 올린다(2026-10-16 · 사용자 결정) — 셋이 한꺼번에 나갔다.
@@ -2927,6 +2949,19 @@ export class SlackHandler {
     this.engineRecovery.init();
     this.engineNotice.init();
     engineState.startWatch();
+    // 구독 접근 막힘을 처음 적었을 때 한 통(2026-12-04) — 엔진 안내는 엔진 상태만 보므로 이 멈춤을 모른다.
+    // 보낸 뒤에만 「알림 나감」을 적는다 — 못 보냈으면 같은 막힘의 다음 감지 때 다시(독립 검토).
+    onAutoSubscriptionStop((block) => {
+      if (!config.assistant.dmChannel) return;
+      const text = [
+        'Claude 구독에 접근이 막혀 있어서 그동안 GPT 가 대신 받을게요.',
+        '• 결제나 구독 상태를 한번 봐 주세요',
+        '• 한 시간 뒤 다음 일부터 Claude 를 다시 써 보고, 풀렸으면 저절로 돌아가요',
+      ].join('\n');
+      this.app.client.chat.postMessage({ channel: config.assistant.dmChannel, text })
+        .then(() => { markAutoSubscriptionNotified(block.since); })
+        .catch((err: any) => this.logger.warn('구독 막힘 알림을 못 보냈습니다', { err: String(err?.message ?? err) }));
+    });
   }
 
   /**

@@ -158,6 +158,19 @@
 - **「✅ Claude 회복 — 돌아왔습니다」** — 막힘 시각이 지난 것만으로는 안 보냄. 그 뒤 처음으로 된 Claude 차례(`recordOk`)가 막힘 기록을 지울 때 한 번(2026-10-15 검토)
   - 그사이에는 차례도 안 적음 — 되기 전에 다시 막히면 아무 줄도 안 나감
 
+## 구독 접근 막힘 — 자동 구독 멈춤(2026-12-04)
+
+**12/01 결제 실패 때 Claude 가 낸 「Your organization has disabled Claude subscription access …」를 보통 오류로 봐서 메일 후보 DM 다섯 통이 그 글을 그대로 냈다.** 사람이 「구독 끊겼어」라고 해야(`stanley_send.py --sub-stop`) 넘어갔다.
+
+- **알아보는 곳** — 오류 결과의 글(`result` 와 `errors[]`, `resultErrorText`), API 오류 표시가 붙은 어시스턴트 글, 던진 오류(`thrownClaudeBlock`). 보통 답은 안 훑음 — 이 사고를 설명하는 답에 같은 문구가 들어갈 수 있다
+- **적는 곳** — 구독 멈춤 파일(`~/.claude/state/stanley/sub-stops.json`)의 `claude` 칸에 `auto: true`, 한 시간(`recordAutoSubscriptionStop`). **공유 엔진 상태에는 안 적는다** — 크레딧으로 된 차례가 「됐다」로 지우고 크레딧 길까지 멈춘다(11/30). 못 적으면 이 차례만 쓰는 막힘(`localSubscriptionBlock`)
+- **그 차례** — 한도처럼 다음 칸으로 넘기고, 쥐고 있던 같은 오류 글은 버린다(`ReplyBuffer.discard`)
+- **그 뒤** — DM 사다리, 예약 일, 회의 알림, 파이썬 공통 입구(`engine_state.sub_stopped`), 세션 지시 보류가 같은 파일을 보고 Claude 를 건너뛴다. 한 시간 뒤 다음 일이 Claude 를 다시 띄워 보고, 여전히 막혔으면 그 차례가 넘기면서 다시 적는다
+- **사람이 적은 멈춤** — 살아 있으면 안 덮는다. 쓰기는 파이썬과 같은 잠금 파일(`<파일>.lock`) 안에서. 깨진 파일은 안 덮는다
+- **알림** — 막힘 하나에 실장 DM 한 통, 슬랙 전송이 된 뒤에 `notified` 를 적는다(못 보냈으면 다음 감지 때 다시). 앞 자동 멈춤이 풀린 지 6시간 안(경계 포함)이면 같은 막힘
+- **연습** — `.engine-drill.json` 의 `"claude": "subscription"`(API 오류 표시 없이 재생). 멈춤은 연습이 끝나는 시각까지만, 알림 없이
+- **검사** — `check:substop`, `check:dmfallback`(②-2)
+
 ## 엔진 상태 공유 — 파이썬과 같은 파일(2026-10-19)
 
 - **같이 쓰는 쪽** — 봇(`src/engine-state.ts`)과 llm-playbook(`llm_playbook/engine_state.py`, 배치와 사다리 `ladder.ask` 가 씀)

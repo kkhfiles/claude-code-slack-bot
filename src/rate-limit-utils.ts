@@ -11,6 +11,21 @@ export function isRateLimitText(text: string): boolean {
   return RATE_LIMIT_PATTERN.test(text);
 }
 
+// **구독 접근 막힘**(결제 실패 · 해지 · 2026-11-30 과 12/01 실측 글) — 한도가 아니라 엔진 상태에는 안 적고 구독 멈춤
+// 파일에 적는다(`dm-fallback.ts` `recordAutoSubscriptionStop`). 시료는 llm-playbook `tests/limit_samples.json` 의 credit_cases.
+// 좁게 둔다 — 「API key」 · 「subscription」 낱말만으로는 크레딧 키 오류와 섞인다.
+const SUBSCRIPTION_OFF_PATTERN = /disabled Claude subscription access/i;
+
+export function isSubscriptionOffText(text: string): boolean {
+  return SUBSCRIPTION_OFF_PATTERN.test(text);
+}
+
+/** 오류 결과의 글 — `result` 와 `errors[]`(SDK 의 오류 결과형은 글을 여기 담기도 한다 · 2026-12-04 독립 검토)를 함께. */
+export function resultErrorText(ev: any): string {
+  const parts = [ev?.result, ...(Array.isArray(ev?.errors) ? ev.errors : [])];
+  return parts.filter((x) => typeof x === 'string' && x).join('\n');
+}
+
 /** `isSessionRateLimited` 가 보는 것 — 세션 하나의 결말. */
 export interface LimitVerdictInput {
   /** `rate_limit_event.status === 'rejected'` 로 세운 구조화 신호. */

@@ -13,12 +13,12 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ENGINES, engineState, type Block, type Engine, type EngineState, type EngineStateData } from './engine-state';
+import { ENGINES, engineState, takeLock, LOCK_WAIT_MS, type Block, type Engine, type EngineState, type EngineStateData } from './engine-state';
 import { isAgyRung } from './engine-ladder';
 import { WHO, blockPhrase, formatKst } from './engine-notice';
 import { agyRungsOn } from './agy-turn';
 import { serviceLadder } from './model-ladder';
-import type { Drill } from './engine-drill';
+import { drillBlockUntil, readDrill, type Drill } from './engine-drill';
 import { stepState, type StepState, type TurnStep } from './turn-outcome';
 import type { CodexStep } from './work-assistant';
 
@@ -33,9 +33,112 @@ export function claudeSubscriptionStop(now = Date.now() / 1000, dir = process.en
   try {
     const stop = JSON.parse(fs.readFileSync(path.join(dir, 'stanley', 'sub-stops.json'), 'utf8')).claude;
     if (!Number.isFinite(stop?.until) || stop.until <= now) return null;
-    return { kind: 'auth', until: stop.until, since: Number.isFinite(stop.at) ? stop.at : now, untilKnown: false };
+    // 자동 멈춤은 다시 적을 때마다 `at` 이 바뀌므로 막힘 구간의 시작(`since`)을 먼저 — 표시 줄이 한 구간에 한 번만 붙게
+    const since = Number.isFinite(stop.since) ? stop.since : Number.isFinite(stop.at) ? stop.at : now;
+    return { kind: 'auth', until: stop.until, since, untilKnown: false };
   } catch {
     return null;
+  }
+}
+
+/** 자동 구독 멈춤의 길이 — 풀린 뒤 오는 다음 일이 Claude 를 다시 띄워 보고, 또 막히면 그 차례가 다시 적는다(2026-12-04). */
+export const AUTO_SUB_STOP_SEC = 60 * 60;
+/** 앞선 자동 멈춤이 풀린 지 이만큼 안(경계 포함)에 또 막히면 같은 막힘으로 보고 알림을 다시 안 보낸다. */
+export const AUTO_SUB_STOP_SAME_SEC = 6 * 60 * 60;
+
+/**
+ * 자동 멈춤의 알림 — 같은 막힘에서 아직 알림이 안 나갔으면 부른다. 봇은 실장 DM 을 보내고 **보낸 뒤에**
+ * `markAutoSubscriptionNotified` 를 부른다(못 보냈으면 다음 감지 때 다시 · 2026-12-04 독립 검토).
+ */
+let autoSubStopListener: ((block: Block) => void) | null = null;
+export function onAutoSubscriptionStop(fn: ((block: Block) => void) | null): void { autoSubStopListener = fn; }
+
+function subStopsFile(dir: string): string { return path.join(dir, 'stanley', 'sub-stops.json'); }
+function stateDir(): string { return process.env.WORK_ASSISTANT_STATE || path.join(os.homedir(), '.claude', 'state'); }
+
+/** 구독 멈춤 파일을 잠그고(파이썬 `stanley_send.py` 의 `Lock` 과 같은 `<파일>.lock`) 고친다 — 못 잠그면 `null`. */
+function withSubStops<T>(dir: string, edit: (all: Record<string, any>) => { write: boolean; out: T }): T | null {
+  const file = subStopsFile(dir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lock = `${file}.lock`;
+  if (!takeLock(lock, LOCK_WAIT_MS)) return null;
+  try {
+    let all: Record<string, any> = {};
+    if (fs.existsSync(file)) {
+      // **깨진 파일은 안 덮는다** — 사람이 적은 다른 도구의 멈춤이 들어 있을 수 있다(엔진 상태 파일과 같은 규칙)
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+      all = d;
+    }
+    const r = edit(all);
+    if (r.write) {
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(all), 'utf8');
+      fs.renameSync(tmp, file);
+    }
+    return r.out;
+  } finally {
+    try { fs.rmSync(lock, { force: true }); } catch { /* 묵은 잠금은 다음 쓰는 쪽이 치움 */ }
+  }
+}
+
+/** 멈춤 파일을 못 적었을 때 이 차례만 쓰는 막힘 — **공유 엔진 상태에는 안 적는다**(`currentClaudeBlock` 으로 안 감). */
+export function localSubscriptionBlock(now = Date.now() / 1000): Block {
+  return { kind: 'auth', until: now + AUTO_SUB_STOP_SEC, since: now, untilKnown: false };
+}
+
+/**
+ * Claude 가 「구독 접근 막힘」 글을 냈을 때 **구독 멈춤 파일에 스스로 적는다**(2026-12-04 실장님 「재검토 한번 하고 고치자」).
+ * 12/01 결제 실패 때 이 글을 보통 오류로 봐서 메일 후보 DM 다섯 통이 오류 글을 그대로 냈다 — 실장님이 「구독 끊겼어」라고
+ * 하셔야(`stanley_send.py --sub-stop`) 넘어갔다. 그 멈춤과 같은 파일 · 같은 모양이라 봇의 DM 사다리와 예약 일, 회의 알림,
+ * 파이썬 공통 입구(`engine_state.sub_stopped`), 세션 지시 보류가 모두 같이 본다.
+ * - **공통 엔진 상태의 `claude` 칸에는 안 적는다** — 크레딧으로 된 차례가 「됐다」로 지우고, 크레딧 길까지 멈춘다(11/30 · `stanley_send.py`)
+ * - **한 시간만** — 구독이 돌아오면 한 시간 뒤 다음 일에서 Claude 로 돌아온다. 여전히 막혔으면 그 차례가 넘기면서 다시 적는다
+ * - **사람이 적은 멈춤은 안 건드린다** — 그 멈춤이 살아 있으면 그것을 돌려준다(`auto` 표시 없음). 쓰기는 잠금 안에서
+ * - **알림은 막힘 하나에 한 번** — 앞 자동 멈춤이 풀린 지 6시간 안이고 그 막힘의 알림이 이미 나갔으면 안 부른다
+ * - **엔진 연습(`subscription`)이 낸 글이면** 연습이 끝나는 시각까지만, 알림 없이(`drillBlockUntil`)
+ * - **절대 안 던진다** — 못 적으면 null(부르는 쪽은 `localSubscriptionBlock` 으로 이 차례만 넘김)
+ */
+export function recordAutoSubscriptionStop(text: string, now = Date.now() / 1000, dir = stateDir()): Block | null {
+  try {
+    const drill = readDrill(Math.floor(now))?.claude === 'subscription';
+    const r = withSubStops(dir, (all) => {
+      const prev = all.claude;
+      const prevUntil = Number.isFinite(prev?.until) ? prev.until : 0;
+      if (prev && !prev.auto && prevUntil > now) {
+        const since = Number.isFinite(prev.since) ? prev.since : Number.isFinite(prev.at) ? prev.at : now;
+        return { write: false, out: { block: { kind: 'auth', until: prevUntil, since, untilKnown: false } as Block, notify: false } };
+      }
+      const sameStreak = !!prev?.auto && prevUntil >= now - AUTO_SUB_STOP_SAME_SEC;
+      const since = sameStreak && Number.isFinite(prev.since) ? prev.since : now;
+      let until = Math.max(now + AUTO_SUB_STOP_SEC, sameStreak ? prevUntil : 0);
+      if (drill) until = Math.min(until, drillBlockUntil(Math.floor(now)));
+      const notified = sameStreak && prev.notified === true;
+      all.claude = { until, why: `자동 — Claude 구독 접근 막힘 글(${String(text).trim().slice(0, 120)})`, at: now, since, auto: true,
+        ...(notified || drill ? { notified: true } : {}) };
+      return { write: true, out: { block: { kind: 'auth', until, since, untilKnown: false } as Block, notify: !notified && !drill } };
+    });
+    if (!r) return null;
+    if (r.notify && autoSubStopListener) {
+      try { autoSubStopListener(r.block); } catch { /* 알림 실패가 차례를 막지 않음 */ }
+    }
+    return r.block;
+  } catch {
+    return null;
+  }
+}
+
+/** 자동 멈춤 알림을 보냈다고 적는다 — 그 막힘(`since`)이 그대로일 때만. 못 적으면 다음 감지 때 한 번 더 보낼 수 있다. */
+export function markAutoSubscriptionNotified(since: number, dir = stateDir()): boolean {
+  try {
+    return withSubStops(dir, (all) => {
+      const c = all.claude;
+      if (!c?.auto || c.since !== since) return { write: false, out: false };
+      c.notified = true;
+      return { write: true, out: true };
+    }) === true;
+  } catch {
+    return false;
   }
 }
 

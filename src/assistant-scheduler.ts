@@ -8,7 +8,7 @@ import Holidays from 'date-holidays';
 import { Logger } from './logger';
 import { CalendarPoller } from './calendar-poller';
 import { errorCollector } from './error-collector';
-import { isRateLimitText, isSessionRateLimited } from './rate-limit-utils';
+import { isRateLimitText, isSessionRateLimited, isSubscriptionOffText } from './rate-limit-utils';
 import { listNasQueue, buildNasQueueBlocks } from './nas-confirm';
 import { isWorkAssistantEnabled, briefNudge, quickUpdate,
   noteUpdate, stageUpdate, summaryCandidates, summaryApply,
@@ -33,6 +33,7 @@ import { engineState } from './engine-state';
 import { codexQuota } from './codex-quota';
 import { every, noteConfig, once, type RunFailure, type Task } from './recurring';
 import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
+import { thrownClaudeBlock } from './engine-tap';
 import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
 import { buildImproveBlocks, improveEnabled, improvePreviewText,
   IMPROVE_DECISIONS, IMPROVE_ID_RE } from './improve-message';
@@ -3412,6 +3413,8 @@ export class AssistantScheduler {
         // 구독 만료·인증 실패는 여기로 온다 — 스트림을 열기 전이라 아무것도 안 돌았다.
         why = 'threw';
         this.logger.warn(`${label} 1차(Agent SDK)가 터졌습니다`, err);
+        // 구독 접근 막힘이면 구독 멈춤 파일에 적어 다음 예약 일부터 Claude 를 안 띄움(2026-12-04 · `thrownClaudeBlock`)
+        if (isSubscriptionOffText(String((err as any)?.message ?? err ?? ''))) thrownClaudeBlock(err);
       }
     }
 

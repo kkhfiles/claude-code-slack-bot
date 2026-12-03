@@ -129,6 +129,12 @@ const SCRIPTS = {
   limited: () => [ev.init, ev.text('확인해 보겠습니다'), ...drill.limitTail(SID)],
   'limited-after-write': () => [ev.init, ev.tool('t1', CMD1), ev.res('t1'), ev.tool('t2', CMD2), ...drill.limitTail(SID)],
   overload: () => drill.claudeDrillEvents('overload', SID),
+  // 구독 접근 막힘(2026-12-04) — 어시스턴트 글에 API 오류 표시가 없는 것(연습과 같음)과 붙은 것
+  subscription: () => drill.claudeDrillEvents('subscription', SID),
+  'subscription-flagged': () => {
+    const [init, msg, res] = drill.claudeDrillEvents('subscription', SID);
+    return [init, { ...msg, error: 'billing_error' }, res];
+  },
   error: () => [ev.init, { type: 'result', subtype: 'error_during_execution', is_error: true, result: '도구가 넘어졌습니다',
     session_id: SID, total_cost_usd: 0, duration_ms: 1, permission_denials: [] }],
   // 연습 `usage-after-tool` 이 끼우는 자리 — 도구 결과 뒤에 오는 것은 안 나가야 한다.
@@ -355,6 +361,26 @@ try {
     const expired = await scenario({ before: () => writeStop(nowSec() - 1) });
     eq('구독 정지 종료 — Claude 기본 경로 복구', [claudeCalls.length, expired.codex.length], [1, 0]);
   }
+
+  // ================================================================ ②-2 구독 접근 막힘 글 — 스스로 구독 멈춤을 적고 넘김(2026-12-04)
+  for (const kind of ['subscription', 'subscription-flagged']) {
+    try { fs.rmSync(subStops); } catch { /* 없음 */ }
+    const s = await scenario({ claude: kind });
+    eq(`${kind} — GPT 가 이어 받는다`, s.codex.length, 1);
+    ok(`${kind} — 막힘 글은 안 올린다`, !allText(s.posts).includes('disabled Claude subscription'));
+    eq(`${kind} — 공유 엔진 상태에는 안 적음`, engineState.blocked('claude'), null);
+    let stop = null;
+    try { stop = JSON.parse(fs.readFileSync(subStops, 'utf8')).claude; } catch { /* 없음 */ }
+    ok(`${kind} — 구독 멈춤 파일에 자동 멈춤(한 시간)`, stop?.auto === true && stop.until > nowSec() + 3000);
+    // 장면마다 `reset` 이 멈춤 파일을 지우므로 앞 차례가 적은 그대로 되살린다
+    const saved = stop ? JSON.stringify({ claude: stop }) : '{}';
+    const next = await scenario({ claude: 'ok', before: () => {
+      fs.mkdirSync(path.dirname(subStops), { recursive: true });
+      fs.writeFileSync(subStops, saved);
+    } });
+    eq(`${kind} — 다음 차례는 Claude 를 안 띄우고 GPT`, [claudeCalls.length, next.codex.length], [0, 1]);
+  }
+  try { fs.rmSync(subStops); } catch { /* 없음 */ }
 
   // ================================================================ ③ 띄우기 전 — Claude 가 막혀 있으면 안 띄우고 GPT
   {

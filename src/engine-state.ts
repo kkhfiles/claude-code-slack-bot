@@ -126,7 +126,7 @@ function sleepSync(ms: number): void {
 }
 
 /** 잠금 파일을 만들어 잡는다(안에 pid). 못 잡으면 `false` — 묵은 잠금은 지우고 바로 다시 해 본다. */
-function takeLock(lock: string, waitMs: number): boolean {
+export function takeLock(lock: string, waitMs: number): boolean {
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {

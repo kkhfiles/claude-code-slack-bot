@@ -33,6 +33,13 @@ export class ReplyBuffer {
     return dropped;
   }
 
+  /** 쥐고 있던 글 중 `drop` 이 참인 것만 버린다 — 차례가 구독 접근 막힘으로 끝났을 때 그 오류 글(2026-12-04). 버린 글을 돌려준다 */
+  discard(drop: (text: string) => boolean): HeldText[] {
+    const gone = this.pending.filter((p) => drop(p.text));
+    this.pending = this.pending.filter((p) => !drop(p.text));
+    return gone;
+  }
+
   /** 차례 끝 — 올릴 글(붙잡히지 않은 것). 두 번 불러도 한 번만 돌려준다 */
   flush(): string[] {
     if (this.posted) return [];

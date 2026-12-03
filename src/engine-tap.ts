@@ -16,7 +16,8 @@
  */
 import { Logger } from './logger';
 import { engineState, type Block, type Engine, type EngineState } from './engine-state';
-import { classifyClaudeErrorText, classifyClaudeEvent } from './rate-limit-utils';
+import { classifyClaudeErrorText, classifyClaudeEvent, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
+import { localSubscriptionBlock, recordAutoSubscriptionStop } from './dm-fallback';
 
 const logger = new Logger('EngineTap');
 
@@ -57,6 +58,13 @@ export class ClaudeTap {
         return;
       }
       if (this.blockedHere) return;
+      // 구독 접근 막힘(결제 실패 · 해지)은 엔진 상태가 아니라 구독 멈춤 파일로(2026-12-04 · `recordAutoSubscriptionStop`)
+      const errText = resultErrorText(ev);
+      if (this.engine === 'claude' && isSubscriptionOffText(errText)) {
+        this.blockedHere = true;
+        recordAutoSubscriptionStop(errText);
+        return;
+      }
       const c = classifyClaudeErrorText(String(ev.result ?? ''));
       if (c) {
         this.blockedHere = true;
@@ -93,6 +101,9 @@ export function currentClaudeBlock(
  */
 export function thrownClaudeBlock(error: any, store: EngineState = engineState): Block | null {
   if (typeof error?.code === 'string' && error.code.startsWith('slack_')) return null;
+  // 구독 접근 막힘은 엔진 상태가 아니라 구독 멈춤 파일로 — 못 적으면 이 차례만 쓰는 막힘(2026-12-04)
+  const thrownText = String(error?.message ?? error ?? '');
+  if (isSubscriptionOffText(thrownText)) return recordAutoSubscriptionStop(thrownText) ?? localSubscriptionBlock();
   const b = store.blocked('claude');
   if (b && store.isBlocked('claude')) return b;
   const c = classifyClaudeErrorText(String(error?.message ?? error ?? ''), store.nowSec() * 1000);

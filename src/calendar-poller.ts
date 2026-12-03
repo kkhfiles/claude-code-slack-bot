@@ -20,7 +20,8 @@ import { Logger } from './logger';
 import { caught, every, type Task } from './recurring';
 import { errorCollector } from './error-collector';
 import type { SpawnOpts, SessionResult } from './assistant-scheduler';
-import { isRateLimitText, isSessionRateLimited } from './rate-limit-utils';
+import { isRateLimitText, isSessionRateLimited, isSubscriptionOffText } from './rate-limit-utils';
+import { claudeSubscriptionStop } from './dm-fallback';
 import { ladderText } from './model-ladder';
 import { agyRungsOn, agyText } from './agy-turn';
 import { engineState } from './engine-state';
@@ -719,6 +720,11 @@ export class CalendarPoller {
       this.logger.debug('회의 알림 판단 — Claude 가 막혀 있어(엔진 상태) 사다리로 판단');
       return this.judgeByLadder(prompt, diff, config.reminders.beforeMinutes, 'Claude 막힘(엔진 상태)');
     }
+    // 구독 멈춤(사람이 적었거나 구독 접근 막힘 글로 봇이 적은 것 · 2026-12-04)도 Claude 를 안 띄운다
+    if (claudeSubscriptionStop()) {
+      this.logger.debug('회의 알림 판단 — Claude 구독이 멈춰 있어 사다리로 판단');
+      return this.judgeByLadder(prompt, diff, config.reminders.beforeMinutes, 'Claude 구독 멈춤');
+    }
 
     try {
       const result = await this.spawnSession(prompt, {
@@ -760,6 +766,11 @@ export class CalendarPoller {
       return notifications && this.clampNotifyAt(notifications, diff, config.reminders.beforeMinutes);
     } catch (error) {
       const msg = (error as Error).message || '';
+      // 스트림 전에 던진 구독 접근 막힘 — 구독 멈춤 파일에 적어 다음 차례부터 안 띄움(`thrownClaudeBlock`)
+      if (isSubscriptionOffText(msg)) {
+        thrownClaudeBlock(error);
+        return this.judgeByLadder(prompt, diff, config.reminders.beforeMinutes, 'Claude 구독 접근 막힘');
+      }
       if (isRateLimitText(msg)) {
         // 던진 오류는 스트림 밖이라 전송 탭이 못 본다 — Claude 한도·과부하 글로 읽히면 엔진 상태에 적는다.
         thrownClaudeBlock(error);

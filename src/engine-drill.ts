@@ -2,7 +2,7 @@
  * 엔진 폴백 연습 — `.engine-drill.json` 이 있으면 Claude · codex 를 부르는 대신 **막힌 모양을 그대로 재생**한다
  * (2026-10-14 · 엔진 폴백 5단계). DM 폴백(`DM_FALLBACK`)을 켜기 전에 실제 봇에서 사다리를 돌려 보려고 둔다.
  *
- *   { "claude": "usage" | "usage-after-tool" | "overload",
+ *   { "claude": "usage" | "usage-after-tool" | "overload" | "subscription",
  *     "codex": "usage" | "fail",
  *     "agyClaude": "usage" | "fail", "agyGemini": "usage" | "fail",   (6단계 · agy 두 칸 — codex 와 같은 규칙)
  *     "expiresAt": <epoch 초>, "scope": "all"(생략 = 대화 차례만) }
@@ -28,7 +28,7 @@ import * as path from 'path';
 import type { ChildProcess } from 'child_process';
 import { Logger } from './logger';
 
-export type ClaudeDrill = 'usage' | 'usage-after-tool' | 'overload';
+export type ClaudeDrill = 'usage' | 'usage-after-tool' | 'overload' | 'subscription';
 export type CodexDrill = 'usage' | 'fail';
 export type DrillScope = 'interactive' | 'scheduled';
 
@@ -56,7 +56,7 @@ export function drillBlockUntil(nowSec: number = Math.floor(Date.now() / 1000)):
   return Math.min(nowSec + DRILL_BLOCK_SEC, d ? d.expiresAt : Infinity);
 }
 
-const CLAUDE_MODES: readonly string[] = ['usage', 'usage-after-tool', 'overload'];
+const CLAUDE_MODES: readonly string[] = ['usage', 'usage-after-tool', 'overload', 'subscription'];
 const CODEX_MODES: readonly string[] = ['usage', 'fail'];
 
 const logger = new Logger('EngineDrill');
@@ -151,11 +151,27 @@ export function limitTail(sessionId: string, nowSec: number = Math.floor(Date.no
   ];
 }
 
-/** 처음부터 막힌 차례 — `usage` · `overload`. */
-export function claudeDrillEvents(mode: 'usage' | 'overload', sessionId: string,
+/**
+ * 구독 접근 막힘(2026-11-30 결제 실패 · 12/01 실측 글). 어시스턴트 글에 API 오류 표시(`error` 칸)를 **안 붙인다** — 실제로
+ * 붙는지 확인 못 해서 더 나쁜 쪽을 재생한다(그래도 오류 글이 안 나가야 함 · `check:dmfallback`).
+ */
+export const SUBSCRIPTION_OFF_TEXT = 'Your organization has disabled Claude subscription access for Claude Code · '
+  + 'Use an Anthropic API key instead, or ask your admin to enable access';
+
+/** 처음부터 막힌 차례 — `usage` · `overload` · `subscription`. */
+export function claudeDrillEvents(mode: 'usage' | 'overload' | 'subscription', sessionId: string,
                                   nowSec: number = Math.floor(Date.now() / 1000)): any[] {
   const init = { type: 'system', subtype: 'init', session_id: sessionId, model: 'drill', tools: [] };
   if (mode === 'usage') return [init, ...limitTail(sessionId, nowSec)];
+  if (mode === 'subscription') {
+    return [
+      init,
+      { type: 'assistant', session_id: sessionId, parent_tool_use_id: null,
+        message: { role: 'assistant', content: [{ type: 'text', text: SUBSCRIPTION_OFF_TEXT }] } },
+      { type: 'result', subtype: 'success', is_error: true, result: SUBSCRIPTION_OFF_TEXT, session_id: sessionId,
+        total_cost_usd: 0, duration_ms: 0, permission_denials: [] },
+    ];
+  }
   return [
     init,
     { type: 'assistant', session_id: sessionId, parent_tool_use_id: null, error: 'overloaded',

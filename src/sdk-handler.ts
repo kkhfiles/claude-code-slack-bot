@@ -500,7 +500,7 @@ export class SdkHandler {
     // `usage-after-tool` 은 진짜 차례(미리 띄운 것 포함)를 첫 도구 결과까지 돌린 뒤 꼬리를 끼운다.
     const drill = claudeDrill(opts.drillScope);
     const sid = opts.resumeSessionId ?? opts.session?.sessionId ?? '';
-    if (drill === 'usage' || drill === 'overload') {
+    if (drill === 'usage' || drill === 'overload' || drill === 'subscription') {
       const ac = new AbortController();
       return new SdkProcess(drillQuery(claudeDrillEvents(drill, sid), ac.signal) as unknown as Query, ac);
     }
