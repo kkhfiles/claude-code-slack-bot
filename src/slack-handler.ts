@@ -2,6 +2,7 @@ import { App } from '@slack/bolt';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { randomUUID } from 'crypto';
 import { CliHandler, type CliEvent, type CliAssistantEvent, type CliInitEvent, type CliResultEvent, type CliRateLimitEvent } from './cli-handler';
 import { SdkHandler, SdkProcess, SdkRunOptions, skipWarm, warmOptsAfter } from './sdk-handler';
 import { capturePointer, writeCapturePointer, clearCapturePointer } from './capture-pointer';
@@ -323,6 +324,8 @@ interface MessageEvent {
   thread_ts?: string;
   ts: string;
   text?: string;
+  /** Set by the Slack approval action, with permissions for this execution only. */
+  approvalResume?: { tools: string[] };
   /**
    * 다시 돌릴 때 **원래 캡처를 그대로 쓴다.**
    *
@@ -387,6 +390,7 @@ export class SlackHandler {
 
   // Active CLI process tracking (for interrupt/stop)
   private activeProcesses: Map<string, TurnHandle> = new Map();
+  private messageRuns?: Map<string, Set<Promise<void>>>;
   // GPT 대체 차례가 도는 대화 — 문을 안 기다리는 차례(다시 돌리기)도 끊지 않고 끝나기를 기다린다.
   private fallbackRuns: Map<string, Promise<void>> = new Map();
 
@@ -411,9 +415,7 @@ export class SlackHandler {
   private lastQueryCosts: Map<string, { cost: number; duration: number; model: string; sessionId: string }> = new Map();
 
   // Permission denial tracking (CLI mode)
-  private pendingDenials: Map<string, PendingDenial> = new Map();
-  // One-time approved tools (consumed on next handleMessage call)
-  private pendingOneTimeTools: Map<string, string[]> = new Map();
+  private pendingDenials = new Map<string, PendingDenial & { turnTs: string; drawerTid: string }>();
 
   // 한도 회복 시각에 깨어나는 타이머 하나 — 시각은 엔진 상태 파일에 있어 재시작 뒤에도 다시 건다
   // (`engine-recovery.ts`). 깨어나면 밀린 것을 드레인하고 엔진 안내를 다시 본다.
@@ -1295,10 +1297,33 @@ export class SlackHandler {
    * 실행 시점에 죽었다(2026-08-12). 계약을 타입에 박아 컴파일러가 잡게 한다.
    */
   async handleMessage(event: MessageEvent, say: (msg: any) => Promise<{ ts?: string }>) {
-    const { user, channel, thread_ts, ts, text, files } = event;
-    // 서랍 차례가 아닌 길(도구 허락 뒤 재개, 대체 엔진)로 불린 세나 세션이 서랍 답 모양 JSON 으로 답해도 DM 에는 answer 만
-    // (`drawer-leak.ts`, 12/02 16:31 재발). 서랍 차례는 JSON 그대로 받아 서랍에 써야 하므로 감싸지 않는다
+    // 서랍의 답 JSON은 서랍에 쓰고, 슬랙으로 보내는 답에는 본문만 남긴다.
     if (!event.drawer) say = guardDrawerLeak(say);
+    const { user, channel, thread_ts, ts } = event;
+    const key = this.cliHandler.getSessionKey(user, channel, turnThreadTs(channel, thread_ts, ts));
+    const runs = this.messageRuns ??= new Map<string, Set<Promise<void>>>();
+    if (event.approvalResume) {
+      // Keep waiting if new work entered while the earlier turn was winding down.
+      for (let earlier = runs.get(key); earlier; earlier = runs.get(key)) {
+        await Promise.all(earlier);
+      }
+    }
+    const running = runs.get(key) ?? new Set<Promise<void>>();
+    runs.set(key, running);
+    let complete!: () => void;
+    const completion = new Promise<void>((resolve) => { complete = resolve; });
+    running.add(completion);
+    try {
+      await this.runMessage(event, say);
+    } finally {
+      running.delete(completion);
+      if (!running.size) runs.delete(key);
+      complete();
+    }
+  }
+
+  private async runMessage(event: MessageEvent, say: (msg: any) => Promise<{ ts?: string }>) {
+    const { user, channel, thread_ts, ts, text, files } = event;
 
     if (!this.isAllowedUser(user)) {
       this.logger.warn('Rejected message from unauthorized user', { user, channel });
@@ -1793,8 +1818,6 @@ export class SlackHandler {
     const fallbackRun = this.fallbackRuns.get(sessionKey);
     if (fallbackRun) await fallbackRun;
 
-    this.originalMessages.set(sessionKey, { channel, ts: originalMessageTs });
-
     // Cancel any existing CLI process for this conversation
     let existingProcess = this.activeProcesses.get(sessionKey);
     // **봇이 스스로 넣는 차례는 앞 차례를 끊지 않고 끝나기를 기다린다**(2026-11-19) — 메일 후보가 같은 세나 세션에 들어오며
@@ -1806,6 +1829,13 @@ export class SlackHandler {
       existingProcess = this.activeProcesses.get(sessionKey);
       this.logger.info('봇이 넣은 차례 — 앞 차례가 끝나기를 기다렸습니다', { sessionKey, stillRunning: !!existingProcess });
     }
+    if (event.approvalResume) {
+      while (existingProcess) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        existingProcess = this.activeProcesses.get(sessionKey);
+      }
+    }
+    this.originalMessages.set(sessionKey, { channel, ts: originalMessageTs });
     if (existingProcess) {
       this.logger.debug('Cancelling existing CLI process for session', { sessionKey });
       existingProcess.interrupt();
@@ -1860,7 +1890,7 @@ export class SlackHandler {
     const botPermLevel = this.channelPermissionModes.get(channel) || 'auto';
 
     // Build allowed tools list for CLI --allowedTools
-    const allowedTools = this.buildAllowedTools(channel, botPermLevel, sessionKey);
+    const allowedTools = this.buildAllowedTools(channel, botPermLevel, event.approvalResume?.tools);
 
     let currentMessages: string[] = [];
     let statusMessageTs: string | undefined;
@@ -1957,7 +1987,8 @@ export class SlackHandler {
     // **차례 구간 시계**(2026-11-03) — 띄우기, 모델, 도구를 나눠 관찰 기록 `turn_timing` 에 한 줄
     const turnTimer = new TurnTimer();
     // **서랍 차례면 도구 호출마다 단계 한 줄**(2026-11-04 N6 시안 04) — 서랍이 기다리는 동안 그 줄을 쌓는다
-    const drawerStep = event.drawer ? progressWriter(drawerTidOf(text)) : null;
+    const drawerTid = event.drawer ? drawerTidOf(text) : '';
+    const drawerStep = event.drawer ? progressWriter(drawerTid) : null;
     try {
       this.logger.info('Spawning Claude CLI process', {
         prompt: finalPrompt.substring(0, 200) + (finalPrompt.length > 200 ? '...' : ''),
@@ -2340,7 +2371,7 @@ export class SlackHandler {
             awaitingUser = true;
             await this.showPermissionDenialButtons(
               channel, replyTs, user,
-              denials, sid, say, locale
+              denials, sid, say, locale, ts, drawerTid
             );
           }
 
@@ -2750,7 +2781,7 @@ export class SlackHandler {
       // 사람이 끊은 차례(`turnStopped`) 뒤에도 안 띄운다(2026-12-03). 이 차례가 뜬 뒤 같은 세션의 다음 차례가 먼저
       // 시작된 경우(이 차례를 끊고 들어옴, 메모리를 재는 동안 뜸)는 `SdkHandler.prewarmNow` 가 접는다(`superseded`).
       if (sdkOptsForWarm) {
-        const skip = turnStopped ? 'stopped' : event.resumeSessionId ? 'resumed'
+        const skip = turnStopped ? 'stopped' : event.resumeSessionId || event.approvalResume ? 'resumed'
           : claudeSkipped ? 'claude_skipped' : fallbackDone ? 'fallback' : '';
         if (skip) skipWarm(skip, sdkOptsForWarm);
         else this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), SdkHandler.CHAT_WARM_TTL_MS, warmSince);
@@ -2771,11 +2802,10 @@ export class SlackHandler {
 
   // --- Build allowed tools list for CLI ---
 
-  private buildAllowedTools(channel: string, permLevel: 'default' | 'safe' | 'trust' | 'auto', sessionKey?: string): string[] {
+  private buildAllowedTools(channel: string, permLevel: 'default' | 'safe' | 'trust' | 'auto', oneTime: string[] = []): string[] {
     if (permLevel === 'trust') return []; // --dangerously-skip-permissions used instead
-    // auto 는 목록을 넘기지 않는다 — 넘기면 그 목록으로 좁혀져 분류기와
-    // 설정(settingSources)의 허용 규칙이 무력해진다.
-    if (permLevel === 'auto') return [];
+    // auto 에서는 해당 재개 요청에서 명시적으로 승인한 도구만 넘긴다.
+    if (permLevel === 'auto') return oneTime;
 
     // Read-only tools (always allowed)
     const tools = [
@@ -2799,14 +2829,8 @@ export class SlackHandler {
     }
 
     // One-time approved tools (consumed after use)
-    if (sessionKey) {
-      const oneTime = this.pendingOneTimeTools.get(sessionKey);
-      if (oneTime) {
-        for (const tool of oneTime) {
-          if (!tools.includes(tool)) tools.push(tool);
-        }
-        this.pendingOneTimeTools.delete(sessionKey);
-      }
+    for (const tool of oneTime) {
+      if (!tools.includes(tool)) tools.push(tool);
     }
 
     // MCP tools (mcp__ prefix pattern)
@@ -2821,15 +2845,15 @@ export class SlackHandler {
   private async showPermissionDenialButtons(
     channel: string, threadTs: string | undefined, user: string,
     denials: Array<{ tool_name: string; tool_use_id: string; tool_input?: any }>,
-    sessionId: string, say: any, locale: Locale
+    sessionId: string, say: any, locale: Locale, turnTs: string, drawerTid: string
   ): Promise<void> {
     // Deduplicate tools
     const uniqueTools = [...new Set(denials.map(d => d.tool_name))];
-    const denialId = `denial-${Date.now()}`;
+    const denialId = `denial-${randomUUID()}`;
 
     this.pendingDenials.set(denialId, {
       sessionId, deniedTools: uniqueTools,
-      channel, threadTs, user,
+      channel, threadTs, user, turnTs, drawerTid,
     });
     setTimeout(() => this.pendingDenials.delete(denialId), 10 * 60 * 1000);
 
@@ -2860,6 +2884,17 @@ export class SlackHandler {
         { type: 'actions', elements },
       ],
     });
+  }
+
+  private async resumePermissionDenial(denial: PendingDenial & { turnTs: string; drawerTid: string }): Promise<void> {
+    const toolNames = denial.deniedTools.join(', ');
+    const prompt = `The following tools have been approved: ${toolNames}. Please retry the previously denied operation.`;
+    await this.handleMessage({
+      user: denial.user, channel: denial.channel,
+      thread_ts: denial.threadTs, ts: denial.turnTs,
+      text: `-resume ${denial.sessionId} ${prompt}`,
+      approvalResume: { tools: denial.deniedTools },
+    }, (msg) => this.app.client.chat.postMessage({ channel: denial.channel, ...msg }));
   }
 
   // --- Rate limit UI helper ---
@@ -4969,16 +5004,7 @@ export class SlackHandler {
 
         await respond({ response_type: 'in_channel', text: `🔓 ${t('permission.resuming', actionLocale)}` });
 
-        // Resume the session — tell Claude the tools are now approved so it retries
-        const toolNames = denial.deniedTools.join(', ');
-        const resumePrompt = `The following tools have been approved: ${toolNames}. Please retry the previously denied operation.`;
-        const event: MessageEvent = {
-          user: denial.user, channel: denial.channel,
-          thread_ts: denial.threadTs, ts: denial.threadTs ?? '',
-          text: `-resume ${denial.sessionId} ${resumePrompt}`,
-        };
-        const sayCb = async (msg: any) => this.app.client.chat.postMessage({ channel: denial.channel, ...msg });
-        await this.handleMessage(event, sayCb);
+        await this.resumePermissionDenial(denial);
       } catch (error) {
         this.logger.error('Error handling allow_all_denied_tools', error);
       }
@@ -4991,7 +5017,7 @@ export class SlackHandler {
         const actionLocale = await this.getUserLocale((body as any).user.id);
         const actionValue = JSON.parse((body as any).actions[0].value);
         const denial = this.pendingDenials.get(actionValue.denialId);
-        if (!denial) {
+        if (!denial || !denial.deniedTools.includes(actionValue.tool)) {
           await respond(noticeReply(`⚠️ ${t('approval.expired', actionLocale)}`));
           return;
         }
@@ -5000,33 +5026,19 @@ export class SlackHandler {
         if (!denial.approvedTools) denial.approvedTools = new Set();
         denial.approvedTools.add(actionValue.tool);
 
-        await respond(noticeReply(`✅ ${t('permission.allowTool', actionLocale, { toolName: actionValue.tool })}`));
-
         // Check if all denied tools are now approved (one-time or channel-wide)
         const channelSet = this.channelAlwaysApproveTools.get(denial.channel) || new Set();
         const allApproved = denial.deniedTools.every(tl => denial.approvedTools!.has(tl) || channelSet.has(tl));
+        if (allApproved) this.pendingDenials.delete(actionValue.denialId);
+        await respond(noticeReply(`✅ ${t('permission.allowTool', actionLocale, { toolName: actionValue.tool })}`));
         if (allApproved) {
-          this.pendingDenials.delete(actionValue.denialId);
-
           await this.app.client.chat.postMessage({
             channel: denial.channel,
             thread_ts: denial.threadTs,
             text: `🔓 ${t('permission.resuming', actionLocale)}`,
           });
 
-          // Resume with one-time + channel-wide approved tools
-          const oneTimeTools = [...(denial.approvedTools || [])];
-          const toolNames = denial.deniedTools.join(', ');
-          const resumePrompt = `The following tools have been approved: ${toolNames}. Please retry the previously denied operation.`;
-          const event: MessageEvent = {
-            user: denial.user, channel: denial.channel,
-            thread_ts: denial.threadTs, ts: denial.threadTs ?? '',
-            text: `-resume ${denial.sessionId} ${resumePrompt}`,
-          };
-          const sayCb = async (msg: any) => this.app.client.chat.postMessage({ channel: denial.channel, ...msg });
-          // Store one-time tools temporarily so handleMessage can pick them up
-          this.pendingOneTimeTools.set(`${denial.user}-${denial.channel}-${denial.threadTs || 'direct'}`, oneTimeTools);
-          await this.handleMessage(event, sayCb);
+          await this.resumePermissionDenial(denial);
         }
       } catch (error) {
         this.logger.error('Error handling allow_denied_tool', error);

@@ -29,6 +29,7 @@
     "check:dmone": "node scripts/check-dm-one.mjs",
     "check:threadhint": "node scripts/check-thread-hint.mjs",
     "check:resumepicker": "node scripts/check-resume-picker.mjs",
+    "check:approval-resume": "node scripts/check-approval-resume.mjs",
     "check:alertreact": "node scripts/check-alert-reaction.mjs",
     "check:bottalk": "node scripts/check-bot-talk.mjs",
     "check:marks": "node scripts/check-marks.mjs",

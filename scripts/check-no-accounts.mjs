@@ -75,14 +75,18 @@ const body = (src, sig) => {
   const end = src.indexOf('\n  }\n', at);
   return src.slice(at, end < 0 ? undefined : end);
 };
-for (const [label, sig] of [['대화 세션', '  async handleMessage('], ['비서 세션', 'private async runAssistantSession(']]) {
+const messageEntry = '  async handleMessage(';
+const dialogueTurn = '  private async runMessage(';
+ok('대화 세션: 메시지 처리에서 토큰을 주입하는 본문을 호출한다',
+  body(sh, messageEntry).includes('this.runMessage(event, say)'));
+for (const [label, sig] of [['대화 세션', dialogueTurn], ['비서 세션', 'private async runAssistantSession(']]) {
   const b = body(sh, sig);
   ok(`${label}: 본문을 못 찾았다(${sig.trim()})`, b.length > 0);
   ok(`${label}: 띄우기 전에 터미널 토큰을 안 맞춘다(syncFromCredentialsFile)`, b.includes('this.accountManager.syncFromCredentialsFile()'));
   ok(`${label}: 토큰을 안 가져온다(getAccessToken)`, b.includes('this.accountManager.getAccessToken()'));
   ok(`${label}: 토큰을 세션에 안 넣는다(CLAUDE_CODE_OAUTH_TOKEN)`, b.includes('CLAUDE_CODE_OAUTH_TOKEN'));
 }
-ok('대화 세션: 토큰 주입이 아직 다른 모드에 묶여 있다(`!queryEnv`)', !body(sh, '  async handleMessage(').includes('!queryEnv'));
+ok('대화 세션: 토큰 주입이 아직 다른 모드에 묶여 있다(`!queryEnv`)', !body(sh, dialogueTurn).includes('!queryEnv'));
 
 ok('한도 안내의 「취소」 처리기가 빠졌다(cancel_retry)', sh.includes("this.action('cancel_retry'"));
 ok('한도 안내에 「취소」 버튼이 안 붙는다', /action_id: 'cancel_retry'/.test(sh));
