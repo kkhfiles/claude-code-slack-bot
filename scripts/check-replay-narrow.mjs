@@ -48,7 +48,7 @@ ok('운영의 NARROW_RULES 를 읽는다', !!prodRules);
 eq('재생 기본 판 = 운영 판', replayRules, prodRules);
 
 // ── 두 갈래가 정말 다른가
-const rules = readFileSync(`${ROOT}/${prodRules || 'lab/board-prompt/narrow12.md'}`, 'utf-8');
+const rules = readFileSync(`${ROOT}/${prodRules || 'prompts/board-narrow12.md'}`, 'utf-8');
 const A = rules;
 const B = rules + (parts.CONTRACT || '') + (parts.EXAMPLES || '') + (parts.EXTRA4 || '');
 ok('두 갈래의 덧붙임이 다르다', A !== B);

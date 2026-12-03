@@ -265,7 +265,7 @@ const SUMMARY_TIME = '19:30';
  * 「확정 전 마지막 시험」): 틀린 반영이 한 건이라도 확인되거나 최근 50건에서 다음 행동·제목
  * 놓침이 5%p 넘게 늘면 이 줄을 narrow10 으로 되돌린다.
  */
-const NARROW_RULES = 'lab/board-prompt/narrow12.md';
+const NARROW_RULES = 'prompts/board-narrow12.md';
 const NARROW_MODEL = 'opus';
 const NARROW_EFFORT = 'low' as const;
 
