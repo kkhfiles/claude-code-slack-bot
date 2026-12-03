@@ -20,7 +20,8 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'desk-origin-check-'));
+// 접두사에 「sk-」가 들어가면 공개 저장소 푸시 검사가 열쇠로 오탐한다(12/03) — 붙여 씀
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'deskorigin-check-'));
 
 // **모듈을 불러오기 전에 정한다** — `config` 가 불러올 때 한 번 읽는다
 const WA = path.join(TMP, 'wa');
