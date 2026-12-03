@@ -1052,7 +1052,13 @@ try {
   fake.cleanup();
   // 재시도 — 시험이 끝난 뒤에도 비동기 기록이 `home/.claude/state/sena` 에 쓰고 있으면 지우는 도중 ENOTEMPTY 가
   // 나서 검사가 실패했다(2026-11-19 연속 실행 세 번에 한 번꼴).
-  fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // 그래도 12/03 `wa-state` 에서 세 번에 한 번 다시 났다(재시도 1초 넘게 쓰는 기록) — 임시 폴더를 다 못 지운 것은 검사 결과와
+  // 무관하므로 실패로 치지 않고 알리기만 한다(남은 폴더는 OS 임시 폴더 정리가 걷음)
+  try {
+    fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (e) {
+    console.log(`  (임시 폴더 정리 못 함 — ${e.code || e.message}: ${TMP})`);
+  }
 }
 
 // -engines 사용률 — 15분 넘은 값에는 언제 값인지 붙인다(11/25 낡은 「5시간 97%」)
