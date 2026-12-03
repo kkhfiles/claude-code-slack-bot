@@ -196,7 +196,7 @@ const setReplies = (r) => { process.env.FAKE_AGY_REPLIES = JSON.stringify(r); };
 const plan = (o) => JSON.stringify(o);
 
 // ---------------------------------------------------------------- 파이썬 다리 가짜(캡처 · 실패 표시 · 버림)
-const bridge = { captures: 0, failed: [], dropped: [] };
+const bridge = { captures: 0, failed: [], dropped: [], closed: [] };
 wa.isWorkAssistantEnabled = () => true;
 wa.workAssistantRoot = () => WA_ROOT;
 wa.captureToInbox = () => ({ id: `cap-${++bridge.captures}` });
@@ -204,6 +204,8 @@ wa.checkinMap = async () => '[체크인 번호표 — 시험]';
 wa.quickUpdate = async () => ({ kind: 'not-quick' });
 wa.markCaptureFailed = async (id, why, extra) => { bridge.failed.push([id, why, extra ?? null]); };
 wa.dropCapture = async (id, why) => { bridge.dropped.push([id, why]); };
+// 정상으로 끝난 DM 차례의 캡처 닫기(2026-12-03) — 파이썬을 안 부르고 센다
+wa.closeDmCapture = async (id) => { bridge.closed.push(id); };
 let privateTurn = false;
 pg.containsPrivate = (t) => privateTurn && String(t).includes('비밀조각');
 
@@ -296,6 +298,7 @@ async function scenario(o) {
   bridge.captures = 0;
   bridge.failed = [];
   bridge.dropped = [];
+  bridge.closed = [];
   privateTurn = false;
   for (const k of SWITCHES) delete process.env[k];
   process.env.DM_FALLBACK = 'on';
@@ -749,6 +752,7 @@ try {
     s = await scenario({ replies: { 'flash-high': plan({ reply: '메일 확인이 필요합니다.', needs_full: true, actions: [] }) } });
     eq('명령 없이 needs_full → limit + needs full', bridge.failed.map((f) => [f[1], f[2]?.needs]), [['limit', 'full']]);
     eq('버리지 않음', bridge.dropped, []);
+    eq('모아 둔 차례는 캡처를 안 닫음', bridge.closed, []);
     // 다시 돌리는 차례가 Claude·GPT 몫이면 agy 를 건너뛴다
     s = await scenario({ event: { replay: true, needsFull: true, captureId: 'cap-held', replayNote: '[밀린 요청]' } });
     eq('Claude·GPT 몫을 다시 돌림 — agy 안 부르고 모아 둠 · needs 유지', [s.agy.length, bridge.failed.map((f) => [f[1], f[2]?.needs])],
@@ -761,6 +765,7 @@ try {
       actions: [{ op: 'update', id: 'TSK-5', sets: { '상태': '진행중' } }] }) } });
     eq('다 그대로 됐으면 조용 — 답도 표시 줄도 없음',
       [markers(s.posts).length, s.posts.some((p) => /실행한 것|조용히/.test(String(p.text))), writes().length], [0, false, 1]);
+    eq('agy 칸이 끝까지 한 DM 차례는 캡처 닫기를 부름', bridge.closed, ['cap-1']);
     s = await scenario({ event: { pushed: true }, replies: { 'flash-high': plan({ reply: '[조용히]',
       actions: [{ op: 'update', id: 'TSK-5', sets: { '상태': '진행중' } }, { op: 'drop_all' }] }) } });
     const t = allText(s.posts);

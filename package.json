@@ -58,6 +58,7 @@
     "check:push": "node scripts/check-board-push.mjs",
     "check:improve": "node scripts/check-improve.mjs",
     "check:capfail": "node scripts/check-capture-fail.mjs",
+    "check:dmcapclose": "node scripts/check-dm-capture-close.mjs",
     "check:double": "node scripts/check-double-answer.mjs",
     "check:manager": "node scripts/check-manager-turn.mjs",
     "check:notice": "node scripts/check-notice.mjs",

@@ -43,7 +43,7 @@ import { ReportServer } from './report-server';
 import { listNasQueue, buildNasQueueBlocks, confirmAndApply, rejectItems, retargetItem } from './nas-confirm';
 import { decisionReply, noticeReply, reportLogAvailable } from './action-pipeline';
 import type { ThreadApi } from './action-pipeline';
-import { captureToInbox, checkinMap, checkinNow, codexTurn, dropCapture, isWorkAssistantEnabled,
+import { captureToInbox, checkinMap, checkinNow, closeDmCapture, codexTurn, dropCapture, isWorkAssistantEnabled,
   markCaptureFailed, markCaptureReplayed, markCaptureTold, markCaptureTried, pendingCaptures,
   pendingHeld, quickUpdate, sessionCodexModel, workAssistantRoot, mailRoute } from './work-assistant';
 import { alertRouteOn } from './alert-route';
@@ -78,7 +78,7 @@ export function toolPlain(tool: string): string {
   if (tool.startsWith('mcp__')) return '연결된 서비스';
   return '다른 도구';
 }
-import { StepLog, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
+import { StepLog, closesTurnCapture, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
   appendLedger, claudeSubscriptionStop, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
@@ -387,6 +387,8 @@ interface MessageEvent {
    * 본문이 든 차례가 바깥 주소를 부르면 개인 자료가 밖으로 나갈 수 있다. 11/09~20 이 차례의 웹 도구 실사용 0건
    */
   noWeb?: boolean;
+  /** 메일 후보 차례(`askFromBoard` 의 `single`) — 캡처는 판정이 다 쌓이면 파이썬이 닫으므로 차례 끝에 안 닫는다(`closesTurnCapture`). */
+  mail?: boolean;
   files?: Array<{
     id: string;
     name: string;
@@ -1181,7 +1183,7 @@ export class SlackHandler {
       const head = lead ?? `🗂 ${boardLabel()} 에서`;
       const outcomeSink: Partial<TurnOutcome> = {};
       await this.handleMessage(
-        { type: 'message', channel, user, text, ts, pushed: true, captureId, outcomeSink, noWeb: opts.noWeb } as unknown as MessageEvent,
+        { type: 'message', channel, user, text, ts, pushed: true, captureId, outcomeSink, noWeb: opts.noWeb, mail: true } as unknown as MessageEvent,
         this.singleSay(channel, head, (t, marker) => {
           if (!t.trim()) return;
           if (marker) lastMarker = t; else lastText = t;
@@ -2708,6 +2710,13 @@ export class SlackHandler {
           captureId,
         } satisfies TurnOutcome);
         if (markDone) await markDone.catch(() => { });
+      }
+      // **정상으로 끝난 DM 차례의 캡처는 봇이 닫는다**(2026-12-03 실장님 결정 「캡처줄 — 둘다」) — 세션 지시, 말씀 장부,
+      // 답 장부만 쓴 차례는 `tasks.py` 쓰기가 없어 캡처가 열린 채 남았다. 서랍 차례와 같은 길(`--if-open`)이고, 닫는
+      // 조건은 `closesTurnCapture` 한 곳(오류, 한도, 보류, 끊음, 실패 표시, 서랍, 메일은 안 닫음)
+      if (closesTurnCapture({ captureId, isDM, drawer: event.drawer, mail: event.mail,
+        outcome: outcomeFrom(turnBlock, cliError || turnThrew), stopped: turnStopped, failMarked: !!markDone })) {
+        await closeDmCapture(captureId);
       }
       // 세나 일지 끝 줄 — 돈 도구, 쓰기, 답 첫 줄(봇이 본 그대로). 대체 엔진이 받았으면 그 몫도 함께
       if (episode) {

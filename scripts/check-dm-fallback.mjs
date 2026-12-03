@@ -104,6 +104,8 @@ wa.checkinMap = async () => '[체크인 번호표 — 시험]';
 wa.quickUpdate = async () => ({ kind: 'not-quick' });
 wa.markCaptureFailed = async (id, why, extra) => { bridge.failed.push([id, why, extra ?? null]); };
 wa.dropCapture = async (id, why) => { bridge.dropped.push([id, why]); };
+// 정상으로 끝난 DM 차례의 캡처 닫기(2026-12-03) — 파이썬을 안 부른다
+wa.closeDmCapture = async () => { };
 let privateTurn = false;
 pg.containsPrivate = (t) => privateTurn && String(t).includes('비밀조각');
 

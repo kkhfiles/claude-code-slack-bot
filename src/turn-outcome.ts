@@ -180,3 +180,27 @@ export function outcomeFrom(block: Block | null, error: boolean): TurnResult {
 export function isHeldOutcome(o: { outcome?: TurnResult } | undefined | void): boolean {
   return !!o && (o.outcome === 'limited' || o.outcome === 'overload');
 }
+
+/**
+ * DM 차례가 끝난 뒤 봇이 그 차례의 캡처를 닫는가(2026-12-03 실장님 결정 「캡처줄 — 둘다」 중 봇 몫).
+ *
+ * 캡처는 `tasks.py` 쓰기나 `inbox resolve` 가 있어야 닫히는데, 세션 지시나 말씀 장부, 답 장부만 쓴 차례는
+ * 그 둘을 안 불러 캡처 큐에 열린 채 남았다(12/03 조사 — 열린 56건 중 48건이 정상으로 끝난 차례). 서랍 차례는
+ * 봇이 끝에 닫는다(`closeDrawerCapture`, 11/04) — DM 차례도 같은 길로 닫는다(`closeDmCapture`, `--if-open`).
+ *
+ * 닫는 것은 **정상으로 끝난 DM 차례**뿐이다(대체 엔진이 답한 것 포함 — 결과가 `ok` 면 됨). 아래는 닫지 않는다.
+ * - 오류, 한도 막힘, 과부하, 모아 둔 요청(보류) — 결과가 `ok` 가 아니다. 다시 돌릴 것이 사라지면 안 된다
+ * - 사람이 끊은 차례(`-stop`) — 끝까지 안 갔다
+ * - 실패 표시를 남긴 차례 — 드레인이 그 표시로 다시 돌린다
+ * - 서랍 차례 — 서랍 쪽이 제 사유로 닫는다(`askFromDrawer` 의 `closeDrawerCapture`)
+ * - 메일 후보 차례 — 판정이 다 쌓이면 파이썬이 닫는다(`mail.py close_capture_if_done`). 물음이 남은 캡처는
+ *   일부러 열어 둔다
+ * - DM 이 아닌 방 — 이번 결정의 범위 밖이다
+ */
+export function closesTurnCapture(t: {
+  captureId: string; isDM: boolean; drawer?: boolean; mail?: boolean;
+  outcome: TurnResult; stopped: boolean; failMarked: boolean;
+}): boolean {
+  return !!t.captureId && t.isDM && !t.drawer && !t.mail
+    && t.outcome === 'ok' && !t.stopped && !t.failMarked;
+}

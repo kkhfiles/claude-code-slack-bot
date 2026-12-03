@@ -363,6 +363,22 @@ export async function closeDrawerCapture(id: string): Promise<void> {
   }
 }
 
+/**
+ * DM 차례가 정상으로 끝났는데 캡처가 아직 열려 있으면 닫는다(2026-12-03 실장님 결정 「캡처줄 — 둘다」).
+ *
+ * 서랍과 같은 길이다(`closeDrawerCapture`) — **`--if-open`** 이라 쓰기가 등록으로 닫은 캡처는 그대로 두고, `--force` 를
+ * 안 붙여 답을 기다리는 메일 물음이 남은 캡처도 안 닫는다. 사유 글만 서랍 것과 다르다. 닫을지는 `closesTurnCapture` 가 정한다.
+ */
+export async function closeDmCapture(id: string): Promise<void> {
+  if (!id || !isWorkAssistantEnabled()) return;
+  try {
+    const r = await runTasks(['inbox', 'resolve', '--id', id, '--drop', 'DM 차례 정상 끝', '--if-open'], 30_000);
+    if (r.code !== 0) logger.warn('DM 차례 캡처를 못 닫았습니다', { id, code: r.code, stderr: r.stderr.slice(-200) });
+  } catch (err) {
+    logger.error('DM 차례 캡처를 못 닫았습니다', err);
+  }
+}
+
 /** 아직 세션이 처리하지 않은 캡처 수. 브리핑 꼬리에 붙인다. */
 export function openCaptureCount(): number {
   const root = workAssistantRoot();
