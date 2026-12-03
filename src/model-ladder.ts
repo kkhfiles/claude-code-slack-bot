@@ -138,7 +138,7 @@ const ladderWarned = new Set<string>();
 
 /**
  * 칸 하나(「백엔드[:별칭]」) → 엔진 열쇠. agy 는 별칭의 표시 이름으로 쿼터 풀을 가른다(파이썬 `agy.model_pool` 과
- * 같은 기준 — 「Claude …」 · Argon 이 아닌 「Gemini …」). 봇이 못 맡는 칸(Argon · 모르는 별칭)이면 undefined.
+ * 같은 기준 — 「Claude …」 또는 「Gemini …」). Carbon은 명시 호출 전용이므로 사다리에서 제외한다.
  */
 export function rungEngine(spec: string, agyLabels: Record<string, string>): Engine | undefined {
   const i = spec.indexOf(':');
@@ -150,7 +150,7 @@ export function rungEngine(spec: string, agyLabels: Record<string, string>): Eng
   if (backend !== 'agy' || !alias) return undefined;
   const label = (agyLabels[alias] ?? '').toLowerCase();
   if (label.startsWith('claude ')) return 'agy-claude';
-  if (label.startsWith('gemini ') && !label.includes('argon')) return 'agy-gemini';
+  if (label.startsWith('gemini ') && !alias.startsWith('carbon')) return 'agy-gemini';
   return undefined;
 }
 
@@ -237,7 +237,7 @@ export function serviceAgy(claudeModel: string | undefined, effort?: string): { 
   const family = claudeFamily(claudeModel, table);
   const alias = family ? table.agyByEffort[family]?.[effort ?? PRIMARY_DEFAULT_EFFORT] : undefined;
   const label = alias && table.agyLabels[alias];
-  if (typeof label === 'string' && label.startsWith('Gemini') && alias && !alias.startsWith('argon')) return { alias, label };
+  if (typeof label === 'string' && label.startsWith('Gemini') && alias && !alias.startsWith('carbon')) return { alias, label };
 }
 
 /** 「sol-high」 → 별칭 sol · 깊이 high. 별칭은 `codex.models` 에 있는 것 중 가장 긴 앞머리 · 없으면 null. */

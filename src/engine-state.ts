@@ -24,7 +24,7 @@
  *   - 쓰기는 `<파일>.lock` 을 잡고(`O_CREAT|O_EXCL` = `'wx'` · 안에 pid · 30초 넘은 잠금은 지움) 읽고 → 고치고 →
  *     임시 파일에 써서 바꿔 끼운다. **못 잡으면 기록만 건너뛴다**(fail-open · WARN 한 줄)
  *   - **깨진 파일은 덮어쓰지 않는다** — 읽을 때는 빈 상태로 보고(막힌 것 없음) 쓰기는 건너뛴다
- *   - **모르는 열쇠를 지우지 않는다** — 파이썬만 쓰는 엔진(`agy-argon`)이나 위 단계 칸이 봇의 쓰기에 사라지면 안 된다
+ *   - **모르는 열쇠를 지우지 않는다** — 다른 프로그램이 쓰는 엔진이나 위 단계 칸이 봇의 쓰기에 사라지면 안 된다
  *   - 남이 쓴 막힘 변화는 `startWatch` 가 파일을 들여다보다 같은 알림(`subscribe`)으로 낸다
  */
 import * as fs from 'fs';
@@ -82,7 +82,7 @@ export interface EngineRecord {
 
 export interface EngineStateData {
   v: 1;
-  /** 봇이 아는 네 엔진 + 모르는 열쇠(파이썬만 쓰는 `agy-argon` 등) — 모르는 것은 읽은 그대로 되쓴다. */
+  /** 봇이 아는 엔진과 다른 프로그램이 쓰는 엔진 — 모르는 것은 읽은 그대로 되쓴다. */
   engines: Record<Engine, EngineRecord> & Record<string, unknown>;
   /** 한도 안내를 이번 구간에 이미 올렸나 — 키가 같으면 두 번째부터는 ✋ 만 붙인다. */
   notice: { key: string; at: number } | null;

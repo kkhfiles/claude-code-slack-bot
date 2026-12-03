@@ -9,7 +9,7 @@
  *
  *   ① 지금 표 → 오늘의 차례 그대로(Claude → GPT → agy Gemini → agy Claude) · 켜는 문이 agy 칸을 빼고 붙인다
  *   ② 표에서 칸을 빼거나 순서를 바꾸면 차례가 따라온다(DM · 예약 일의 agy 칸) · 파일을 고치면 다시 읽는다
- *   ③ 표를 못 읽거나 이상하면(없음 · 깨짐 · 사다리 없음 · 첫 칸이 Claude 아님 · 모르는 칸 · Argon) 기본 차례 — 던지지 않는다
+ *   ③ 표를 못 읽거나 이상하면(없음 · 깨짐 · 사다리 없음 · 첫 칸이 Claude 아님 · 모르는 칸 · Carbon) 기본 차례 — 던지지 않는다
  *   ④ 파이썬 llm-playbook 이 보는 엔진 차례와 같다(파이썬이 없으면 「안 봄」 · 통과가 아니다)
  *
  * **왜 기계로 세나** — 차례가 틀려도 조용하다. 표에서 칸을 뺐는데 봇이 옛 상수로 돌면 아무도 모르고,
@@ -132,7 +132,7 @@ try {
     '빈 칸 목록': variant((t) => { t.ladders.dm.rungs = []; }),
     '첫 칸이 Claude 아님': variant((t) => { t.ladders.dm.rungs = ['codex', 'claude', 'agy:flash-high']; }),
     '모르는 별칭': variant((t) => { t.ladders.dm.rungs = ['claude', 'codex', 'agy:없는-모델']; }),
-    'Argon 은 봇이 못 맡음': variant((t) => { t.ladders.dm.rungs = ['claude', 'codex', 'agy:argon']; }),
+    'Carbon 은 봇이 못 맡음': variant((t) => { t.ladders.dm.rungs = ['claude', 'codex', 'agy:carbon']; }),
     '모르는 백엔드': variant((t) => { t.ladders.dm.rungs = ['claude', 'gemini:flash']; }),
     '같은 엔진 두 번': variant((t) => { t.ladders.dm.rungs = ['claude', 'codex', 'agy:flash-high', 'agy:flash-medium']; }),
     'rungs 가 tiers': variant((t) => { t.ladders.dm.rungs = 'tiers'; }),
@@ -145,9 +145,9 @@ try {
   let gotAgy;
   try { gotAgy = agy.agyRungOrder(path.join(TMP, 'none.json')); } catch (e) { gotAgy = `던짐: ${e?.message}`; }
   eq('③ 예약 일 agy 칸 — 표를 못 읽으면 기본', gotAgy, ['agy-gemini', 'agy-claude']);
-  eq('③ 칸 → 엔진 열쇠', ['claude', 'codex:luna-medium', 'agy:flash-high', 'agy:sonnet-low', 'agy:argon', 'agy', 'x',
+  eq('③ 칸 → 엔진 열쇠', ['claude', 'codex:luna-medium', 'agy:flash-high', 'agy:sonnet-low', 'agy:carbon', 'agy', 'x',
     'claude_api', 'claude_api:sonnet', 'claude_api:opus', 'claude_api:haiku']
-    .map((r) => ml.rungEngine(r, { 'flash-high': 'Gemini 4 Hydrogen (High)', 'sonnet-low': 'Claude Sonnet 5.5 (Low)', argon: 'Gemini 4 Argon (Medium)' }) ?? null),
+    .map((r) => ml.rungEngine(r, { 'flash-high': 'Gemini 4 Hydrogen (High)', 'sonnet-low': 'Claude Sonnet 5.5 (Low)', carbon: 'Gemini 4 Carbon (Medium)' }) ?? null),
   ['claude', 'codex', 'agy-gemini', 'agy-claude', null, null, null, 'claude-api', 'claude-api', null, null]);
 
   // ④ 파이썬이 보는 차례와 같은가

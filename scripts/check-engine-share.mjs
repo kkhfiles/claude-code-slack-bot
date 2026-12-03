@@ -7,8 +7,8 @@
  * 풀음) · 들여다보기(남이 쓴 막힘 변화에만 알림 · 내 쓰기로는 안 알림) · 그 알림으로 회복 타이머가 다시 걸리고 안내는
  * 미루기(`hold`)를 지킴.
  *
- * 뒤 절(두 언어) — 봇이 적은 막힘을 파이썬이 읽고, 파이썬이 적은 막힘(`agy-argon` 포함)을 봇이 읽고, 봇의 다음 쓰기가
- * `agy-argon` 을 안 지우고, 둘이 동시에 150번씩 써도 잃는 기록이 없나. **파이썬이나 llm_playbook 을 못 부르면
+ * 뒤 절(두 언어) — 봇이 적은 막힘을 파이썬이 읽고, 파이썬이 적은 막힘(`agy-gemini` 포함)을 봇이 읽고, 봇의 다음 쓰기가
+ * `agy-gemini` 을 안 지우고, 둘이 동시에 150번씩 써도 잃는 기록이 없나. **파이썬이나 llm_playbook 을 못 부르면
  * 「건너뜀」** — 실패가 아니라 안 본 것이다. 파이썬은 `LLM_PLAYBOOK_ENGINE_STATE` 로 임시 파일을 본다.
  *
  * **운영 파일을 안 건드린다** — 상태 파일을 전부 임시 자리로 옮긴 뒤에 dist 를 부른다.
@@ -70,17 +70,17 @@ try {
   // ---------- 모르는 열쇠를 지우지 않는다 ----------
   {
     const f = fileOf();
-    const argon = { blocked: { kind: 'usage', until: nowSec() + 7200, untilKnown: true, since: 1 }, lastOkAt: null, uses: [] };
+    const futureEngine = { blocked: { kind: 'usage', until: nowSec() + 7200, untilKnown: true, since: 1 }, lastOkAt: null, uses: [] };
     fs.writeFileSync(f, JSON.stringify({
       v: 1,
-      engines: { claude: { blocked: null, lastOkAt: null, uses: [], extraField: 7 }, 'agy-argon': argon },
+      engines: { claude: { blocked: null, lastOkAt: null, uses: [], extraField: 7 }, 'future-engine': futureEngine },
       notice: null, ladder: null, future: { a: 1 },
     }));
     const s = at(f);
     s.recordOk('codex');
     s.recordBlocked('claude', { kind: 'overload' });
     const r = raw(f);
-    eq('모르는 엔진(agy-argon)은 읽은 그대로', r.engines['agy-argon'], argon);
+    eq('모르는 엔진(future-engine)은 읽은 그대로', r.engines['future-engine'], futureEngine);
     eq('모르는 윗단 칸은 그대로', r.future, { a: 1 });
     eq('아는 엔진 기록 안의 모르는 칸도 그대로', r.engines.claude.extraField, 7);
     eq('아는 칸은 고쳐짐', [r.engines.codex.blocked, r.engines.claude.blocked?.kind], [null, 'overload']);
@@ -142,7 +142,7 @@ try {
     other.noteUse('claude');
     eq('막힘이 아닌 칸만 바뀜 — 안 알림', [me.pollFile(), heard], [false, 2]);
     const r = raw(f);
-    r.engines['agy-argon'] = { blocked: { kind: 'usage', until: nowSec() + 60, untilKnown: true, since: 1 }, lastOkAt: null, uses: [] };
+    r.engines['future-engine'] = { blocked: { kind: 'usage', until: nowSec() + 60, untilKnown: true, since: 1 }, lastOkAt: null, uses: [] };
     fs.writeFileSync(f, JSON.stringify(r));
     eq('봇이 모르는 엔진만 바뀜 — 안 알림', [me.pollFile(), heard], [false, 2]);
     const good = fs.readFileSync(f, 'utf-8');
@@ -219,10 +219,10 @@ try {
     'elif cmd == "read-and-write":',
     '    out = {"claude": es.is_blocked("claude"), "claude_until": (es.blocked("claude") or {}).get("until")}',
     '    out["codex"] = es.record_block("codex", "usage", until=int(sys.argv[2]))',
-    '    out["argon"] = es.record_block("agy-argon", "usage", until=int(sys.argv[3]))',
+    '    out["gemini"] = es.record_block("agy-gemini", "usage", until=int(sys.argv[3]))',
     '    print(json.dumps(out))',
     'elif cmd == "check":',
-    '    print(json.dumps({"argon": es.is_blocked("agy-argon"), "codex": es.is_blocked("codex")}))',
+    '    print(json.dumps({"gemini": es.is_blocked("agy-gemini"), "codex": es.is_blocked("codex")}))',
     'elif cmd == "ok-claude":',
     '    es.record_ok("claude")',
     '    print(json.dumps({"claude": es.is_blocked("claude")}))',
@@ -271,12 +271,12 @@ try {
     let heard = 0;
     me.subscribe(() => { heard++; });
     eq('파이썬이 쓴 막힘 — 들여다보기가 알림', [me.pollFile(), heard], [true, 1]);
-    const argon = raw(f).engines['agy-argon'];
-    eq('파이썬이 적은 agy-argon', [argon?.blocked?.kind, argon?.blocked?.until], ['usage', U3]);
+    const gemini = raw(f).engines['agy-gemini'];
+    eq('파이썬이 적은 agy-gemini', [gemini?.blocked?.kind, gemini?.blocked?.until], ['usage', U3]);
     me.noteUse('claude');
     me.recordOk('codex');
-    eq('봇의 쓰기 뒤에도 agy-argon 은 그대로', raw(f).engines['agy-argon'], argon);
-    eq('파이썬이 다시 읽음 — agy-argon 막힘 · codex 풀림', py(f, 'check'), { argon: true, codex: false });
+    eq('봇의 쓰기 뒤에도 agy-gemini 은 그대로', raw(f).engines['agy-gemini'], gemini);
+    eq('파이썬이 다시 읽음 — agy-gemini 막힘 · codex 풀림', py(f, 'check'), { gemini: true, codex: false });
     eq('파이썬이 Claude 성공을 적음', py(f, 'ok-claude'), { claude: false });
     eq('봇이 그 풀림을 읽음', me.isBlocked('claude'), false);
     ok('그 풀림도 들여다보기가 알림', me.pollFile() === true);
