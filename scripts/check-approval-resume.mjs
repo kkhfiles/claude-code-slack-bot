@@ -1,6 +1,7 @@
 /** Reproduce the approval action that arrived while a drawer turn was running. */
 import './lib/fresh-dist.mjs';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 import { SlackHandler } from '../dist/slack-handler.js';
 import { config } from '../dist/config.js';
@@ -108,4 +109,31 @@ finishDrawerTurn();
 await Promise.all([drawer, first, second]);
 assert.deepEqual(seen, ['drawer', 'first', 'second']);
 assert.equal(handler.messageRuns.size, 0);
+
+const bridge = createRequire(import.meta.url)('../dist/work-assistant.js');
+const saved = [];
+const posts = [];
+const approvalId = 'denial-01234567-89ab-4cde-8fab-012345678900';
+const drawerReply = '{"answer":"승인한 작업을 완료했습니다.","blocks":[]}';
+const resumeHandler = Object.assign(Object.create(SlackHandler.prototype), {
+  app: { client: { chat: { postMessage: async (msg) => { posts.push(msg); return {}; } } } },
+  async handleMessage(event, say) {
+    assert.equal(event.approvalResume.drawerTid, drawerTid);
+    assert.equal(event.drawer, true);
+    await say({ text: drawerReply });
+  },
+});
+const realAppend = bridge.appendDrawerApproval;
+try {
+  let available = true;
+  bridge.appendDrawerApproval = async (...args) => { saved.push(args); return available; };
+  await resumeHandler.resumePermissionDenial(approvalId, denial);
+  assert.deepEqual(saved, [[drawerTid, approvalId, drawerReply]]);
+  assert.deepEqual(posts, [], 'a stored drawer result is not duplicated in Slack');
+  available = false;
+  await resumeHandler.resumePermissionDenial(approvalId, denial);
+  assert.equal(posts[0].text, '승인한 작업을 완료했습니다.');
+} finally {
+  bridge.appendDrawerApproval = realAppend;
+}
 console.log('Approval resumes waited for the active turn and its reply, then ran in order.');

@@ -45,7 +45,7 @@ import { ReportServer } from './report-server';
 import { listNasQueue, buildNasQueueBlocks, confirmAndApply, rejectItems, retargetItem } from './nas-confirm';
 import { decisionReply, noticeReply, reportLogAvailable } from './action-pipeline';
 import type { ThreadApi } from './action-pipeline';
-import { captureToInbox, checkinMap, checkinNow, closeDmCapture, codexTurn, dropCapture, isWorkAssistantEnabled,
+import { appendDrawerApproval, captureToInbox, checkinMap, checkinNow, closeDmCapture, codexTurn, dropCapture, isWorkAssistantEnabled,
   markCaptureFailed, markCaptureReplayed, markCaptureTold, markCaptureTried, pendingCaptures,
   pendingHeld, quickUpdate, sessionCodexModel, workAssistantRoot, mailRoute } from './work-assistant';
 import { alertRouteOn } from './alert-route';
@@ -325,7 +325,7 @@ interface MessageEvent {
   ts: string;
   text?: string;
   /** Set by the Slack approval action, with permissions for this execution only. */
-  approvalResume?: { tools: string[] };
+  approvalResume?: { tools: string[]; drawerTid?: string };
   /**
    * 다시 돌릴 때 **원래 캡처를 그대로 쓴다.**
    *
@@ -1988,6 +1988,7 @@ export class SlackHandler {
     const turnTimer = new TurnTimer();
     // **서랍 차례면 도구 호출마다 단계 한 줄**(2026-11-04 N6 시안 04) — 서랍이 기다리는 동안 그 줄을 쌓는다
     const drawerTid = event.drawer ? drawerTidOf(text) : '';
+    const approvalDrawerTid = event.approvalResume?.drawerTid || drawerTid;
     const drawerStep = event.drawer ? progressWriter(drawerTid) : null;
     try {
       this.logger.info('Spawning Claude CLI process', {
@@ -2371,7 +2372,7 @@ export class SlackHandler {
             awaitingUser = true;
             await this.showPermissionDenialButtons(
               channel, replyTs, user,
-              denials, sid, say, locale, ts, drawerTid
+              denials, sid, say, locale, ts, approvalDrawerTid
             );
           }
 
@@ -2886,15 +2887,35 @@ export class SlackHandler {
     });
   }
 
-  private async resumePermissionDenial(denial: PendingDenial & { turnTs: string; drawerTid: string }): Promise<void> {
+  private async resumePermissionDenial(denialId: string, denial: PendingDenial & { turnTs: string; drawerTid: string }): Promise<void> {
     const toolNames = denial.deniedTools.join(', ');
     const prompt = `The following tools have been approved: ${toolNames}. Please retry the previously denied operation.`;
-    await this.handleMessage({
+    const resume: MessageEvent = {
       user: denial.user, channel: denial.channel,
       thread_ts: denial.threadTs, ts: denial.turnTs,
       text: `-resume ${denial.sessionId} ${prompt}`,
-      approvalResume: { tools: denial.deniedTools },
-    }, (msg) => this.app.client.chat.postMessage({ channel: denial.channel, ...msg }));
+      approvalResume: { tools: denial.deniedTools, drawerTid: denial.drawerTid },
+    };
+    const post = (msg: any) => this.app.client.chat.postMessage({ channel: denial.channel, ...msg });
+    if (!denial.drawerTid) {
+      await this.handleMessage(resume, post);
+      return;
+    }
+    let answer = '';
+    const drawerSay = this.drawerSay(denial.channel, '🗂 서랍에서', (text, marker) => {
+      if (!marker && text.trim()) answer = text;
+    });
+    const postApproval = this.drawerSay(denial.channel, '🗂 서랍에서', () => {});
+    await this.handleMessage({ ...resume, drawer: true }, (msg) => {
+      // 새 승인 버튼은 슬랙에서 누를 수 있어야 하며 완료 답변으로 저장하지 않는다.
+      if (Array.isArray(msg?.blocks) && msg.blocks.some((block: { type: string }) => block.type === 'actions')) {
+        return postApproval(msg);
+      }
+      return drawerSay(msg);
+    });
+    if (answer && !await appendDrawerApproval(denial.drawerTid, denialId, answer)) {
+      await guardDrawerLeak(post)({ text: answer, thread_ts: denial.threadTs });
+    }
   }
 
   // --- Rate limit UI helper ---
@@ -5004,7 +5025,7 @@ export class SlackHandler {
 
         await respond({ response_type: 'in_channel', text: `🔓 ${t('permission.resuming', actionLocale)}` });
 
-        await this.resumePermissionDenial(denial);
+        await this.resumePermissionDenial(actionValue.denialId, denial);
       } catch (error) {
         this.logger.error('Error handling allow_all_denied_tools', error);
       }
@@ -5038,7 +5059,7 @@ export class SlackHandler {
             text: `🔓 ${t('permission.resuming', actionLocale)}`,
           });
 
-          await this.resumePermissionDenial(denial);
+          await this.resumePermissionDenial(actionValue.denialId, denial);
         }
       } catch (error) {
         this.logger.error('Error handling allow_denied_tool', error);

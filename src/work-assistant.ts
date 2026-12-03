@@ -688,6 +688,30 @@ export async function finishDrawerTurn(tid: string, r: { answer?: string; error?
   }
 }
 
+export async function appendDrawerApproval(tid: string, denialId: string, answer: string): Promise<boolean> {
+  if (!/^[0-9a-f]{32}$/.test(tid) || !/^denial-[0-9a-f-]{36}$/.test(denialId) || !answer.trim()) return false;
+  let dir: string | undefined;
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sena-drawer-approval-'));
+    const file = path.join(dir, 'answer.txt');
+    fs.writeFileSync(file, answer, 'utf-8');
+    const args = ['append-approval', '--turn', tid, '--approval-id', denialId, '--answer-file', file];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { code } = await runTasks(args, 30_000, 'bin/sena_drawer.py');
+      if (code !== 5) return code === 0;
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (dir) {
+      try { fs.rmSync(path.join(dir, 'answer.txt'), { force: true }); } catch { /* best effort */ }
+      try { fs.rmdirSync(dir); } catch { /* best effort */ }
+    }
+  }
+}
+
 /** 보류했던 지시를 보낸 결과 한 줄. **뜻은 파이썬만 안다** — 여기서는 나르기만 한다. */
 export interface HeldDelivery {
   result: string;
