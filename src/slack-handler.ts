@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { CliHandler, type CliEvent, type CliAssistantEvent, type CliInitEvent, type CliResultEvent, type CliRateLimitEvent } from './cli-handler';
 import { SdkHandler, SdkProcess, SdkRunOptions, skipWarm, warmOptsAfter } from './sdk-handler';
+import { capturePointer, writeCapturePointer, clearCapturePointer } from './capture-pointer';
 import { PendingDenial } from './types';
 import { Logger } from './logger';
 import { caught, every, type Task } from './recurring';
@@ -314,42 +315,6 @@ const CAPTURE_NOTE = [
   '- 업무로 등록했거나 기존 업무에 쓰기를 했으면: **아무것도 안 해도 스스로 닫힌다**',
   '- 조회·잡담이라 쓰기가 없었으면: `tasks.py inbox resolve --drop "사유"`',
 ].join('\n');
-
-/**
- * 이번 차례의 캡처 id 가 적히는 곳. **방마다 하나로 고정**이라 세션 옵션이 안 바뀐다.
- *
- * ⚠️ **방 이름을 파일 이름에 그대로 안 쓴다** — 채널 id 는 안전하지만, 다른 방이
- * 같은 파일을 쓰면 서로의 캡처를 닫는다. 그래서 방마다 따로 둔다.
- */
-function capturePointer(channel: string): string {
-  const dir = path.join(os.homedir(), '.claude', 'state');
-  return path.join(dir, `work-capture-${channel.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
-}
-
-/**
- * 이번 차례의 캡처 id 를 적는다. 빈 값이면 지운다 — **차례가 끝나면 반드시 비운다.**
- *
- * ⚠️ **안 비우면 다음 쓰기가 앞 차례의 캡처를 닫는다.** 파이썬 쪽도 적힌 시각을
- * 보고 30분이 지난 것은 안 쓰지만(`CAPTURE_FILE_TTL_MIN`), 그것은 봇이 도중에
- * 죽었을 때의 안전망이지 평소에 기대는 길이 아니다.
- *
- * 여기서 터져도 차례는 그대로 간다 — 못 적으면 캡처가 안 닫힐 뿐이고, 그건
- * 아침 브리핑 ⛔ 에 남아 사람이 본다.
- */
-function writeCapturePointer(channel: string, id: string): void {
-  const file = capturePointer(channel);
-  try {
-    if (!id) { fs.rmSync(file, { force: true }); return; }
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    // ⚠️ **지역 시각으로 적는다** — 파이썬이 `datetime.now()` 와 견주므로
-    // `toISOString()`(UTC)을 적으면 **늘 9시간 낡은 것으로 보여 통째로 버려진다.**
-    const d = new Date();
-    const p = (n: number) => String(n).padStart(2, '0');
-    const at = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-      + `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-    fs.writeFileSync(file, JSON.stringify({ id, at }));
-  } catch { /* 캡처가 안 닫힐 뿐 — 차례를 막지 않는다 */ }
-}
 
 interface MessageEvent {
   user: string;
@@ -2111,9 +2076,10 @@ export class SlackHandler {
       //
       // ⚠️ **값이 아니라 파일 경로를 넘긴다** (2026-08-31). 값을 `env` 에 박으면
       // 프로세스를 띄울 때 굳어 **미리 띄운 세션을 다음 차례에 못 쓴다.** 경로는
-      // 방마다 하나로 고정이고, 그 안의 id 만 차례마다 갈아 끼운다.
-      writeCapturePointer(channel, capture?.id ?? '');
-      const sessionEnv = { ...(queryEnv ?? {}), WORK_ASSISTANT_CAPTURE_FILE: capturePointer(channel) };
+      // 대화 세션(`sessionKey`)마다 하나로 고정이고, 그 안의 id 만 차례마다 갈아 끼운다.
+      // 대화방마다 하나였을 때는 같은 DM 방의 다른 스레드 차례가 겹치면 서로 덮고 지웠다(2026-12-03 · `capture-pointer.ts`).
+      writeCapturePointer(sessionKey, capture?.id ?? '');
+      const sessionEnv = { ...(queryEnv ?? {}), WORK_ASSISTANT_CAPTURE_FILE: capturePointer(sessionKey) };
 
       // skills: 'all' surfaces ~/.claude/skills/ to the model so it can invoke
       // domain skills (notion-publish, mycelium, bbapi, …) by name. SDK headless
@@ -2691,8 +2657,9 @@ export class SlackHandler {
       { const m = readInflight(); delete m[sessionKey]; if (waitRec) delete m[waitRec]; writeInflight(m); }
       // **차례가 끝나면 캡처 가리킴을 비운다.** 안 비우면 다음 쓰기가 앞 차례의
       // 캡처를 닫는다 — 파이썬의 30분 시한은 봇이 죽었을 때의 안전망이지
-      // 평소에 기대는 길이 아니다.
-      writeCapturePointer(channel, '');
+      // 평소에 기대는 길이 아니다. **이 차례의 값일 때만 지운다** — 이 차례를 끊고 들어온
+      // 같은 세션의 다음 차례가 이미 자기 id 를 적었으면 그대로 둔다(`clearCapturePointer`).
+      clearCapturePointer(sessionKey, captureId);
 
       // 같은 세션으로 이어 갔으면 이 대화의 세션을 원래대로 돌린다(보류 v2 · 위 `restoreSession`).
       if (restoreSession?.sessionId && session && session.sessionId !== restoreSession.sessionId) {
@@ -3302,7 +3269,7 @@ export class SlackHandler {
    * - **같은 방에서 한 줄로** — 문(`holdGate`)은 부르는 쪽이 사다리 전체에 한 번 잡는다
    * - `-stop` 이 끊을 수 있게 손잡이를 걸고, 재시작에 끊기면 「했을 수 있음」으로 모아 두게 처리 중 기록을 고친다
    * - Claude 와 같은 안내(슬랙 · 캡처 · 번호표) + 못 본 대화방 글(새 세션처럼 12시간) + 넘겨줄 메모 + 사람 말 + 첨부 경로
-   * - 캡처 id 는 **값으로** 넘긴다(`WORK_ASSISTANT_CAPTURE`) — 방마다 하나인 가리킴 파일은 다음 차례가 갈아 끼운다
+   * - 캡처 id 는 **값으로** 넘긴다(`WORK_ASSISTANT_CAPTURE`) — 대화 세션마다 하나인 가리킴 파일은 다음 차례가 갈아 끼운다
    * - 됐으면 답 + 작은 표시 줄 · 쓰기가 없었으면 캡처를 닫음. 못 했으면 다음 칸(6단계 agy)이 있으면 그리로,
    *   없으면 모아 두고 예전 한도 안내(한 번만) — codex 의 오류 글은 안 올린다
    */

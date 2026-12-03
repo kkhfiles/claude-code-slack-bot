@@ -138,7 +138,7 @@ eq('미리 띄우기가 터져도 평소대로', calls.length, 1);
 
 // 9. ⭐ **캡처 id 가 옵션에 안 박힌다.** 박히면 차례마다 지문이 달라져 미리 띄운
 //    것을 **영영 못 쓴다** — 08-29 에 실제로 그랬고, 그래서 미리 띄우기를 통째로
-//    걷었다. 값이 아니라 방마다 고정된 파일 경로를 넘긴다.
+//    걷었다. 값이 아니라 대화 세션마다 고정된 파일 경로를 넘긴다(`check:capptr`).
 {
   const src = fs.readFileSync(path.join(ROOT, 'dist', 'slack-handler.js'), 'utf8');
   eq('캡처 값을 env 에 안 박는다', /WORK_ASSISTANT_CAPTURE:/.test(src), false);
@@ -147,11 +147,11 @@ eq('미리 띄우기가 터져도 평소대로', calls.length, 1);
   eq('안내에 캡처 id 를 안 끼운다', /캡처 \$\{/.test(src), false);
 }
 
-// 10. **같은 방의 두 차례는 같은 지문** — 캡처 경로가 방마다 고정이라 그렇다.
+// 10. **같은 대화 세션의 두 차례는 같은 지문** — 캡처 경로가 대화 세션마다 고정이라 그렇다.
 {
   const one = { env: { WORK_ASSISTANT_CAPTURE_FILE: '/s/work-capture-D1.json' }, cwd: 'x' };
   eq('두 차례가 같은 지문', warmKey(one) === warmKey({ ...one }), true);
-  eq('다른 방은 다른 지문',
+  eq('다른 대화 세션은 다른 지문',
     warmKey(one) === warmKey({ ...one, env: { WORK_ASSISTANT_CAPTURE_FILE: '/s/work-capture-D2.json' } }),
     false);
 }

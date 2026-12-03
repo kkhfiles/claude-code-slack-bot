@@ -73,7 +73,7 @@ if (!process.env.LLM_PLAYBOOK_CREDITS) {
 // 임시 파일로 넘기지만, `npm run check:xxx` 로 따로 돌리면 그 값이 없어 운영 파일(`~/.claude/state/work-events.jsonl` 등)에
 // 시험 줄이 쌓였다(11/26~12/02 관찰 기록의 미리 띄우기 줄 1,303줄 중 1,066줄). 검사마다 막지 않고 여기서 한 번에 막는다 —
 // 봇 코드가 환경 변수로 받는 운영 자리(기본값이 집 폴더 `~/.claude/state`, 저장소 루트, 대화 봇 폴더)를 모두 임시 폴더로
-// 돌린다. 환경 변수 없이 집 폴더에 박힌 자리(`slack-handler.ts` 의 `capturePointer`)는 여기서 못 막는다.
+// 돌린다. 캡처 가리킴(`capture-pointer.ts`)도 2026-12-03 부터 `WORK_CAPTURE_STATE_DIR` 로 받아 여기서 막는다.
 // 자리를 직접 정하는 검사는 이 값을 덮어쓴다(이미 정해진 값은 안 건드린다).
 // **새 운영 자리를 `process.env.X || 기본 경로` 로 만들면 여기에도 한 줄** — 빠지면 `check:isolate` 가 잡는다.
 // 검사가 일부러 운영 자리를 읽는 값(`REPORT_LOG_STATE` 자동 기록 클론 · `SENA_SETTINGS_FILE` 유머 설정 · 설정 파일과
@@ -86,7 +86,8 @@ export const ISOLATE_FILES = [
   'INFLIGHT_SESSIONS_FILE', 'FALLBACK_LEDGER_FILE', 'ENGINE_DRILL_FILE', 'ACTIONS_THREADS_FILE', 'ACTIONS_RESUME_FILE',
   'BRIEFING_DELIVERED_FILE', 'ANALYSIS_RETRY_FILE', 'ASSISTANT_COSTS_FILE',
 ];
-export const ISOLATE_DIRS = ['SENA_EPISODES_DIR', 'SENA_IDENTITY_DIR', 'HELD_FILES_DIR', 'WORK_ASSISTANT_STATE', 'CHATBOT_ALIVE_DIR'];
+export const ISOLATE_DIRS = ['SENA_EPISODES_DIR', 'SENA_IDENTITY_DIR', 'HELD_FILES_DIR', 'WORK_ASSISTANT_STATE', 'CHATBOT_ALIVE_DIR',
+  'WORK_CAPTURE_STATE_DIR'];
 export const ISOLATE_SKIP = ['REPORT_LOG_STATE', 'REPORT_LOG_REPO', 'SENA_SETTINGS_FILE', 'WORK_ASSISTANT_HOME'];
 
 {
