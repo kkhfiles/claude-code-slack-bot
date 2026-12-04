@@ -66,7 +66,7 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
   type HeldFile, type HeldItem } from './hold-replay';
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
 import { isSenaWriting, senaLine, senaStep } from './dm-progress';
-import { guardDrawerLeak } from './drawer-leak';
+import { drawerAnswer, guardDrawerLeak } from './drawer-leak';
 
 /** 엔진 바뀜은 엔진 안내 한 통이 알림 — 켜져 있으면 DM 답 꼬리 줄(「↪ GPT 가 대신 답했어요」)은 안 붙임(12/02 검토 — 한 일을
  *  안내, 꼬리, 진행 줄로 세 번 알림). 서랍 차례는 안내가 안 가므로 꼬리를 그대로 둠 */
@@ -2914,7 +2914,7 @@ export class SlackHandler {
       return drawerSay(msg);
     });
     if (answer && !await appendDrawerApproval(denial.drawerTid, denialId, answer)) {
-      await guardDrawerLeak(post)({ text: answer, thread_ts: denial.threadTs });
+      await post({ text: drawerAnswer(answer, true) ?? answer, thread_ts: denial.threadTs });
     }
   }
 
@@ -5023,7 +5023,8 @@ export class SlackHandler {
         for (const tool of denial.deniedTools) toolSet.add(tool);
         this.pendingDenials.delete(actionValue.denialId);
 
-        await respond({ response_type: 'in_channel', text: `🔓 ${t('permission.resuming', actionLocale)}` });
+        await respond({ response_type: 'in_channel', text: `🔓 ${t('permission.resuming', actionLocale)}` })
+          .catch((error: unknown) => this.logger.warn('Approval resume notice failed', error));
 
         await this.resumePermissionDenial(actionValue.denialId, denial);
       } catch (error) {
@@ -5051,13 +5052,14 @@ export class SlackHandler {
         const channelSet = this.channelAlwaysApproveTools.get(denial.channel) || new Set();
         const allApproved = denial.deniedTools.every(tl => denial.approvedTools!.has(tl) || channelSet.has(tl));
         if (allApproved) this.pendingDenials.delete(actionValue.denialId);
-        await respond(noticeReply(`✅ ${t('permission.allowTool', actionLocale, { toolName: actionValue.tool })}`));
+        await respond(noticeReply(`✅ ${t('permission.allowTool', actionLocale, { toolName: actionValue.tool })}`))
+          .catch((error: unknown) => this.logger.warn('Tool approval notice failed', error));
         if (allApproved) {
           await this.app.client.chat.postMessage({
             channel: denial.channel,
             thread_ts: denial.threadTs,
             text: `🔓 ${t('permission.resuming', actionLocale)}`,
-          });
+          }).catch((error: unknown) => this.logger.warn('Approval resume notice failed', error));
 
           await this.resumePermissionDenial(actionValue.denialId, denial);
         }

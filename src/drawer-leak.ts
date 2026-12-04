@@ -6,7 +6,7 @@
  */
 
 /** 글 전체가 서랍 답 모양이면 answer 글, 아니면 null. 코드 울타리(```json … ```)에 싸여 와도 받는다. */
-export function drawerAnswer(text: string): string | null {
+export function drawerAnswer(text: string, knownDrawer = false): string | null {
   let s = String(text ?? '').trim();
   const fence = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/.exec(s);
   if (fence) s = fence[1].trim();
@@ -16,7 +16,7 @@ export function drawerAnswer(text: string): string | null {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
   const r = o as Record<string, unknown>;
   // 서랍 답의 칸 — answer 하나만 있는 JSON(다른 용도)과 가르려고 facts, blocks, basis 중 하나가 같이 있어야 함
-  if (typeof r.answer !== 'string' || !('facts' in r || 'blocks' in r || 'basis' in r)) return null;
+  if (typeof r.answer !== 'string' || (!knownDrawer && !('facts' in r || 'blocks' in r || 'basis' in r))) return null;
   const a = r.answer.trim();
   return a || null;
 }

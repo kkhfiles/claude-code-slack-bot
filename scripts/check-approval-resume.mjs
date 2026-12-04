@@ -12,7 +12,7 @@ const sessionKey = 'user-DTEST-direct';
 const turnTs = '1796196750.000001';
 const stopBeforeSdk = new Error('stop before SDK execution');
 
-async function check(actionId, tool) {
+async function check(actionId, tool, failNotification = false) {
   let interrupted = false;
   let resumed = false;
   const actions = new Map();
@@ -26,7 +26,7 @@ async function check(actionId, tool) {
     cancelOrphanedScheduledMessages: async () => {},
     isAllowedUser: () => true,
     getUserLocale: async () => 'en',
-    logger: { debug() {}, error(_label, error) { if (error !== stopBeforeSdk) throw error; } },
+    logger: { debug() {}, warn() {}, error(_label, error) { if (error !== stopBeforeSdk) throw error; } },
     cliHandler: {
       getSessionKey: () => sessionKey,
       getSession() { resumed = true; throw stopBeforeSdk; },
@@ -55,7 +55,7 @@ async function check(actionId, tool) {
   }
   const approval = actions.get(actionId)({
     ack: async () => {},
-    respond: async () => {},
+    respond: async () => { if (failNotification) throw new Error('notification failed'); },
     body: { user: { id: 'user' }, actions: [{ value: JSON.stringify({ denialId: 'test-denial', tool }) }] },
   });
   await setImmediate();
@@ -70,6 +70,8 @@ async function check(actionId, tool) {
 
 await check('/^allow_denied_tool_/', 'Bash');
 await check('allow_all_denied_tools');
+await check('allow_all_denied_tools', undefined, true);
+await check('/^allow_denied_tool_/', 'Bash', true);
 
 // The SDK handle can be gone while the previous turn is still finishing its reply.
 const seen = [];
@@ -115,12 +117,13 @@ const saved = [];
 const posts = [];
 const approvalId = 'denial-01234567-89ab-4cde-8fab-012345678900';
 const drawerReply = '{"answer":"승인한 작업을 완료했습니다.","blocks":[]}';
+let replyText = drawerReply;
 const resumeHandler = Object.assign(Object.create(SlackHandler.prototype), {
   app: { client: { chat: { postMessage: async (msg) => { posts.push(msg); return {}; } } } },
   async handleMessage(event, say) {
     assert.equal(event.approvalResume.drawerTid, drawerTid);
     assert.equal(event.drawer, true);
-    await say({ text: drawerReply });
+    await say({ text: replyText });
   },
 });
 const realAppend = bridge.appendDrawerApproval;
@@ -133,6 +136,9 @@ try {
   available = false;
   await resumeHandler.resumePermissionDenial(approvalId, denial);
   assert.equal(posts[0].text, '승인한 작업을 완료했습니다.');
+  replyText = '{"answer":"본문만 있습니다."}';
+  await resumeHandler.resumePermissionDenial(approvalId, denial);
+  assert.equal(posts[1].text, '본문만 있습니다.');
 } finally {
   bridge.appendDrawerApproval = realAppend;
 }
