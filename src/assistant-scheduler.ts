@@ -33,6 +33,7 @@ import { engineState } from './engine-state';
 import { codexQuota } from './codex-quota';
 import { every, noteConfig, once, type RunFailure, type Task } from './recurring';
 import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
+import { currentPick } from './credit-route';
 import { thrownClaudeBlock } from './engine-tap';
 import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
 import { buildImproveBlocks, improveEnabled, improvePreviewText,
@@ -432,6 +433,29 @@ export const TRIGGER_GROUP = '@group';
 /** 회차의 시작 방식. `retry` 는 원래 회차를 못 연 채 재시도 큐에서 처음 돌 때만 쓴다. */
 export type RunTrigger = 'scheduled' | 'retry' | 'manual';
 
+/** 예약 일 마지막 칸(Claude API 크레딧) 한 회차 상한 — 분석 한 종이 Sonnet 으로 도는 값 안팎(12/07). 1차가 더 낮으면 그 값. */
+export const SCHEDULED_CREDIT_BUDGET_USD = 3;
+
+/** 아침 브리핑 지시문(`assistant/prompts/morning-briefing.md`)의 결정론 점검 — 단계 이름과 `python -X utf8` 뒤 인자. */
+export const BRIEFING_PRECHECKS: ReadonlyArray<readonly [string, string[]]> = [
+  ['3y', ['-m', 'mycelium.batch.daily_pipeline_check']],
+  ['3y2', ['-m', 'mycelium.batch.project_rules_check']],
+  ['3y3', ['-m', 'mycelium.batch.nas_backup_check']],
+  ['3b', ['-m', 'mycelium.auto_classify.confirm_nas', '--list']],
+];
+
+export interface BriefingPrecheck { step: string; cmd: string; code: number | null; out: string; }
+
+/** 미리 돌린 점검을 지시문 끝에 붙일 절로 — 지시문이 이 절의 제목을 보고 명령을 다시 안 돌린다. */
+export function formatBriefingPrechecks(rows: readonly BriefingPrecheck[]): string {
+  const parts = ['## 미리 돌린 점검 결과', '봇이 이 브리핑 직전에 돌렸습니다. 아래 단계의 명령은 다시 실행하지 말고 이 출력으로 판단하세요.'];
+  for (const r of rows) {
+    const status = r.code === 0 ? '끝남(rc 0)' : r.code === null ? '못 끝냄' : `rc ${r.code}`;
+    parts.push(`### ${r.step} — python -X utf8 ${r.cmd} · ${status}`, '```', (r.out || '(출력 없음)').slice(0, 4000), '```');
+  }
+  return parts.join('\n');
+}
+
 /** 열린 회차 하나 — `report_log.py open` 의 답. */
 export interface ReportRun {
   runId: string;
@@ -747,6 +771,8 @@ export interface SpawnOpts {
   env?: Record<string, string>;
   maxBudgetUsd?: number;
   resumeSessionId?: string;
+  /** `api` 면 Claude API 크레딧 키로 띄운다 — 예약 일의 마지막 칸(`creditScheduled`, 2026-12-07)만 쓴다. */
+  billing?: 'api';
   skipMcp?: boolean;
   noSessionPersistence?: boolean;
   tools?: string[];
@@ -3485,6 +3511,10 @@ export class AssistantScheduler {
         const a = await this.agyScheduled(agyKind, label, prompt, opts);
         if (a) return done(a.text, 'agy', a.via);
       }
+      if (!said) {
+        const c = await this.creditScheduled(label, prompt, opts);
+        if (c) return done(c, 'claude', 'Claude API 크레딧(Sonnet)');
+      }
     } else {
       // **codex 가 막혔으면 안 부른다** — 한도 조회(5분에 한 번 · 못 읽으면 모름)를 엔진 상태에 옮긴 뒤
       // 엔진 상태로 가린다. 차례에서 한도 글을 받아 적은 막힘도 같은 곳에 있다. `SESSION_FALLBACK=off` 도 여기서.
@@ -3497,6 +3527,10 @@ export class AssistantScheduler {
         if (!off && agyKind) {
           const a = await this.agyScheduled(agyKind, label, prompt, opts);
           if (a) return done(a.text, 'agy', a.via);
+        }
+        if (!off) {
+          const c = await this.creditScheduled(label, prompt, opts);
+          if (c) return done(c, 'claude', 'Claude API 크레딧(Sonnet)');
         }
         recordEvent('session-fallback', { label, why, skipped });
         if (!off) errorCollector.add('폴백', `${label} — Claude ${why} · codex 도 한도라 폴백 안 함`);
@@ -3534,6 +3568,11 @@ export class AssistantScheduler {
         const a = await this.agyScheduled(agyKind, label, prompt, opts);
         if (a) return done(a.text, 'agy', a.via);
       }
+      // codex 가 쓰기를 돌린 뒤 끊겼으면 크레딧으로 다시 돌리지 않는다 — 그 쓰기가 두 번 된다(제 재시도가 받음)
+      if (!said && !turn.writeRan) {
+        const c = await this.creditScheduled(label, prompt, opts);
+        if (c) return done(c, 'claude', 'Claude API 크레딧(Sonnet)');
+      }
       if (!said) {
         recordEvent('session-fallback', { label, why, ok: false, via, codex: turn.kind,
           steps: turn.steps.length, writeRan: turn.writeRan });
@@ -3550,6 +3589,31 @@ export class AssistantScheduler {
     }
     this.logger.warn(`${label} 1차·폴백 둘 다 못 했습니다(${why})`);
     return result ?? { text: '', costUsd: 0, sessionId: '', subtype: why, isError: true };
+  }
+
+  /**
+   * 예약 일의 마지막 칸 — **Claude API 크레딧(Sonnet)**. 구독 칸(Claude · GPT · agy)이 다 못 했을 때만 부른다
+   * (2026-12-07 실장님 「claude, gpt, gemini 어느 하나라도 사용량이 남아있다면(크레딧 포함), 적절히 폴백」). 순서는 12/01 결정
+   * 정지중순서(구독 먼저)를 지켜 맨 끝. 키는 크레딧 명시로 물어(`pick --credits true`) 만료 임박과 무관하게 쓴다. 이어받기는 버리고
+   * 새 세션(앞 대화는 구독 Claude 쪽에만 있음). 키가 없거나 `claude-api` 가 막혔거나 못 하면 `null`(부르는 쪽이 예전처럼 처리).
+   */
+  private async creditScheduled(label: string, prompt: string, opts: SpawnOpts): Promise<string | null> {
+    if (process.env.SESSION_FALLBACK === 'off' || engineState.isBlocked('claude-api')) return null;
+    let pick = null;
+    try { pick = currentPick('forced'); } catch { pick = null; }
+    if (!pick) return null;
+    try {
+      const r = await this.spawnSession(prompt, {
+        ...opts, resumeSessionId: undefined, model: 'sonnet', billing: 'api',
+        maxBudgetUsd: Math.min(opts.maxBudgetUsd ?? SCHEDULED_CREDIT_BUDGET_USD, SCHEDULED_CREDIT_BUDGET_USD),
+      });
+      const text = (r.text || '').trim();
+      if (!r.isError && text) return text;
+      this.logger.warn(`${label} 마지막 칸(Claude API 크레딧)도 못 했습니다 — ${r.subtype || '빈 답'}`);
+    } catch (err) {
+      this.logger.warn(`${label} 마지막 칸(Claude API 크레딧)이 터졌습니다`, err);
+    }
+    return null;
   }
 
   /**
@@ -3628,6 +3692,10 @@ export class AssistantScheduler {
     const mondayExtra = await this.mondayBriefingExtra();
     if (mondayExtra) prompt += '\n\n' + mondayExtra;
 
+    // 결정론 점검 넷은 봇이 먼저 돌려 붙인다 — 어느 엔진이 브리핑을 쓰든 같은 재료(12/07 실측: GPT 폴백이 읽기 전용이라 명령을
+    // 못 돌려 「오늘 할 일」이 「확인 실패」 두 줄이 됨). 못 돌린 칸은 그 사실을 적어 넘긴다 — 지시문이 「다시 돌리지 말 것」
+    prompt += '\n\n' + formatBriefingPrechecks(await this.briefingPrechecks());
+
     // Inject cached calendar data if available (saves MCP cost)
     // Validate cache is from today — stale cache shows yesterday's events
     // Use local timezone (KST), not UTC — at 08:00 KST, UTC date is still yesterday
@@ -3678,6 +3746,44 @@ export class AssistantScheduler {
     }
 
     return result;
+  }
+
+  /** 아침 브리핑 지시문의 결정론 점검 — 봇이 레포 뿌리에서 차례로 돌린다(하나 60초 상한, 던지지 않음). */
+  private async briefingPrechecks(): Promise<BriefingPrecheck[]> {
+    const run = (step: string, argv: string[]): Promise<BriefingPrecheck> => new Promise((resolve) => {
+      let out = '';
+      let done = false;
+      const finish = (code: number | null, extra = '') => {
+        if (done) return;
+        done = true;
+        resolve({ step, cmd: argv.join(' '), code, out: (out + extra).trim() });
+      };
+      try {
+        const proc = spawn(pythonCommand('python'), ['-X', 'utf8', ...argv], {
+          cwd: this.workingDir, stdio: ['ignore', 'pipe', 'pipe'], shell: false, windowsHide: true,
+          env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', CLAUDE_SCHEDULED: '1' },
+        });
+        proc.stdout?.on('data', (c: Buffer) => { out += c.toString('utf-8'); });
+        proc.stderr?.on('data', (c: Buffer) => { out += c.toString('utf-8'); });
+        const timer = setTimeout(() => {
+          try {
+            if (process.platform === 'win32' && proc.pid) {
+              execSync(`taskkill /F /T /PID ${proc.pid}`, { stdio: 'ignore', windowsHide: true });
+            } else {
+              proc.kill('SIGKILL');
+            }
+          } catch { /* 이미 끝남 */ }
+          finish(null, '\n(60초 안에 안 끝나 멈춤)');
+        }, 60_000);
+        proc.on('error', (err) => { clearTimeout(timer); finish(null, `\n(실행 못 함: ${err.message})`); });
+        proc.on('close', (code) => { clearTimeout(timer); finish(code); });
+      } catch (err: any) {
+        finish(null, `(실행 못 함: ${err?.message ?? err})`);
+      }
+    });
+    const out: BriefingPrecheck[] = [];
+    for (const [step, argv] of BRIEFING_PRECHECKS) out.push(await run(step, argv));
+    return out;
   }
 
   /**
@@ -4398,7 +4504,7 @@ export class AssistantScheduler {
    * 또한 데일리 재시도가 새벽 쿼터 보호 구간에 깨어나면 06:05 로 미룬다.
    */
   private async runRetryPlanIfClear(id: string, why: string, nowMs: number = Date.now()): Promise<boolean | RunFailure> {
-    if (engineState.isBlocked('claude')) {
+    if (await this.retryHeld()) {
       this.logger.info(`한도 재시도를 미룹니다 — Claude 가 아직 막혀 있음 (${why})`, { id });
       return false;
     }
@@ -4436,14 +4542,24 @@ export class AssistantScheduler {
     await this.runDueAnalysisRetries('기동', now);
   }
 
-  /** 때가 지난 계획을 차례로 돌린다(겹쳐 돌지 않게). Claude 가 막혀 있으면 아무것도 안 한다. */
+  /**
+   * 한도 재시도를 아직 못 돌리나 — **Claude 가 막혔고 GPT 폴백도 못 받을 때만**(2026-12-07 실장님 「claude, gpt, gemini 어느
+   * 하나라도 사용량이 남아있다면(크레딧 포함), 적절히 폴백」). 그전에는 Claude 만 봐서, GPT 가 먼저 풀려도 13종 보고서가
+   * Claude 주간 회복까지 기다렸다(11/07 58시간). 폴백이 받으면 재시도는 `spawnOrFallback` 의 GPT 칸으로 간다.
+   */
+  private async retryHeld(): Promise<boolean> {
+    if (!engineState.isBlocked('claude')) return false;
+    return !(await this.analysisFallbackOpen());
+  }
+
+  /** 때가 지난 계획을 차례로 돌린다(겹쳐 돌지 않게). Claude 도 GPT 폴백도 막혀 있으면 아무것도 안 한다. */
   async runDueAnalysisRetries(why: string, now: number = Date.now()): Promise<void> {
     if (this.retryBusy) return;
-    if (engineState.isBlocked('claude')) return;   // 안 돌릴 회차를 예약 기록에 남기지 않는다
+    if (await this.retryHeld()) return;   // 안 돌릴 회차를 예약 기록에 남기지 않는다
     this.retryBusy = true;
     try {
       for (const p of this.loadRetryPlans().filter((x) => x.due <= now)) {
-        if (!(await this.runRetryPlanNow(p, why, now)) && engineState.isBlocked('claude')) break;
+        if (!(await this.runRetryPlanNow(p, why, now)) && (await this.retryHeld())) break;
       }
     } finally {
       this.retryBusy = false;
@@ -4471,7 +4587,10 @@ export class AssistantScheduler {
       try {
         this.logger.info(`Retrying analysis: ${type}`, { sessionId, runId: run?.runId });
         run = run ?? await this.openReportRun(type, origin.slot, 'retry');
-        const r = await this.runSingleAnalysis(type, sessionId, false, { slot: origin.slot, run });
+        // Claude 가 막혀 GPT 가 받을 회차면 이어받기를 버리고 새 회차로 — 이어받는 회차는 폴백하지 않는다(`spawnOrFallback`,
+        // 앞 대화가 Claude 쪽에만 있음). 보고서는 회차 임시 파일에 다시 쓰므로 두 번 쓰여도 마지막 것이 남는다(12/07)
+        const resumeSid = sessionId && (engineState.isBlocked('claude') || claudeSubscriptionStop()) ? undefined : sessionId;
+        const r = await this.runSingleAnalysis(type, resumeSid, false, { slot: origin.slot, run });
         const outcome = r.rateLimited ? 'rate_limited'
           : r.timedOut ? 'timeout'
           : r.noOutput ? 'no-output'

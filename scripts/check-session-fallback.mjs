@@ -519,8 +519,12 @@ try { fs.unlinkSync(evFile); } catch { /* 없으면 그만 */ }
 // ── 소스: 예약 세션이 폴백을 안 거치고 새는 곳이 없나 ─────────
 const src = fs.readFileSync(path.join(ROOT, 'src', 'assistant-scheduler.ts'), 'utf-8');
 const direct = [...src.matchAll(/await this\.spawnSession\(/g)].length;
-// 둘만 정상이다 — 좁은 길(제 폴백이 따로 있다)과 `spawnOrFallback` 자기 자신.
-eq('폴백을 안 거치는 직접 호출은 둘뿐 (좁은 길 · 폴백 자신)', direct, 2);
+// 셋만 정상이다 — 좁은 길(제 폴백이 따로 있다), `spawnOrFallback` 자기 자신, 그 마지막 칸 `creditScheduled`(12/07 · 크레딧).
+eq('폴백을 안 거치는 직접 호출은 셋뿐 (좁은 길 · 폴백 자신 · 폴백의 크레딧 칸)', direct, 3);
+ok('크레딧 칸 직접 호출은 creditScheduled 안 하나', (() => {
+  const body = src.slice(src.indexOf('private async creditScheduled('), src.indexOf('private async agyScheduled('));
+  return [...body.matchAll(/await this\.spawnSession\(/g)].length === 1;
+})());
 
 fs.rmSync(STATE_DIR, { recursive: true, force: true });
 

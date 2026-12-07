@@ -39,9 +39,10 @@ const eq = (label, got, want) => {
 const TODAY = ['claude', 'codex', 'agy-gemini', 'agy-claude'];
 /**
  * DM 차례 — 10/22 오전에 Claude 다음에 월 API 크레딧 칸(`claude_api`)을 넣었다가 같은 날 뺐다(그때는 1차 Claude 칸이
- * 크레딧을 먼저 썼다). 2026-11-05 사용자 결정으로 봇은 크레딧을 안 쓰므로 다시 넣지 않는다. 그래서 예약 일과 같다.
+ * 크레딧을 먼저 썼다). 11/05 「봇은 크레딧을 안 씀」 뒤 11/27 크레딧 물길과 12/01 정지중순서(구독 먼저)를 거쳐, 12/07 실장님
+ * 「어느 하나라도 사용량이 남아있다면(크레딧 포함) 적절히 폴백」으로 **맨 끝**에 다시 넣었다. 예약 일 표에는 없다(크레딧은 `creditScheduled`).
  */
-const DM_TODAY = TODAY;
+const DM_TODAY = [...TODAY, 'claude-api'];
 const ON = { DM_FALLBACK: 'on', DM_FALLBACK_AGY: 'on' };
 const REAL = modelsFile();
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'service-ladder-'));
@@ -63,18 +64,18 @@ try {
   eq('① 켜는 문 — 꺼짐 · GPT 까지 · agy 까지 · agy 만 켬',
     [dmf.dmLadder({}, REAL), dmf.dmLadder({ DM_FALLBACK: 'on' }, REAL), dmf.dmLadder(ON, REAL),
       dmf.dmLadder({ DM_FALLBACK_AGY: 'on' }, REAL)],
-    [['claude'], ['claude', 'codex'], DM_TODAY, ['claude']]);
+    [['claude'], ['claude', 'codex', 'claude-api'], DM_TODAY, ['claude']]);
   eq('① 기본 인자(운영 경로)도 같은 표', dmf.dmLadder(ON), DM_TODAY);
   eq('① 표를 못 읽을 때의 값 — API 칸 없는 예전 차례', [ml.LADDER_DEFAULT.dm, ml.LADDER_DEFAULT.scheduled], [TODAY, TODAY]);
 
   // ② 표를 고치면 따라온다
   const noSonnet = variant((t) => { t.ladders.dm.rungs = t.ladders.dm.rungs.filter((r) => r !== 'agy:sonnet-low'); });
-  eq('② DM 에서 agy Claude 칸을 빼면 빠진다', ml.serviceLadder('dm', noSonnet), ['claude', 'codex', 'agy-gemini']);
-  eq('② 그 표로 켜는 문도', dmf.dmLadder(ON, noSonnet), ['claude', 'codex', 'agy-gemini']);
+  eq('② DM 에서 agy Claude 칸을 빼면 빠진다', ml.serviceLadder('dm', noSonnet), ['claude', 'codex', 'agy-gemini', 'claude-api']);
+  eq('② 그 표로 켜는 문도', dmf.dmLadder(ON, noSonnet), ['claude', 'codex', 'agy-gemini', 'claude-api']);
   eq('② DM 칸을 빼도 예약 일은 그대로', agy.agyRungOrder(noSonnet), ['agy-gemini', 'agy-claude']);
   const noCodex = variant((t) => { t.ladders.dm.rungs = t.ladders.dm.rungs.filter((r) => r !== 'codex'); });
-  eq('② DM 에서 GPT 칸을 빼면 빠진다', dmf.dmLadder(ON, noCodex), ['claude', 'agy-gemini', 'agy-claude']);
-  const noApi = variant((t) => { t.ladders.dm.rungs = t.ladders.dm.rungs.filter((r) => r !== 'claude_api'); });
+  eq('② DM 에서 GPT 칸을 빼면 빠진다', dmf.dmLadder(ON, noCodex), ['claude', 'agy-gemini', 'agy-claude', 'claude-api']);
+  const noApi = variant((t) => { t.ladders.dm.rungs = t.ladders.dm.rungs.filter((r) => !r.startsWith('claude_api')); });
   eq('② DM 에서 API 칸을 빼면 빠진다(끄는 법)', dmf.dmLadder(ON, noApi), TODAY);
   const swapped = variant((t) => { t.ladders.scheduled.rungs = ['claude', 'codex', 'agy:sonnet-low', 'agy:flash-high']; });
   eq('② 예약 일의 agy 칸 순서를 바꾸면 바뀐다', agy.agyRungOrder(swapped), ['agy-claude', 'agy-gemini']);

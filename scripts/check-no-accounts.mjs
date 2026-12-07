@@ -237,8 +237,10 @@ ok(`세션 환경 고르기(creditEnv)를 sdk-handler.ts 밖에서 부른다 —
 ok('sdk-handler.ts 가 세션 환경을 creditEnv 로 안 고른다', /sdkOptions\.env = route\.env;/.test(all['sdk-handler.ts'] ?? ''));
 // 객체 속성으로 쓴 것만 센다 — 주석의 `billing: 'api'` 는 띄우는 곳이 아니다.
 const billAt = files.filter((f) => /[{,]\s*billing: 'api'/.test(all[f]));
-ok(`API 크레딧 칸(billing: 'api')을 slack-handler.ts 밖에서 띄운다 — ${billAt.join(' · ')}`,
-   billAt.every((f) => f === 'slack-handler.ts'));
+// 예약 일의 마지막 칸(`assistant-scheduler.ts` 의 `creditScheduled`, 12/07)은 예외 — 띄우는 것은 그 함수 하나뿐
+const schedBill = [...(all['assistant-scheduler.ts'] ?? '').matchAll(/[{,]\s*billing: 'api'/g)].length;
+ok(`API 크레딧 칸(billing: 'api')을 slack-handler.ts 와 예약 일 크레딧 칸 밖에서 띄운다 — ${billAt.join(' · ')}`,
+   billAt.every((f) => f === 'slack-handler.ts' || f === 'assistant-scheduler.ts') && schedBill <= 1);
 
 if (fails.length) {
   console.log(`실패 ${fails.length}건\n`);

@@ -246,9 +246,10 @@ const clearMark = () => fs.rmSync(MARK, { force: true });
   eq('기동 — 때가 안 됐으면 타이머만', [b.ran.length, b.s.analysisRetryTimers.size], [0, 1]);
   b.s.stop();
 
-  // 때가 지났고 Claude 가 막혀 있으면 안 돌리고 파일에 둔다
+  // 때가 지났고 Claude 와 GPT 가 다 막혀 있으면 안 돌리고 파일에 둔다(GPT 가 열려 있으면 폴백이 받으므로 돈다 — 아래)
   const later = Date.now() + 2 * 3_600_000;
   engineState.recordBlocked('claude', { kind: 'usage', until: Math.floor(later / 1000) + 3600 });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(later / 1000) + 3600 });
   const c = mk();
   await c.s.rearmAnalysisRetries(later);
   eq('때가 지났어도 Claude 가 막혀 있으면 안 돈다 · 파일에 남음', [c.ran.length, plans().length], [0, 1]);
@@ -268,8 +269,19 @@ const clearMark = () => fs.rmSync(MARK, { force: true });
   eq('기동 — 때가 지난 계획은 바로 돈다', [d.ran.length, plans().length], [1, 0]);
   d.s.stop();
 
-  // 예약 시각에 Claude 가 막혀 있으면 타이머도 안 돌리고 회복을 기다린다 → 회복(onEngineRecover)에 돈다
+  // Claude 만 막혔고 GPT 폴백이 받을 수 있으면 때가 지난 계획은 지금 돈다(12/07 — 그전에는 Claude 회복만 기다림)
+  fs.writeFileSync(PLANS, JSON.stringify({ v: 1, plans: [{ id: 'p-gpt', schedule: 'saturday-00:00', origin: ORIGIN,
+    queue: QUEUE, due: Date.now() - 60_000 }] }));
   engineState.recordBlocked('claude', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  const g = mk();
+  await g.s.rearmAnalysisRetries();
+  eq('Claude 만 막힘 — GPT 가 받으므로 지금 돈다', [g.ran.length, plans().length], [1, 0]);
+  g.s.stop();
+  resetEngine();
+
+  // 예약 시각에 Claude 와 GPT 가 다 막혀 있으면 타이머도 안 돌리고 회복을 기다린다 → 회복(onEngineRecover)에 돈다
+  engineState.recordBlocked('claude', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
   const e = mk();
   e.s.scheduleAnalysisRetry('saturday-00:00', ORIGIN, QUEUE, new Date(Date.now() + 20));
   await wait(120);
@@ -340,9 +352,10 @@ const clearMark = () => fs.rmSync(MARK, { force: true });
   eq('기동 — 때가 지난 계획도 기록에 남는다', [ranAtBoot, ...pick(rec(), ['runs', 'live', 'stopReason'])], [1, 1, 0, 'done']);
   c.stop();
 
-  // 예약 시각에 Claude 가 막혀 있으면 안 돌고 까닭 skipped — 회복 때 돈 것도 기록된다
+  // 예약 시각에 Claude 와 GPT 가 다 막혀 있으면 안 돌고 까닭 skipped — 회복 때 돈 것도 기록된다
   recurring.resetForTest();
   engineState.recordBlocked('claude', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
   let ranAfter = 0;
   const d = mk(async () => { ranAfter += 1; });
   d.scheduleAnalysisRetry('saturday-00:00', ORIGIN, QUEUE, new Date(Date.now() + 20));
@@ -359,6 +372,27 @@ const clearMark = () => fs.rmSync(MARK, { force: true });
   fs.rmSync(PLANS, { force: true });
 }
 
+// ── ⑥ 아침 브리핑의 결정론 점검은 봇이 먼저 돌려 붙인다 — 어느 엔진이 쓰든 같은 재료(2026-12-07) ─────────────
+{
+  const { BRIEFING_PRECHECKS, formatBriefingPrechecks } = require('../dist/assistant-scheduler.js');
+  eq('점검 넷 — 지시문의 3y, 3y2, 3y3, 3b', BRIEFING_PRECHECKS.map(([s]) => s), ['3y', '3y2', '3y3', '3b']);
+  const text = formatBriefingPrechecks([
+    { step: '3y', cmd: '-m mycelium.batch.daily_pipeline_check', code: 0, out: '자정: ✅ 완주' },
+    { step: '3b', cmd: '-m mycelium.auto_classify.confirm_nas --list', code: null, out: '(60초 안에 안 끝나 멈춤)' },
+  ]);
+  ok('절 제목 — 지시문이 찾는 「미리 돌린 점검 결과」', text.startsWith('## 미리 돌린 점검 결과'));
+  ok('단계마다 상태와 출력', text.includes('### 3y — python -X utf8 -m mycelium.batch.daily_pipeline_check · 끝남(rc 0)')
+    && text.includes('자정: ✅ 완주') && text.includes('### 3b') && text.includes('못 끝냄'));
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'assistant-scheduler.ts'), 'utf-8');
+  ok('브리핑 지시문에 붙인다(엔진을 고르기 전)', src.indexOf('formatBriefingPrechecks(await this.briefingPrechecks())')
+    < src.indexOf("this.spawnOrFallback('아침 브리핑'") && src.includes('formatBriefingPrechecks(await this.briefingPrechecks())'));
+  // 지시문이 그 절을 알아야 다시 안 돌린다 — 지시문은 assistant/config.json 옆 prompts/
+  const prompt = process.env.MORNING_BRIEFING_PROMPT || 'P:/github/claude-workflow/assistant/prompts/morning-briefing.md';
+  if (fs.existsSync(prompt)) {
+    ok('지시문이 「미리 돌린 점검 결과」 절을 안다', fs.readFileSync(prompt, 'utf-8').includes('미리 돌린 점검 결과'));
+  }
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 
 if (fails.length) {
@@ -368,5 +402,5 @@ if (fails.length) {
 } else {
   console.log('통과 — 예약 일의 빈틈 (브리핑 자국은 올린 뒤에만 · 놓친 · 예약 · 수동 브리핑이 한도/오류 글을 안 올림 · '
     + '회복 뒤 브리핑은 업무일 · 브리핑 시각 뒤 · 정오 전만 · 한도 재시도 계획 파일 · 재시작 뒤 다시 걸림 · '
-    + 'Claude 가 막혀 있으면 기다림 · 재시도가 공통 장치 기록에 남음)');
+    + 'Claude 만 막히면 GPT 폴백으로 재시도 · 둘 다 막혀 있으면 기다림 · 재시도가 공통 장치 기록에 남음 · 브리핑 점검 미리 돌림)');
 }

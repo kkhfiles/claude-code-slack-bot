@@ -80,14 +80,22 @@
 - **검사** — `check:creditroute`(장면), `check:noaccounts`(크레딧 판단이 `credit-route.ts` 밖에 없는지)
 - **옛 경위** — 2026-10-22 ~ 11-05 「크레딧 먼저」(같은 판단을 TypeScript `src/api-credits.ts` 로 다시 짬), 11-05 ~ 11-27 「봇은 크레딧을 안 씀」
 
-## 월 API 크레딧 칸 — `runClaudeApiFallback`(2026-10-21 사용자 결정, 10-22 사다리에서 뺌)
+## 월 API 크레딧 칸 — `runClaudeApiFallback`(2026-10-21 사용자 결정, 10-22 사다리에서 뺌, 12-07 맨 끝에 다시)
 
-- **무엇** — 구독 Claude 가 막힌 DM 차례를 GPT 보다 먼저 받는 칸. 모델은 Claude API 의 Sonnet
-- **키** — 크레딧 장부에 크레딧 명시로 물음(`pick --credits true`, 물길이 `site` 여도 장부가 켜져 있으면 키). 쓸 키가 없으면 띄우지 않고 인증 막힘(2026-11-27)
+- **무엇** — 구독 칸(Claude, GPT, agy 둘)이 다 못 한 DM 차례를 마지막으로 받는 칸. 모델은 Claude API 의 Sonnet
+- **지금 자리**(2026-12-07) — `ladders.dm` 맨 끝 `claude_api:sonnet`. 실장님 「claude, gpt, gemini 어느 하나라도 사용량이 남아있다면(크레딧 포함), 적절히 폴백」. 12/01 정지중순서(구독 먼저)를 지키려고 앞이 아니라 끝
+- **키** — 크레딧 장부에 크레딧 명시로 물음(`pick --credits true`, 물길이 `site`·`expiring` 이어도 장부가 켜져 있으면 키). 쓸 키가 없으면 띄우지 않고 인증 막힘(2026-11-27)
 - **비용** — Max 구독에 딸린 월 API 크레딧(Max 5x 는 $100, 이월 없음)
 
-- **켜는 법** — `models.json` 의 `ladders.dm` 에서 `claude` 바로 다음에 `claude_api` 칸을 넣음. 표에 없으면 이 칸은 안 돎
-  - 2026-10-22 에 켬(실제 DM 한 차례 시험 뒤 사용자 결정). 끄려면 그 칸을 빼면 다음 차례부터 따라옴(재시작 불필요)
+- **켜는 법** — `models.json` 의 `ladders.dm` 에 `claude_api` 칸을 넣음. 표에 없으면 이 칸은 안 돎
+  - 2026-10-22 에 `claude` 바로 다음으로 켰다가 같은 날 뺌(Claude 칸이 크레딧을 먼저 씀). 끄려면 그 칸을 빼면 다음 차례부터 따라옴(재시작 불필요)
+
+## 예약 일과 파이썬의 마지막 칸 — 크레딧(2026-12-07)
+
+- **예약 일**(`spawnOrFallback` 의 `creditScheduled`) — GPT 칸과 agy 칸이 다 못 하면 Claude API 크레딧(Sonnet) 새 세션으로 한 번. 회차 상한 $3(`SCHEDULED_CREDIT_BUDGET_USD`). GPT 가 쓰기를 돌린 뒤 끊긴 회차는 두 번 쓰지 않으려고 안 씀. 이어받기는 버림
+- **파이썬 공통 입구**(llm-playbook `ladder.ask`) — 구독 칸이 모두 한도(limited, overload)면 임박 조건 없이 크레딧 칸만 한 번 더. 한도와 무관한 실패와 크레딧을 끈 사다리에는 안 씀
+- **분석 재시도** — Claude 가 막혀도 GPT 폴백이 받을 수 있으면 기다리지 않고 돈다(`retryHeld`). 이어받기 회차는 새 회차로
+- **아침 브리핑** — 결정론 점검 넷(3y, 3y2, 3y3, 3b)을 봇이 먼저 돌려 지시문 끝 「미리 돌린 점검 결과」로 붙임(`briefingPrechecks`). 읽기 전용 GPT 나 agy 가 써도 같은 재료
 - **첫 실제 차례**(2026-10-22) — 29초, 모델 호출 3번, $0.49. 이 차례에서 번호 없는 `inbox resolve --drop` 이 자동 권한 판정에 거부되어, 프롬프트에 캡처 번호와 닫는 명령을 적어 줌
 - **세션** — 이 차례의 Claude 옵션(규칙 파일, 도구, 권한, 슬랙 표면 안내)을 그대로 쓰는 새 세션
   - 모델은 `sonnet` 고정(Opus 를 쓰던 차례도 Sonnet)

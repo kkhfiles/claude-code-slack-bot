@@ -4359,7 +4359,8 @@ export class SlackHandler {
     // 느린 곳이 띄우기인지 써 내려가기인지 운영에서 가를 수 없다. 원장에 그대로 옮긴다.
     const t0 = Date.now();
     const timing: { initMs?: number; firstMs?: number; resultMs?: number } = {};
-    const sdkOpts = { ...commonOpts, effort: opts.effort };
+    // 예약 일 마지막 칸(크레딧)은 `billing: 'api'` — 키를 넣고 엔진 상태는 `claude-api` 에 적힌다(sdk-handler)
+    const sdkOpts = { ...commonOpts, effort: opts.effort, ...(opts.billing ? { billing: opts.billing } : {}) };
     const proc = this.sdkHandler.runQuery(prompt, sdkOpts);
 
     this.logger.info('Assistant session started', { via: 'sdk' });
