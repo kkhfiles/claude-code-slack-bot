@@ -400,6 +400,8 @@ Off-cycle types are automatically skipped at scheduled firing time.
 
 `writablePaths` lists folders (relative to the working directory) a session may write besides the report itself. The report temp folder is always added, and a bare `reports/` entry is ignored — reports no longer go there.
 
+`gptRunner` (off unless `enabled: true`) hands the type to the GPT API credit tool runner (llm-playbook `openai_tools`, `src/gpt-runner.ts`) before the Claude session. It runs only the argv prefixes in `commands` (no shell; `writes: false` marks read-only ones), reads the working directory plus `readRoots`, writes only the type's writable folders, and stops at `maxUsd` per run (default $2). The model is the `service_fallback` GPT cell for the type's Claude model and effort. No credit, or a failure before any write, falls back to the usual Claude session; a failure after a write is not rerun.
+
 #### Analysis runs and the report store
 
 Reports are stored in a separate report store (the `report-log` repo, cloned at `~/.report-log/repo` with its state in `~/.report-log/`; override with `REPORT_LOG_REPO` / `REPORT_LOG_STATE`). The bot is the only writer:
