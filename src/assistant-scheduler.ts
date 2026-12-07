@@ -2301,8 +2301,9 @@ export class AssistantScheduler {
     this.remindBusy = true;
     try {
       const { items: due, fail, errors } = await remindDue();
-      // 점검이 실패했거나 안쪽 일(지시 결과, 저절로 닫기, 답 보내기, 메모리 정리)이 터졌으면 그 회차를 실패로 적는다 —
-      // 받은 알림은 그대로 울린다(11/26 구조 검토 2-1 — 전에는 빈 목록으로 성공이 남았다)
+      // 점검이 실패했거나 안쪽 일(지시 결과, 저절로 닫기, 메모리 정리 알림)이 터졌으면 그 회차를 실패로 적는다 —
+      // 받은 알림은 그대로 울린다(11/26 구조 검토 2-1 — 전에는 빈 목록으로 성공이 남았다). 모아 둔 결정 답 보내기와 메모리 정리
+      // 한 회차는 2분 보류 점검(`runHeldPoll`)으로 옮겼다 — 시간 조건은 파이썬이 이 점검과 같게 지킨다(12/07 · check:polljobs)
       const failure: RunFailure | undefined = fail ? { ok: false, code: fail } : undefined;
       if (fail) this.logger.warn(`Remind poll 실패 — ${fail}${errors?.length ? ` (${errors.join(', ')})` : ''}`);
       // 세션 결정 DM 중 터미널에서 풀린 것을 닫는다(2026-11-30 열린세션DM) — 울릴 것이 없는 회차에도. 터져도 알림은 울린다
