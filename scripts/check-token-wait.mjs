@@ -89,6 +89,10 @@ const T = Date.UTC(2026, 9, 21, 13, 0, 0); // 10/21(화) 22:00 KST — 분석이
   // API 크레딧 세션(예약 일 마지막 칸, 12/07)은 구독 토큰을 안 쓴다 — 기다리지도 넣지도 않는다
   ok('API 과금 세션은 토큰을 안 기다린다', /const waited = apiBilling \? 'fresh' : await waitForFreshToken\(/.test(body));
   ok('API 과금 세션은 토큰을 안 넣는다', /if \(!apiBilling\) \{\n\s+this\.accountManager\.syncFromCredentialsFile\(\);\n\s+oauthToken = await/.test(body));
+  // 대기는 out 로그(INFO)에도 남는다 — WARN 은 error 로그로만 가서 12/03 · 12/07 야간 초과의 까닭이 out 로그에 안 보였다(12/08)
+  ok('대기 시작이 INFO 로 남는다', /onWait: \(ms\) => \{[\s\S]*?this\.logger\.info\('세션 띄우기 전 대기 시작'/.test(body));
+  ok('대기 끝이 INFO 로 남고 걸린 시간을 싣는다', /this\.logger\.info\('세션 띄우기 전 대기 끝', \{[^}]*waitMs: tokenWaitMs/.test(body));
+  ok('세션 시작 줄에 대기 시간', /'Assistant session started', \{[\s\S]*?tokenWaitMs/.test(body));
 }
 
 if (fails.length) {
