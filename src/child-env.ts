@@ -12,8 +12,9 @@ const SESSION_NAMES = new Set(SESSION_ENV.names.map((n) => n.toUpperCase()));
  * **과금 키(`ANTHROPIC_API_KEY` · `ANTHROPIC_AUTH_TOKEN`)도 이 목록에 있다**(2026-12-01) — 키가 든 셸에서 재시작하자 pm2 저장 환경에
  * 박혀, 봇이 부르는 세나 한 시간 점검(파이썬 공통 입구)이 「구독 길 거부」로 11/30 20시부터 하루 가까이 멈췄다. 크레딧 키는
  * 장부의 키 파일에서 `withApiKey` 가 따로 넣으므로 영향 없다. 구독 토큰(`CLAUDE_CODE_OAUTH_TOKEN`)은 봇이 써야 해서 안 뺀다.
- * **`CODEX_HOME` 도 있다**(2026-12-07 ic-20261207-4) — 크레딧 Codex 세션(`codex-credit\biz` 홈)에서 재시작하자 봇이 그 홈을 물려받아,
- * 세나 예약과 지시의 `codex queue` 가 실장님 대화가 없는 크레딧 데몬에 물어 하루 네 번 「들어갔는지 모름」으로 끝났다. 크레딧 Codex 는
+ * **`CODEX_HOME` 도 있다**(2026-12-07 ic-20261207-4) — pm2 저장 환경에 크레딧 Codex 홈(`codex-credit\biz`)이 들어 있어(어디서
+ * 들어왔는지는 확인 안 함) 세나 예약과 지시의 `codex queue` 가 실장님 대화가 없는 크레딧 데몬에 물어 하루 네 번 「들어갔는지 모름」으로
+ * 끝났다. 크레딧 Codex 는
  * llm-playbook `codex_sdk` 가 자식 환경에 홈을 따로 넣으므로 영향 없다.
  */
 export function isSessionEnv(name: string): boolean {
