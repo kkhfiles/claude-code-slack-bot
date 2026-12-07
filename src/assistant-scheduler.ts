@@ -666,6 +666,31 @@ export function runnerLaunch(
   };
 }
 
+/**
+ * 데일리 러너(`daily_pipeline_run`)가 그 예정일 회차를 언제 시작하고 끝냈나 — 분석 완료 로그에 「세션이 러너보다
+ * 얼마나 늦게 끝났나」를 싣는 데만 쓴다(12/08, 12/03 은 러너가 23:03 KST 에 끝났는데 세션은 46분 뒤에 끝났다).
+ * 결과 파일 `reports/pipeline-runs/<예정일>-<cycle>.json` 의 시각은 이 PC 의 현지 시각(시간대 없음)이라 `Date` 가
+ * 현지로 읽는다. 데일리 러너가 아니거나 파일이 없거나 깨졌으면 `null`(안 던진다 — 로그 재료일 뿐).
+ */
+export function dailyRunnerSpan(
+  spec: { argv: string[] } | undefined, workingDir: string, slot: string,
+): { status?: string; startedAt?: string; finishedAt?: string } | null {
+  if (!spec || !spec.argv.includes('mycelium.batch.daily_pipeline_run')) return null;
+  const cycle = spec.argv[spec.argv.indexOf('--cycle') + 1];
+  if (!cycle || cycle.startsWith('-')) return null;
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(workingDir, 'reports', 'pipeline-runs', `${slot}-${cycle}.json`), 'utf-8'));
+    const iso = (v: unknown): string | undefined => {
+      if (typeof v !== 'string' || !v) return undefined;
+      const t = new Date(v).getTime();
+      return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+    };
+    return { status: typeof d?.status === 'string' ? d.status : undefined, startedAt: iso(d?.started_at), finishedAt: iso(d?.finished_at) };
+  } catch {
+    return null;
+  }
+}
+
 /** 경로를 `/` 로 — 세션이 Bash 로 넘길 때 역슬래시가 이스케이프로 먹히지 않게(윈도에서도 파이썬 · Write 는 `/` 를 받는다). */
 export function slashPath(p: string): string {
   return p.replace(/\\/g, '/');
@@ -845,8 +870,11 @@ export interface SessionResult {
   /** result 이벤트의 `is_error`. 본문 정규식 검사를 **에러일 때만** 열어 주는
    *  열쇠다(사용자 세션 경로가 이미 쓰는 형태 — slack-handler.ts의 NOTE 참조). */
   isError?: boolean;
-  /** 띄우기 시작부터 잰 구간(ms) — 원장(`CostEntry`)에 그대로 옮긴다. */
-  timing?: { initMs?: number; firstMs?: number; resultMs?: number };
+  /**
+   * 띄우기 시작부터 잰 구간(ms) — 원장(`CostEntry`)에 그대로 옮긴다. `waitMs` 는 띄우기 **전** 토큰 대기라
+   * 원장에는 안 옮기고 분석 완료 로그에만 싣는다.
+   */
+  timing?: { initMs?: number; firstMs?: number; resultMs?: number; waitMs?: number };
   /**
    * 이 결과를 낸 백엔드 — `spawnOrFallback` 이 붙인다. **폴백이 받은 회차를 Claude 가 한
    * 것으로 읽지 않게** 둔다(5단계 확인에서 Codex 가 처리한 회차를 Claude 경로 확인으로 치면
@@ -4046,14 +4074,16 @@ export class AssistantScheduler {
    * 그대로 띄우고, 세션은 프롬프트의 `{{REPORT_OUT}}` 을 못 채워 안 띄운다(남은 `{{` 거부).
    */
   private async openReportRun(type: string, slot: string, trigger: RunTrigger): Promise<ReportRun | null> {
+    const t0 = Date.now();
     const r = await this.reportLog('report_log', ['open', '--type', type, '--slot', slot, '--trigger', trigger]);
+    const ms = Date.now() - t0;
     if (!r || r.error || typeof r.run_id !== 'string' || typeof r.out !== 'string') {
       const why = String(r?.error ?? '답 없음');
-      this.logger.error('report-log 회차를 못 열었습니다', { type, slot, trigger, why });
+      this.logger.error('report-log 회차를 못 열었습니다', { type, slot, trigger, why, ms });
       errorCollector.add('AssistantScheduler', `회차 열기 실패 (${type} ${slot}): ${why.slice(0, 200)}`);
       return null;
     }
-    this.logger.info('report-log 회차 열림', { type, slot, trigger, runId: r.run_id });
+    this.logger.info('report-log 회차 열림', { type, slot, trigger, runId: r.run_id, ms });
     return { runId: r.run_id, out: r.out, type, slot };
   }
 
@@ -4091,6 +4121,7 @@ export class AssistantScheduler {
     }
     const args = ['commit', '--run', run.runId, '--backend', backend];
     if (partial) args.push('--partial');
+    const t0 = Date.now();
     let r = await this.reportLog('report_log', args);
     if (r?.error && isLockError(r)) {
       this.logger.warn('회차 저장이 잠금에 막힘 — 한 번 더', { runId: run.runId, error: r.error });
@@ -4102,7 +4133,7 @@ export class AssistantScheduler {
       errorCollector.add('AssistantScheduler', `회차 저장 실패 (${run.type} ${run.slot}): ${why.slice(0, 200)}`);
       return r ?? { error: why };
     }
-    this.logger.info('회차 저장', { runId: run.runId, status: r.status, partial, backend, commit: r.commit });
+    this.logger.info('회차 저장', { runId: run.runId, status: r.status, partial, backend, commit: r.commit, ms: Date.now() - t0 });
     // 권고 등록은 저장 뒤 따로 돈다 — 실패해도 저장은 그대로라 결과에 키로만 온다. 남기지 않으면 처리
     // 제안이 조용히 안 생긴다(2026-10-07 검토 W3).
     if (r.register_error) {
@@ -4195,6 +4226,13 @@ export class AssistantScheduler {
       skipped: skippedTypes,
     });
 
+    // **종류마다 시작 · 끝 · 앞 종류와의 틈을 out 로그에 남긴다**(12/08) — 그룹이 기준 시간을 넘겼을 때 넘친 시간이
+    // 어느 종류의 어느 단계(회차 열기 · 러너 · 토큰 대기 · 세션 · 저장)에 있었는지 로그만으로 가르려고.
+    const group0 = Date.now();
+    let prevEnd = group0;
+    const typeMs: Record<string, number> = {};
+    this.logger.info('분석 그룹 시작', { schedule, slot: origin.slot, trigger: origin.trigger, planned: runnableTypes });
+
     for (const type of runnableTypes) {
       const typeConfig = this.config.analysis.types[type];
       const maxRetries = (typeConfig?.maxRetries as number | undefined)
@@ -4203,9 +4241,18 @@ export class AssistantScheduler {
       // **그 주 보고서를 모으는 종류는 앞 종류의 재시도를 기다린다**(2026-11-09) — 지금 돌면 재시도로
       // 늦게 나올 보고서가 빠진 다이제스트가 된다. 회차는 지금 연다(뒤쪽 타입을 미룰 때와 같은 까닭).
       if (typeConfig?.afterGroup === true && failedRetryTypes.length > 0) {
+        this.logger.info('분석 종류를 앞 종류 재시도 뒤로 미룸', {
+          type, reason: 'afterGroup — 앞 종류가 재시도 대기', waitingFor: failedRetryTypes.map((f) => f.type),
+        });
         waitingTypes.push({ type, run: await this.openReportRun(type, origin.slot, origin.trigger) });
         continue;
       }
+
+      const type0 = Date.now();
+      this.logger.info('분석 종류 시작', {
+        type, order: `${runnableTypes.indexOf(type) + 1}/${runnableTypes.length}`,
+        sincePrevMs: type0 - prevEnd, sinceGroupMs: type0 - group0,
+      });
 
       // 회차는 첫 시도 전에 한 번 연다 — 같은 종류의 다음 시도(타임아웃 · 오류 재시도)는
       // 같은 회차를 다시 쓴다. 열기가 실패했으면 다음 시도에서 다시 연다.
@@ -4261,7 +4308,10 @@ export class AssistantScheduler {
             // 보고 codex 로 간다(`spawnOrFallback`). 늘 미루던 동안 11-07 주간 한도에서 13종이 58시간
             // 기다렸다. codex 도 막혔으면 예전 그대로 미루고 끊는다 — 돌려 봐야 곧장 실패하고, 러너를
             // 미리 띄우는 종류는 재시도 때 러너를 한 번 더 띄운다.
-            if (shouldRetry && !(await this.analysisFallbackOpen())) {
+            const fb0 = Date.now();
+            const fallbackOpen = shouldRetry ? await this.analysisFallbackOpen() : true;
+            if (shouldRetry) this.logger.info('분석 한도 — 폴백이 받을 수 있나 확인', { type, fallbackOpen, ms: Date.now() - fb0 });
+            if (shouldRetry && !fallbackOpen) {
               stopGroup = true;
               deferredTypes = runnableTypes.slice(runnableTypes.indexOf(type) + 1);
               for (const rest of deferredTypes) failedRetryTypes.push({ type: rest, run: await this.openReportRun(rest, origin.slot, origin.trigger) });
@@ -4330,9 +4380,13 @@ export class AssistantScheduler {
 
       // **결과대로 저장한다** — 완료는 그대로 · 이어받을 예정이면 안 함 · 마지막 시도까지 실패면
       // `--partial` · 되물음은 비었으면 report-log 가 `no-output` 으로 닫는다(`commitPlan`).
+      const save0 = Date.now();
       const saved = await this.finishReportRun(run, end, last);
       servedOf.set(type, last?.servedBy);
       saveOf.set(type, saveTag(run, saved, end));
+      prevEnd = Date.now();
+      typeMs[type] = prevEnd - type0;
+      this.logger.info('분석 종류 끝', { type, end, ms: typeMs[type], saveMs: prevEnd - save0, runId: run?.runId });
       const failedWhy = failedOf.get(type);
       if (failedWhy) {
         errorCollector.add('AssistantScheduler',
@@ -4344,6 +4398,7 @@ export class AssistantScheduler {
     }
     // 기다리던 종류는 재시도 큐 맨 뒤 — 앞 종류의 재시도가 끝난 뒤에 돈다.
     failedRetryTypes.push(...waitingTypes);
+    this.logger.info('분석 그룹 끝', { schedule, slot: origin.slot, totalMs: Date.now() - group0, typeMs });
 
     // data-sync(daily-00:00)=야간, data-sync-noon(daily-12:00)=정오. 둘 다 startsWith('daily').
     const label = !isDaily ? '주간 분석' : (schedule === 'daily-12:00' ? '정오 동기화' : '야간 동기화');
@@ -4832,12 +4887,18 @@ export class AssistantScheduler {
     // **러너 기동을 세션에 맡기지 않는다.** 세션이 뜨기 전에 여기서 띄운다 —
     // 근거와 경위는 `launchPipelineRunner` 주석. 재시도 회차에서도 그대로 부른다
     // (러너 가드가 「이미 진행 중」이면 안 띄우므로, 첫 회차가 못 띄웠을 때만 뜬다).
+    // **세션 앞 단계마다 걸린 시간**(12/08) — 완료 로그에 싣는다. 회차 열림부터 세션 시작까지가 비면 어디서
+    // 멈췄는지를 이것과 `Assistant session started` 의 `prepMs` · `tokenWaitMs` 로 가른다.
+    const analysis0 = Date.now();
+    const phases: Record<string, number> = {};
     const prelaunch = AssistantScheduler.RUNNER_PRELAUNCH_BY_TYPE[type];
     if (prelaunch) {
       const spec = type === 'discovery-improvement'
         ? { ...prelaunch, argv: [...prelaunch.argv, ...discoveryRunnerArgs(typeConfig.discovery)] }
         : prelaunch;
+      const p0 = Date.now();
       await this.launchPipelineRunner(type, spec, ctx);
+      phases.prelaunchMs = Date.now() - p0;
     }
 
     // **프롬프트 자리를 채운다** — 이어받는 회차는 `'continue'` 한 낱말이라 채울 것이 없다.
@@ -4846,7 +4907,10 @@ export class AssistantScheduler {
     // 러너는 위에서 이미 띄웠다(데이터 작업은 보고서와 무관하게 돌아야 한다).
     let prompt = 'continue';
     if (!resumeSessionId) {
-      const filled = fillPrompt(template, await this.promptValues(type, template, ctx));
+      const v0 = Date.now();
+      const values = await this.promptValues(type, template, ctx);
+      phases.promptMs = Date.now() - v0;
+      const filled = fillPrompt(template, values);
       if (filled.left.length > 0) {
         const why = `프롬프트 자리를 못 채워 세션을 안 띄움 (${type}): ${filled.left.join(', ')}`;
         this.logger.error(why, { slot: ctx.slot, runId: ctx.run?.runId ?? null });
@@ -4872,8 +4936,14 @@ export class AssistantScheduler {
     const env = { ASSISTANT_MODE: 'analysis', CLAUDE_SCHEDULED: '1', ...(ctx.run ? reportRunEnv(ctx.run) : {}) };
 
     // GPT 크레딧 도구 실행기가 먼저 — 그 종류의 켜는 문이 열렸을 때만. 못 받으면(`null`) 원래 길(2026-12-07)
+    const g0 = Date.now();
     const gpt = resumeSessionId ? null : await this.gptRunnerAnalysis(type, typeConfig?.gptRunner as GptRunnerConfig, prompt, {
       model: analysisModel, effort: analysisEffort, writable, system, env, maxDurationMinutes, runId: ctx.run?.runId,
+    });
+    if ((typeConfig?.gptRunner as GptRunnerConfig | undefined)?.enabled === true) phases.gptRunnerMs = Date.now() - g0;
+    const s0 = Date.now();
+    this.logger.info('분석 세션 앞 단계 끝', {
+      type, runId: ctx.run?.runId, sinceStartMs: s0 - analysis0, ...phases, resume: !!resumeSessionId, nudged,
     });
     const result = gpt ?? await this.spawnOrFallback('분석',
       prompt,
@@ -4905,6 +4975,10 @@ export class AssistantScheduler {
     /** 돌려줄 때마다 붙는 것 — 세션 번호 · 비용 · 처리한 백엔드 · 냈나. */
     const base = { sessionId: result.sessionId, costUsd: result.costUsd, servedBy: result.servedBy, produced };
 
+    // 시작 시각 · 전체 걸린 시간 · 세션 앞 단계 · 토큰 대기 · 세션이 실제로 돈 시간, 데일리 러너면 러너 끝 시각(12/08)
+    const doneAt = Date.now();
+    const runner = dailyRunnerSpan(prelaunch, this.workingDir, ctx.slot);
+    const runnerEnd = runner?.finishedAt ? new Date(runner.finishedAt).getTime() : NaN;
     this.logger.info('Analysis session completed', {
       type,
       slot: ctx.slot,
@@ -4914,6 +4988,18 @@ export class AssistantScheduler {
       costUsd: result.costUsd.toFixed(4),
       via: 'sdk',
       cacheRead: result.usage?.cacheReadTokens,
+      startedAt: new Date(analysis0).toISOString(),
+      totalMs: doneAt - analysis0,
+      ...phases,
+      sessionMs: doneAt - s0,
+      tokenWaitMs: result.timing?.waitMs,
+      runMs: result.timing?.resultMs,
+      ...(runner ? {
+        runnerStatus: runner.status,
+        runnerStartedAt: runner.startedAt,
+        runnerFinishedAt: runner.finishedAt,
+        afterRunnerMs: Number.isFinite(runnerEnd) ? doneAt - runnerEnd : undefined,
+      } : {}),
       textPreview: result.text?.substring(0, 600),
     });
 

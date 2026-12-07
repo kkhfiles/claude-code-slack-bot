@@ -1255,6 +1255,28 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   }
 }
 
+// ── S10 데일리 러너 끝 시각 — 분석 완료 로그 재료(12/08) ─────────────────
+{
+  const W = path.join(TMP, 'runner-span');
+  const runs = path.join(W, 'reports', 'pipeline-runs');
+  fs.mkdirSync(runs, { recursive: true });
+  const daily = { argv: ['-m', 'mycelium.batch.daily_pipeline_run', '--cycle', 'midnight', '--detach'] };
+  eq('데일리 러너가 아니면 null', S.dailyRunnerSpan({ argv: ['-m', 'batch.kg_regression_weekly', '--detach'] }, W, '2026-12-08'), null);
+  eq('러너 없는 종류(undefined)는 null', S.dailyRunnerSpan(undefined, W, '2026-12-08'), null);
+  eq('결과 파일이 없으면 null', S.dailyRunnerSpan(daily, W, '2026-12-08'), null);
+  fs.writeFileSync(path.join(runs, '2026-12-08-midnight.json'),
+    JSON.stringify({ status: 'complete', started_at: '2026-12-07T22:00:01', finished_at: '2026-12-07T23:15:23' }), 'utf-8');
+  eq('현지 시각을 ISO(UTC) 로 — 상태 · 시작 · 끝', S.dailyRunnerSpan(daily, W, '2026-12-08'), {
+    status: 'complete',
+    startedAt: new Date('2026-12-07T22:00:01').toISOString(),
+    finishedAt: new Date('2026-12-07T23:15:23').toISOString(),
+  });
+  fs.writeFileSync(path.join(runs, '2026-12-09-noon.json'), JSON.stringify({ status: 'running', started_at: '2026-12-09T12:00:00', finished_at: null }), 'utf-8');
+  eq('진행 중이면 끝 시각 없음', S.dailyRunnerSpan({ argv: ['-m', 'mycelium.batch.daily_pipeline_run', '--cycle', 'noon'] }, W, '2026-12-09').finishedAt, undefined);
+  fs.writeFileSync(path.join(runs, '2026-12-10-midnight.json'), '{깨짐', 'utf-8');
+  eq('깨진 파일은 null(안 던짐)', S.dailyRunnerSpan(daily, W, '2026-12-10'), null);
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 
 if (fails.length) {

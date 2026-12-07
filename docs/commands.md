@@ -26,6 +26,9 @@
   - **터미널 보호**: 터미널이 같은 계정으로 로그인해 있으면 선제적 갱신 건너뜀 (OAuth rotation이 터미널 인메모리 refresh token 무효화 방지), 토큰 실제 만료 시에만 갱신
   - **예약 세션의 토큰 대기** (2026-10-22): 세션 상한(`maxDurationMs`) 안에 토큰이 끝나면 갱신된 토큰을 받을 때까지 기다렸다 띄움 (최대 만료 + 10분, 그 뒤에는 그대로 띄움, `src/token-wait.ts`, 검사 `npm run check:tokenwait`)
     - 까닭: 토큰은 8시간마다 바뀌고 세션은 띄울 때 받은 토큰을 쥐고 돎. 10/19~10/21 밤 22:00 분석이 22:07~22:16 의 갱신에 걸려 「OAuth token revoked」로 끊김
+    - 대기 기록 (2026-12-08): WARN(error 로그)과 함께 out 로그에 INFO 「세션 띄우기 전 대기 시작」·「세션 띄우기 전 대기 끝」(`waitMs`). `Assistant session started` 에 `prepMs`·`tokenWaitMs` 표시
+    - 대기 시간: 터미널 계정이면 봇이 미리 갱신하지 않으므로 실제 만료까지 기다리는 경우가 있음. 12/03 데이터 동기화 108분, 12/07 mycelium-issues 42분
+    - 분석 그룹 로그: 「분석 그룹 시작」, 「분석 종류 시작」(`sincePrevMs`), 「분석 세션 앞 단계 끝」(`prelaunchMs`·`promptMs`), 「분석 종류 끝」(`ms`·`saveMs`), 「분석 그룹 끝」. `Analysis session completed` 에 `startedAt`·`totalMs`·`tokenWaitMs`·`runMs`, 데일리 러너면 `runnerFinishedAt`·`afterRunnerMs`
   - **걷은 명령** (2026-10-14 사용자 결정) — 한도 소진은 엔진 폴백과 보류 재실행이 대신함
     - `-account`: 계정 전환
     - `-apikey`, `-limit`: API 키 전환과 사용 한도

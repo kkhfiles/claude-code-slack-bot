@@ -4321,18 +4321,29 @@ export class SlackHandler {
     // **API 크레딧 세션(예약 일 마지막 칸)은 구독 토큰을 안 쓴다** — 기다리지도 넣지도 않는다. 구독이 죽은 날이 이 칸의
     // 쓰임이라, 토큰 대기나 `getAccessToken()` 실패에 막히면 안 된다(12/07 독립 검토). 키는 sdk-handler 가 장부로 넣음
     const apiBilling = opts.billing === 'api';
+    // **띄우기 전 대기를 out 로그에 남긴다**(12/08) — 아래 WARN 은 error 로그로만 가서, 분석 그룹이 42분 · 108분
+    // 빈 채로 멈춘 까닭(토큰 대기)이 out 로그로는 안 보였다. 어느 예약 일인지는 환경의 모드 · 회차로 가른다.
+    const who = { mode: opts.env?.ASSISTANT_MODE, runId: opts.env?.REPORT_RUN };
+    const prep0 = Date.now();
+    let tokenWait0 = 0;
     // **토큰이 이 세션보다 먼저 끝나면 갱신을 기다렸다 띄운다**(2026-10-22) — 쥐고 띄운 토큰이 도중에 폐기되면
     // 쓰기 도구가 돈 뒤 「OAuth token revoked」로 넘어진다(22:00 분석이 사흘 내리). 상세는 `token-wait.ts`.
     if (!apiBilling) this.accountManager.syncFromCredentialsFile();
     const waited = apiBilling ? 'fresh' : await waitForFreshToken(opts.maxDurationMs, {
       expiresAt: () => this.accountManager.tokenExpiresAt?.() ?? null,
       refresh: async () => { this.accountManager.syncFromCredentialsFile(); await this.accountManager.getAccessToken(); },
-      onWait: (ms) => this.logger.warn('토큰이 세션 상한 안에 끝나 갱신을 기다립니다',
-        { expiresInMin: Math.round(ms / 60_000), maxMin: Math.round((opts.maxDurationMs ?? 0) / 60_000) }),
+      onWait: (ms) => {
+        tokenWait0 = Date.now();
+        const span = { expiresInMin: Math.round(ms / 60_000), maxMin: Math.round((opts.maxDurationMs ?? 0) / 60_000) };
+        this.logger.warn('토큰이 세션 상한 안에 끝나 갱신을 기다립니다', span);
+        this.logger.info('세션 띄우기 전 대기 시작', { reason: '토큰 만료가 세션 상한 안 — 갱신 대기', ...who, ...span });
+      },
     });
+    const tokenWaitMs = tokenWait0 ? Date.now() - tokenWait0 : 0;
     if (waited === 'refreshed' || waited === 'gave-up') {
       this.logger.warn(waited === 'refreshed' ? '토큰 갱신을 기다렸다 띄웁니다' : '기다려도 토큰이 안 바뀌어 그대로 띄웁니다',
         { maxMin: Math.round((opts.maxDurationMs ?? 0) / 60_000) });
+      this.logger.info('세션 띄우기 전 대기 끝', { reason: '토큰 갱신 대기', result: waited, waitMs: tokenWaitMs, ...who });
     }
     // OAuth token injection — handleMessage pattern (line 494-506)
     let oauthToken: string | null | undefined = null;
@@ -4364,12 +4375,16 @@ export class SlackHandler {
     // **구간을 잰다** (2026-10-01) — 띄우기 시작부터 뜸(init) · 첫 글자 · 끝. 합계만 남으면
     // 느린 곳이 띄우기인지 써 내려가기인지 운영에서 가를 수 없다. 원장에 그대로 옮긴다.
     const t0 = Date.now();
-    const timing: { initMs?: number; firstMs?: number; resultMs?: number } = {};
+    // `waitMs` 는 띄우기 전 토큰 대기 — 원장(`recordCost`)에는 안 옮기고 부르는 쪽 로그에만 쓴다.
+    const timing: { initMs?: number; firstMs?: number; resultMs?: number; waitMs?: number } = { waitMs: tokenWaitMs };
     // 예약 일 마지막 칸(크레딧)은 `billing: 'api'` — 키를 넣고 엔진 상태는 `claude-api` 에 적힌다(sdk-handler)
     const sdkOpts = { ...commonOpts, effort: opts.effort, ...(opts.billing ? { billing: opts.billing } : {}) };
     const proc = this.sdkHandler.runQuery(prompt, sdkOpts);
 
-    this.logger.info('Assistant session started', { via: 'sdk' });
+    // `prepMs` 는 부른 때부터 띄울 때까지(토큰 대기 · 토큰 받아 오기 포함)
+    this.logger.info('Assistant session started', {
+      via: 'sdk', ...who, prepMs: t0 - prep0, tokenWait: waited, tokenWaitMs,
+    });
 
     // Session timeout — kill process if it exceeds maxDurationMs
     let killTimer: ReturnType<typeof setTimeout> | null = null;
