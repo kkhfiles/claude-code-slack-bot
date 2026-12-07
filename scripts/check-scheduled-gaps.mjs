@@ -21,6 +21,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+// 크레딧 장부는 없는 파이썬으로 — 진짜 장부가 키를 주면(물길 workdays) Claude 막힘 문이 열려 시험이 그날 예산에 따라 갈린다(12/07)
+process.env.CREDIT_ROUTE_PYTHON = 'python-없는-이름-2026';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'sched-gaps-'));
 const MARK = path.join(TMP, 'briefing-delivered.json');
@@ -427,6 +429,33 @@ const clearMark = () => fs.rmSync(MARK, { force: true });
   held.creditOpen = () => true;
   eq('크레딧이 남으면 재시도가 돈다', await held.retryHeld(), false);
   fs.rmSync(stops, { force: true });
+  fs.rmSync(ENGINE, { force: true });
+}
+
+// ── ⑧ Claude 구독이 막혀도 이 길이 크레딧 키로 뜨면 1차를 띄운다(2026-12-07) ───────────────────────────────
+{
+  const cr = require('../dist/credit-route.js');
+  const realRun = cr.runner.run;
+  const give = (key) => { cr.runner.run = (args) => (args[0] === 'pick' ? (key ? JSON.stringify({ name: key, key_file: 'K-' + key }) : 'null') : ''); cr.forget(); };
+  fs.rmSync(ENGINE, { force: true });
+  engineState.recordBlocked('claude', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  const seen = [];
+  const s = new AssistantScheduler(async () => {}, async (prompt, opts) => {
+    seen.push(opts.billing ?? 'route');
+    return { text: '크레딧 키로 뜬 답', costUsd: 0.2, sessionId: 'c-1', subtype: 'success', isError: false, toolCalls: 1, writeToolCalls: 0 };
+  }, CFG_MIDNIGHT, undefined, { reportLog: async () => ({ error: '시험' }) });
+  s.creditOpen = () => false;
+  const OPTS = { workingDirectory: TMP, allowedTools: ['Read'], maxBudgetUsd: 10 };
+  give('max');
+  let r = await s.spawnOrFallback('시험', '물음', OPTS);
+  eq('막혀도 크레딧 키가 있으면 1차를 띄움', [r.text, r.servedBy, seen], ['크레딧 키로 뜬 답', 'claude', ['route']]);
+  seen.length = 0;
+  give(null);
+  r = await s.spawnOrFallback('시험', '물음', OPTS);
+  eq('크레딧 키가 없으면 예전처럼 1차를 안 띄움', [seen.length, r.isError], [0, true]);
+  cr.runner.run = realRun;
+  cr.forget();
   fs.rmSync(ENGINE, { force: true });
 }
 

@@ -19,6 +19,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
+// 크레딧 장부는 없는 파이썬으로 — 진짜 장부가 키를 주면(물길 workdays) Claude 막힘 문이 열려 시험이 그날 예산에 따라 갈린다(12/07)
+process.env.CREDIT_ROUTE_PYTHON = 'python-없는-이름-2026';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cal-base-'));
 // 사다리(codex · agy)가 못 하게 — 없는 파이썬이면 빈손으로 물러난다.
 process.env.LADDER_PYTHON = 'python-없는-이름-2026';

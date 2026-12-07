@@ -22,6 +22,7 @@ import { errorCollector } from './error-collector';
 import type { SpawnOpts, SessionResult } from './assistant-scheduler';
 import { isRateLimitText, isSessionRateLimited, isSubscriptionOffText } from './rate-limit-utils';
 import { claudeSubscriptionStop } from './dm-fallback';
+import { routeCreditOpen } from './credit-route';
 import { ladderText } from './model-ladder';
 import { agyRungsOn, agyText } from './agy-turn';
 import { engineState } from './engine-state';
@@ -716,12 +717,14 @@ export class CalendarPoller {
     // 전에는 이 판단만 자체 「다음 정시」 멈춤을 들고 있어 엔진 상태를 안 봤다. 10/19 08:00 · 09:55 에 이미 막힌
     // Claude 를 불러 한도 글을 받고서야 멈췄고, 정시가 되면 또 불렀다. 풀리는 시각도 엔진 상태가 서버 값으로 안다.
     // 막혀 있어도 판단은 한다 — 예전에는 여기서 [] 로 끝나 그 시간의 일정 변경 알림이 사라졌다(2026-09-23).
-    if (engineState.isBlocked('claude')) {
+    // 크레딧 키로 뜨는 동안은 구독 막힘과 무관해 Claude 로 판단한다(2026-12-07 — 크레딧을 업무일 예산으로 매일 씀)
+    const funded = routeCreditOpen();
+    if (engineState.isBlocked('claude') && !funded) {
       this.logger.debug('회의 알림 판단 — Claude 가 막혀 있어(엔진 상태) 사다리로 판단');
       return this.judgeByLadder(prompt, diff, config.reminders.beforeMinutes, 'Claude 막힘(엔진 상태)');
     }
     // 구독 멈춤(사람이 적었거나 구독 접근 막힘 글로 봇이 적은 것 · 2026-12-04)도 Claude 를 안 띄운다
-    if (claudeSubscriptionStop()) {
+    if (claudeSubscriptionStop() && !funded) {
       this.logger.debug('회의 알림 판단 — Claude 구독이 멈춰 있어 사다리로 판단');
       return this.judgeByLadder(prompt, diff, config.reminders.beforeMinutes, 'Claude 구독 멈춤');
     }

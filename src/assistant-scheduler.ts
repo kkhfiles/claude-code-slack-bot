@@ -33,7 +33,7 @@ import { engineState } from './engine-state';
 import { codexQuota } from './codex-quota';
 import { every, noteConfig, once, type RunFailure, type Task } from './recurring';
 import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
-import { currentPick } from './credit-route';
+import { currentPick, routeCreditOpen } from './credit-route';
 import { thrownClaudeBlock } from './engine-tap';
 import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
 import { buildImproveBlocks, improveEnabled, improvePreviewText,
@@ -3317,8 +3317,8 @@ export class AssistantScheduler {
     let why = '';
     const subscriptionStop = claudeSubscriptionStop();
     // **Claude 가 막혔다고 엔진 상태가 말하면 1차를 안 띄운다**(2026-10-19) — 띄워도 한도 글만 받고 끝난다.
-    // 곧장 아래 codex 칸으로 간다(예약 세션의 `spawnOrFallback` 과 같은 규칙).
-    if (subscriptionStop || engineState.isBlocked('claude')) {
+    // 곧장 아래 codex 칸으로 간다(예약 세션의 `spawnOrFallback` 과 같은 규칙). 크레딧 키로 뜨면 막힘과 무관해 띄운다(12/07)
+    if ((subscriptionStop || engineState.isBlocked('claude')) && !routeCreditOpen()) {
       why = subscriptionStop ? 'claude-subscription-stopped' : 'claude-blocked';
       this.logger.warn(`좁은 길 — Claude 가 막혀 있어(${why}) 1차를 안 띄우고 codex 로 갑니다`);
     } else {
@@ -3426,7 +3426,8 @@ export class AssistantScheduler {
     let result: SessionResult | null = null;
     let why = '';
     const subscriptionStop = claudeSubscriptionStop();
-    if (subscriptionStop || engineState.isBlocked('claude')) {
+    // 이 세션이 크레딧 키로 뜨면(물길이 오늘 예산 안) 구독 막힘과 무관하니 1차를 띄운다(2026-12-07)
+    if ((subscriptionStop || engineState.isBlocked('claude')) && !routeCreditOpen()) {
       why = subscriptionStop ? 'claude-subscription-stopped' : 'claude-blocked';
       this.logger.warn(`${label} — Claude 가 막혀 있어 1차를 안 띄웁니다(${why})`);
       result = {

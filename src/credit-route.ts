@@ -114,6 +114,15 @@ export function currentPick(flag: Flag): CreditPick | null {
 }
 
 /**
+ * 보통 길(`billing` 을 안 정한 세션)이 지금 크레딧 키로 뜨나 — 그렇다면 그 세션은 Claude 구독 한도나 구독 멈춤과 무관하게 돈다.
+ * Claude 가 막혔다고 1차를 안 띄우는 문(예약 일, 좁은 길, 회의 알림 판단)이 이것을 함께 본다(2026-12-07 — 크레딧을 업무일
+ * 예산으로 매일 쓰게 되어, 구독이 막힌 날 예산이 남아도 GPT 로 넘기던 것). 못 물으면 거짓(구독으로 뜨는 것으로 봄).
+ */
+export function routeCreditOpen(): boolean {
+  try { return !!currentPick('route'); } catch { return false; }
+}
+
+/**
  * 세션 환경 — 장부가 키를 주면 그 키(구독 토큰을 뺌), 아니면 구독(API 키를 뺌). **세션 환경을 정하는 곳은 여기 하나다.**
  *
  * - 크레딧을 명시한 길(`'api'`)에 쓸 키가 없거나 키 파일을 못 읽으면 던진다(`ApiKeyFileError` · 그 칸이 다음 칸으로 넘긴다)
