@@ -83,9 +83,12 @@ const T = Date.UTC(2026, 9, 21, 13, 0, 0); // 10/21(화) 22:00 KST — 분석이
   const at = src.indexOf('private async runAssistantSession(');
   const body = src.slice(at, src.indexOf('\n  }\n', at));
   const wait = body.indexOf('waitForFreshToken(opts.maxDurationMs');
-  const take = body.indexOf('this.accountManager.getAccessToken();\n    const env');
+  const take = body.indexOf('oauthToken = await this.accountManager.getAccessToken();');
   ok('예약 세션이 세션 상한으로 토큰 대기를 부른다', wait > 0);
   ok('토큰 대기가 토큰을 고르기 전에 온다', wait > 0 && take > wait);
+  // API 크레딧 세션(예약 일 마지막 칸, 12/07)은 구독 토큰을 안 쓴다 — 기다리지도 넣지도 않는다
+  ok('API 과금 세션은 토큰을 안 기다린다', /const waited = apiBilling \? 'fresh' : await waitForFreshToken\(/.test(body));
+  ok('API 과금 세션은 토큰을 안 넣는다', /if \(!apiBilling\) \{\n\s+this\.accountManager\.syncFromCredentialsFile\(\);\n\s+oauthToken = await/.test(body));
 }
 
 if (fails.length) {

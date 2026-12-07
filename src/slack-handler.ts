@@ -4318,10 +4318,13 @@ export class SlackHandler {
   }
 
   private async runAssistantSession(prompt: string, opts: SpawnOpts): Promise<SessionResult> {
+    // **API 크레딧 세션(예약 일 마지막 칸)은 구독 토큰을 안 쓴다** — 기다리지도 넣지도 않는다. 구독이 죽은 날이 이 칸의
+    // 쓰임이라, 토큰 대기나 `getAccessToken()` 실패에 막히면 안 된다(12/07 독립 검토). 키는 sdk-handler 가 장부로 넣음
+    const apiBilling = opts.billing === 'api';
     // **토큰이 이 세션보다 먼저 끝나면 갱신을 기다렸다 띄운다**(2026-10-22) — 쥐고 띄운 토큰이 도중에 폐기되면
     // 쓰기 도구가 돈 뒤 「OAuth token revoked」로 넘어진다(22:00 분석이 사흘 내리). 상세는 `token-wait.ts`.
-    this.accountManager.syncFromCredentialsFile();
-    const waited = await waitForFreshToken(opts.maxDurationMs, {
+    if (!apiBilling) this.accountManager.syncFromCredentialsFile();
+    const waited = apiBilling ? 'fresh' : await waitForFreshToken(opts.maxDurationMs, {
       expiresAt: () => this.accountManager.tokenExpiresAt?.() ?? null,
       refresh: async () => { this.accountManager.syncFromCredentialsFile(); await this.accountManager.getAccessToken(); },
       onWait: (ms) => this.logger.warn('토큰이 세션 상한 안에 끝나 갱신을 기다립니다',
@@ -4332,8 +4335,11 @@ export class SlackHandler {
         { maxMin: Math.round((opts.maxDurationMs ?? 0) / 60_000) });
     }
     // OAuth token injection — handleMessage pattern (line 494-506)
-    this.accountManager.syncFromCredentialsFile();
-    const oauthToken = await this.accountManager.getAccessToken();
+    let oauthToken: string | null | undefined = null;
+    if (!apiBilling) {
+      this.accountManager.syncFromCredentialsFile();
+      oauthToken = await this.accountManager.getAccessToken();
+    }
     const env: Record<string, string> = { ...(opts.env || {}) };
     if (oauthToken) env.CLAUDE_CODE_OAUTH_TOKEN = oauthToken;
 

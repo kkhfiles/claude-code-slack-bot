@@ -433,6 +433,12 @@ export const TRIGGER_GROUP = '@group';
 /** 회차의 시작 방식. `retry` 는 원래 회차를 못 연 채 재시도 큐에서 처음 돌 때만 쓴다. */
 export type RunTrigger = 'scheduled' | 'retry' | 'manual';
 
+/**
+ * 예약 일 마지막 칸(크레딧)을 쓰는 1차 실패 갈래 — 한도·과부하·구독 멈춤·띄우기 전에 터짐(구독 만료·인증)뿐. 입력 문제·시간 초과·
+ * 빈 답 같은 실패에는 안 쓴다(파이썬 공통 입구와 같은 규칙 · 12/07 독립 검토).
+ */
+export const CREDIT_WHY: ReadonlySet<string> = new Set(['rate-limited', 'claude-blocked', 'claude-subscription-stopped', 'threw']);
+
 /** 예약 일 마지막 칸(Claude API 크레딧) 한 회차 상한 — 분석 한 종이 Sonnet 으로 도는 값 안팎(12/07). 1차가 더 낮으면 그 값. */
 export const SCHEDULED_CREDIT_BUDGET_USD = 3;
 
@@ -451,7 +457,10 @@ export function formatBriefingPrechecks(rows: readonly BriefingPrecheck[]): stri
   const parts = ['## 미리 돌린 점검 결과', '봇이 이 브리핑 직전에 돌렸습니다. 아래 단계의 명령은 다시 실행하지 말고 이 출력으로 판단하세요.'];
   for (const r of rows) {
     const status = r.code === 0 ? '끝남(rc 0)' : r.code === null ? '못 끝냄' : `rc ${r.code}`;
-    parts.push(`### ${r.step} — python -X utf8 ${r.cmd} · ${status}`, '```', (r.out || '(출력 없음)').slice(0, 4000), '```');
+    // 출력 안의 ``` 는 절을 깨므로 바꾸고, 길면 앞뒤를 남긴다(판정 줄이 끝에 올 수 있음)
+    const body = (r.out || '(출력 없음)').replace(/```/g, "'''");
+    const clipped = body.length > 4000 ? `${body.slice(0, 2000)}\n…(가운데 줄임)…\n${body.slice(-2000)}` : body;
+    parts.push(`### ${r.step} — python -X utf8 ${r.cmd} · ${status}`, '```', clipped, '```');
   }
   return parts.join('\n');
 }
@@ -820,6 +829,8 @@ export interface SessionResult {
   toolCalls?: number;
   /** 그중 쓰기를 할 수 있는 도구(`isWriteTool`) — 못 세면 없음. 폴백이 「읽기만 돌았나」를 가른다. */
   writeToolCalls?: number;
+  /** 예약 일 마지막 칸(Claude API 크레딧)이 받았으면 `claude-api` — `servedBy` 는 그대로 `claude`(같은 Claude 세션 꼴, 비용은 실제 달러) */
+  fellBackTo?: 'claude-api';
   /** `rate_limit_event.status === 'rejected'` — **실제로 막혔다는 구조화 신호**.
    *  이 값이 없던 동안 스케줄러는 모델이 쓴 본문을 정규식으로 훑어 리미트를
    *  추정했고, 2026-05~08 사이 13번을 오탐했다(전부 `subtype: success`, 보고서도
@@ -3491,6 +3502,14 @@ export class AssistantScheduler {
       return { text, costUsd: 0, sessionId: '', subtype: 'success', isError: false, toolCalls: 0, servedBy: by,
                timing: { resultMs: Date.now() - fb0 } };
     };
+    /** 크레딧 칸이 받은 결과 — 그 세션의 비용 · 도구 수를 그대로(쓰기 수를 버리면 재시도가 두 번 쓴다 · 12/07 독립 검토). */
+    const credited = (r: SessionResult): SessionResult => {
+      const how = 'Claude API 크레딧(Sonnet)';
+      recordEvent('session-fallback', { label, why, ok: true, via: how });
+      this.logger.warn(`${label} 구독 칸이 다 못 해서(${why}) ${how} 로 처리했습니다`);
+      errorCollector.add('폴백', `${label} — Claude ${why} → ${how} 가 받음`);
+      return { ...r, sessionId: '', servedBy: 'claude', fellBackTo: 'claude-api', timing: { resultMs: Date.now() - fb0 } };
+    };
     if (toolFree) {
       // **도구 없는 회차는 사다리로**(읽기 전용 codex → agy) — 글만 주고받는 일이다. codex 세션으로
       // 넘기면 작업 폴더 쓰기 권한까지 붙어 1차보다 권한이 넓어진다(2026-09-23 점검).
@@ -3511,9 +3530,10 @@ export class AssistantScheduler {
         const a = await this.agyScheduled(agyKind, label, prompt, opts);
         if (a) return done(a.text, 'agy', a.via);
       }
-      if (!said) {
+      if (!said && CREDIT_WHY.has(why)) {
         const c = await this.creditScheduled(label, prompt, opts);
-        if (c) return done(c, 'claude', 'Claude API 크레딧(Sonnet)');
+        if (c?.ok) return credited(c.result);
+        if (c?.result.writeToolCalls) return c.result;
       }
     } else {
       // **codex 가 막혔으면 안 부른다** — 한도 조회(5분에 한 번 · 못 읽으면 모름)를 엔진 상태에 옮긴 뒤
@@ -3528,9 +3548,10 @@ export class AssistantScheduler {
           const a = await this.agyScheduled(agyKind, label, prompt, opts);
           if (a) return done(a.text, 'agy', a.via);
         }
-        if (!off) {
+        if (!off && CREDIT_WHY.has(why)) {
           const c = await this.creditScheduled(label, prompt, opts);
-          if (c) return done(c, 'claude', 'Claude API 크레딧(Sonnet)');
+          if (c?.ok) return credited(c.result);
+          if (c?.result.writeToolCalls) return c.result;
         }
         recordEvent('session-fallback', { label, why, skipped });
         if (!off) errorCollector.add('폴백', `${label} — Claude ${why} · codex 도 한도라 폴백 안 함`);
@@ -3569,9 +3590,10 @@ export class AssistantScheduler {
         if (a) return done(a.text, 'agy', a.via);
       }
       // codex 가 쓰기를 돌린 뒤 끊겼으면 크레딧으로 다시 돌리지 않는다 — 그 쓰기가 두 번 된다(제 재시도가 받음)
-      if (!said && !turn.writeRan) {
+      if (!said && !turn.writeRan && CREDIT_WHY.has(why) && turn.kind === 'usage') {
         const c = await this.creditScheduled(label, prompt, opts);
-        if (c) return done(c, 'claude', 'Claude API 크레딧(Sonnet)');
+        if (c?.ok) return credited(c.result);
+        if (c?.result.writeToolCalls) return c.result;
       }
       if (!said) {
         recordEvent('session-fallback', { label, why, ok: false, via, codex: turn.kind,
@@ -3597,23 +3619,28 @@ export class AssistantScheduler {
    * 정지중순서(구독 먼저)를 지켜 맨 끝. 키는 크레딧 명시로 물어(`pick --credits true`) 만료 임박과 무관하게 쓴다. 이어받기는 버리고
    * 새 세션(앞 대화는 구독 Claude 쪽에만 있음). 키가 없거나 `claude-api` 가 막혔거나 못 하면 `null`(부르는 쪽이 예전처럼 처리).
    */
-  private async creditScheduled(label: string, prompt: string, opts: SpawnOpts): Promise<string | null> {
-    if (process.env.SESSION_FALLBACK === 'off' || engineState.isBlocked('claude-api')) return null;
-    let pick = null;
-    try { pick = currentPick('forced'); } catch { pick = null; }
-    if (!pick) return null;
+  private async creditScheduled(label: string, prompt: string,
+                                opts: SpawnOpts): Promise<{ ok: boolean; result: SessionResult } | null> {
+    if (!this.creditOpen()) return null;
     try {
       const r = await this.spawnSession(prompt, {
         ...opts, resumeSessionId: undefined, model: 'sonnet', billing: 'api',
         maxBudgetUsd: Math.min(opts.maxBudgetUsd ?? SCHEDULED_CREDIT_BUDGET_USD, SCHEDULED_CREDIT_BUDGET_USD),
       });
-      const text = (r.text || '').trim();
-      if (!r.isError && text) return text;
-      this.logger.warn(`${label} 마지막 칸(Claude API 크레딧)도 못 했습니다 — ${r.subtype || '빈 답'}`);
+      if (!r.isError && (r.text || '').trim()) return { ok: true, result: r };
+      this.logger.warn(`${label} 마지막 칸(Claude API 크레딧)도 못 했습니다 — ${r.subtype || '빈 답'}`
+        + (r.writeToolCalls ? ` · 쓰기 ${r.writeToolCalls}번 뒤라 그 결과를 그대로 넘김(다시 안 돌림)` : ''));
+      return { ok: false, result: r };
     } catch (err) {
       this.logger.warn(`${label} 마지막 칸(Claude API 크레딧)이 터졌습니다`, err);
     }
     return null;
+  }
+
+  /** 예약 일 마지막 칸(크레딧)을 쓸 수 있나 — 끄는 문, `claude-api` 막힘, 쓸 키(크레딧 명시로 물음)를 본다. */
+  private creditOpen(): boolean {
+    if (process.env.SESSION_FALLBACK === 'off' || engineState.isBlocked('claude-api')) return false;
+    try { return !!currentPick('forced'); } catch { return false; }
   }
 
   /**
@@ -3781,9 +3808,8 @@ export class AssistantScheduler {
         finish(null, `(실행 못 함: ${err?.message ?? err})`);
       }
     });
-    const out: BriefingPrecheck[] = [];
-    for (const [step, argv] of BRIEFING_PRECHECKS) out.push(await run(step, argv));
-    return out;
+    // 서로 무관한 읽기 점검이라 함께 돌린다 — 최악 4분이던 것이 1분(12/07 독립 검토)
+    return Promise.all(BRIEFING_PRECHECKS.map(([step, argv]) => run(step, argv)));
   }
 
   /**
@@ -4548,8 +4574,10 @@ export class AssistantScheduler {
    * Claude 주간 회복까지 기다렸다(11/07 58시간). 폴백이 받으면 재시도는 `spawnOrFallback` 의 GPT 칸으로 간다.
    */
   private async retryHeld(): Promise<boolean> {
-    if (!engineState.isBlocked('claude')) return false;
-    return !(await this.analysisFallbackOpen());
+    // 구독 멈춤(결제 실패 · 해지)도 Claude 막힘이다 — `spawnOrFallback` 과 같은 기준(12/07 독립 검토)
+    if (!engineState.isBlocked('claude') && !claudeSubscriptionStop()) return false;
+    // GPT 가 받거나 마지막 칸(크레딧)이 받을 수 있으면 돈다 — 크레딧 칸은 한도 계열 실패에만 쓰므로 여기와 같은 조건
+    return !(await this.analysisFallbackOpen()) && !this.creditOpen();
   }
 
   /** 때가 지난 계획을 차례로 돌린다(겹쳐 돌지 않게). Claude 도 GPT 폴백도 막혀 있으면 아무것도 안 한다. */

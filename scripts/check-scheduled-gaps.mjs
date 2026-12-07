@@ -372,6 +372,64 @@ const clearMark = () => fs.rmSync(MARK, { force: true });
   fs.rmSync(PLANS, { force: true });
 }
 
+// ── ⑦ 예약 일의 마지막 칸 — Claude API 크레딧(2026-12-07) ─────────────────────────────────────────────
+{
+  fs.rmSync(ENGINE, { force: true });
+  const calls = [];
+  const mkc = (claude) => {
+    const s = new AssistantScheduler(async () => {}, async (prompt, opts) => {
+      calls.push(opts.billing ?? 'subscription');
+      if (opts.billing === 'api') return { text: '크레딧 답', costUsd: 0.4, sessionId: 'api-1', subtype: 'success', isError: false, toolCalls: 2, writeToolCalls: 0 };
+      return claude;
+    }, CFG_MIDNIGHT, undefined, { reportLog: async () => ({ error: '시험' }) });
+    s.creditOpen = () => true;
+    return s;
+  };
+  const OPTS = { workingDirectory: TMP, allowedTools: ['Read'], maxBudgetUsd: 10 };
+  // Claude 와 GPT 가 다 막힘 → 크레딧 세션이 받음(새 세션, Sonnet, 상한 $3)
+  engineState.recordBlocked('claude', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  let r = await mkc(null).spawnOrFallback('시험', '물음', OPTS);
+  eq('구독 칸이 다 막힘 — 크레딧 칸이 받음', [r.text, r.fellBackTo, r.costUsd, calls], ['크레딧 답', 'claude-api', 0.4, ['api']]);
+  // 크레딧 키가 없으면 예전처럼 실패
+  calls.length = 0;
+  const noKey = mkc(null);
+  noKey.creditOpen = () => false;
+  r = await noKey.spawnOrFallback('시험', '물음', OPTS);
+  eq('크레딧 키가 없으면 안 부름', [r.isError, calls], [true, []]);
+  // Claude 가 한도가 아닌 오류로 끝남(GPT 막힘) → 크레딧을 안 씀
+  fs.rmSync(ENGINE, { force: true });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  calls.length = 0;
+  r = await mkc({ text: '', costUsd: 0, sessionId: 's', subtype: 'error_during_execution', isError: true, toolCalls: 0, writeToolCalls: 0 })
+    .spawnOrFallback('시험', '물음', OPTS);
+  eq('한도가 아닌 실패에는 크레딧을 안 씀', calls, ['subscription']);
+  // 크레딧 세션이 쓰기 뒤 실패 → 그 결과(쓰기 수)를 그대로 넘김(재시도가 두 번 쓰지 않게)
+  fs.rmSync(ENGINE, { force: true });
+  engineState.recordBlocked('claude', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  const wrote = new AssistantScheduler(async () => {}, async (prompt, opts) => (opts.billing === 'api'
+    ? { text: '', costUsd: 1, sessionId: 'api-2', subtype: 'error_max_budget_usd', isError: true, toolCalls: 3, writeToolCalls: 1 }
+    : null), CFG_MIDNIGHT, undefined, { reportLog: async () => ({ error: '시험' }) });
+  wrote.creditOpen = () => true;
+  r = await wrote.spawnOrFallback('시험', '물음', OPTS);
+  eq('크레딧 세션이 쓰기 뒤 실패 — 쓰기 수를 넘김', [r.isError, r.writeToolCalls], [true, 1]);
+
+  // 재시도 문 — 구독 멈춤만 있어도 막힘으로 보고, 크레딧이 남으면 돈다
+  fs.rmSync(ENGINE, { force: true });
+  engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+  const stops = path.join(process.env.WORK_ASSISTANT_STATE, 'stanley', 'sub-stops.json');
+  fs.mkdirSync(path.dirname(stops), { recursive: true });
+  fs.writeFileSync(stops, JSON.stringify({ claude: { until: Math.floor(Date.now() / 1000) + 3600, why: '시험', at: 1 } }));
+  const held = mkc(null);
+  held.creditOpen = () => false;
+  eq('구독 멈춤 + GPT 막힘 + 크레딧 없음 — 재시도 기다림', await held.retryHeld(), true);
+  held.creditOpen = () => true;
+  eq('크레딧이 남으면 재시도가 돈다', await held.retryHeld(), false);
+  fs.rmSync(stops, { force: true });
+  fs.rmSync(ENGINE, { force: true });
+}
+
 // ── ⑥ 아침 브리핑의 결정론 점검은 봇이 먼저 돌려 붙인다 — 어느 엔진이 쓰든 같은 재료(2026-12-07) ─────────────
 {
   const { BRIEFING_PRECHECKS, formatBriefingPrechecks } = require('../dist/assistant-scheduler.js');
@@ -402,5 +460,5 @@ if (fails.length) {
 } else {
   console.log('통과 — 예약 일의 빈틈 (브리핑 자국은 올린 뒤에만 · 놓친 · 예약 · 수동 브리핑이 한도/오류 글을 안 올림 · '
     + '회복 뒤 브리핑은 업무일 · 브리핑 시각 뒤 · 정오 전만 · 한도 재시도 계획 파일 · 재시작 뒤 다시 걸림 · '
-    + 'Claude 만 막히면 GPT 폴백으로 재시도 · 둘 다 막혀 있으면 기다림 · 재시도가 공통 장치 기록에 남음 · 브리핑 점검 미리 돌림)');
+    + 'Claude 만 막히면 GPT 폴백으로 재시도 · 둘 다 막혀 있으면 기다림 · 재시도가 공통 장치 기록에 남음 · 브리핑 점검 미리 돌림 · 마지막 칸 크레딧)');
 }
