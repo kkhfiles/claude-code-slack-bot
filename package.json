@@ -49,6 +49,7 @@
     "check:limit": "node scripts/check-limit-detection.mjs",
     "check:noaccounts": "node scripts/check-no-accounts.mjs",
     "check:creditroute": "node scripts/check-credit-route.mjs",
+    "check:gptrunner": "node scripts/check-gpt-runner.mjs",
     "prepare": "git config core.hooksPath .githooks",
     "check:quiet": "node scripts/check-quiet-rooms.mjs",
     "check:activity": "node scripts/check-activity-log.mjs",

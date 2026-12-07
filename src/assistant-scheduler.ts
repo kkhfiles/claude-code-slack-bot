@@ -35,6 +35,7 @@ import { every, noteConfig, once, type RunFailure, type Task } from './recurring
 import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
 import { currentPick, routeCreditOpen } from './credit-route';
 import { thrownClaudeBlock } from './engine-tap';
+import { runGptTools, type GptRunnerConfig } from './gpt-runner';
 import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
 import { buildImproveBlocks, improveEnabled, improvePreviewText,
   IMPROVE_DECISIONS, IMPROVE_ID_RE } from './improve-message';
@@ -4749,6 +4750,46 @@ export class AssistantScheduler {
   }
 
   /**
+   * 분석 한 종을 **GPT 크레딧 도구 실행기**로(`gpt-runner.ts`, 2026-12-07 실장님 결정 GPT사용처 「도구실행기까지」). 켜는 문이
+   * 닫혔거나, 대응 모델이 없거나, 실행기가 쓰기 없이 못 했으면 `null` — 부르는 쪽이 원래 길(Claude 세션)로 간다. 모델은 1차
+   * Claude 의 서비스 폴백 대응표 칸(`service_fallback`). 쓰기가 돈 뒤 실패면 실패 결과(다시 안 돌림).
+   */
+  private async gptRunnerAnalysis(
+    type: string, cfg: GptRunnerConfig | undefined, prompt: string,
+    o: { model: string; effort: string; writable: string[]; system: string; env: Record<string, string>;
+         maxDurationMinutes: number; runId?: string },
+  ): Promise<SessionResult | null> {
+    if (!cfg || cfg.enabled !== true) return null;
+    const svc = serviceCodex(o.model, o.effort);
+    if (!svc) {
+      this.logger.warn(`분석 ${type} — GPT 실행기를 켰지만 ${o.model}/${o.effort} 의 대응 모델이 없어 원래 길로`);
+      return null;
+    }
+    const traceDir = path.join(reportLogState(), 'gpt-runner');
+    try { fs.mkdirSync(traceDir, { recursive: true }); } catch { /* 못 만들면 기록만 빠진다 */ }
+    const t0 = Date.now();
+    const r = await runGptTools({
+      label: `analysis-${type}`, prompt, system: o.system,
+      model: svc.effort ? `${svc.alias}-${svc.effort}` : svc.alias,
+      cwd: this.workingDir, read_roots: cfg.readRoots ?? [],
+      write_roots: o.writable.map((p) => path.resolve(this.workingDir, p)),
+      commands: cfg.commands ?? [], env: o.env, max_usd: cfg.maxUsd, timeout_s: o.maxDurationMinutes * 60,
+      trace: path.join(traceDir, `${o.runId ?? `${type}-${t0}`}.trace.jsonl`),
+    }, o.maxDurationMinutes * 60_000 + 120_000);
+    recordEvent('gpt-runner', { type, status: r.status, why: r.why, model: r.model, costUsd: r.cost_usd, turns: r.turns,
+      toolCalls: r.tool_calls, writeToolCalls: r.write_calls ?? null });
+    this.logger.info(`분석 ${type} — GPT 실행기 ${r.status}`, { why: r.why, model: r.model, costUsd: r.cost_usd,
+      turns: r.turns, toolCalls: r.tool_calls, writeToolCalls: r.write_calls });
+    const base = { costUsd: 0, sessionId: '', toolCalls: r.tool_calls, writeToolCalls: r.write_calls,
+      servedBy: 'codex' as Backend, timing: { resultMs: Date.now() - t0 } };
+    if (r.status === 'ok') return { ...base, text: r.text ?? '', subtype: 'success', isError: false };
+    if (r.write_calls === 0) return null;
+    errorCollector.add('GPT 실행기', `analysis-${type} — 쓰기 ${r.write_calls ?? '모름'}번 뒤 ${r.status}(${r.why ?? ''})`
+      + ' · 그 쓰기가 두 번 되지 않게 Claude 로 다시 안 돌림');
+    return { ...base, text: '', subtype: `gpt-runner-${r.status}`, isError: true };
+  }
+
+  /**
    * 분석 한 종 한 번. `ctx` 는 회차 문맥이다 — 예정일과 열린 회차(못 열었으면 `null`).
    * 없으면 오늘 날짜 · 회차 없음으로 돈다(시험 · 옛 호출).
    */
@@ -4823,21 +4864,27 @@ export class AssistantScheduler {
 
     // 산출물 백스톱의 기준선 — **이 시각 이후에 쓰인 파일만** 이 세션의 성과다.
     const startedAtMs = Date.now();
+    const system = `CRITICAL: ${writable.join(', ')} 디렉토리에만 새 파일 생성/수정. 그 외 파일 수정/삭제 금지.\n`
+      + AssistantScheduler.SCHEDULED_SESSION_DIRECTIVE;
+    // 회차를 세션에도 알린다(audit.py 처럼 세션이 부르는 스크립트가 `REPORT_OUT` 을 읽는다).
+    // Codex 폴백도 이 값을 받지만(2026-10-14 `codexTurn`) 정본은 프롬프트 본문의 `{{REPORT_OUT}}` 이다.
+    const env = { ASSISTANT_MODE: 'analysis', CLAUDE_SCHEDULED: '1', ...(ctx.run ? reportRunEnv(ctx.run) : {}) };
 
-    const result = await this.spawnOrFallback('분석',
+    // GPT 크레딧 도구 실행기가 먼저 — 그 종류의 켜는 문이 열렸을 때만. 못 받으면(`null`) 원래 길(2026-12-07)
+    const gpt = resumeSessionId ? null : await this.gptRunnerAnalysis(type, typeConfig?.gptRunner as GptRunnerConfig, prompt, {
+      model: analysisModel, effort: analysisEffort, writable, system, env, maxDurationMinutes, runId: ctx.run?.runId,
+    });
+    const result = gpt ?? await this.spawnOrFallback('분석',
       prompt,
       {
         workingDirectory: this.workingDir,
         model: analysisModel,
         permissionMode: 'default',
         allowedTools,
-        appendSystemPrompt: `CRITICAL: ${writable.join(', ')} 디렉토리에만 새 파일 생성/수정. 그 외 파일 수정/삭제 금지.\n`
-          + AssistantScheduler.SCHEDULED_SESSION_DIRECTIVE,
+        appendSystemPrompt: system,
         additionalDirectories: tmpOpen,
         fallbackScope: { cwd: this.workingDir, writable: [...codexWritableDirs(), ...tmpOpen] },
-        // 회차를 세션에도 알린다(audit.py 처럼 세션이 부르는 스크립트가 `REPORT_OUT` 을 읽는다).
-        // Codex 폴백도 이 값을 받지만(2026-10-14 `codexTurn`) 정본은 프롬프트 본문의 `{{REPORT_OUT}}` 이다.
-        env: { ASSISTANT_MODE: 'analysis', CLAUDE_SCHEDULED: '1', ...(ctx.run ? reportRunEnv(ctx.run) : {}) },
+        env,
         resumeSessionId,
         skipMcp: true,
         maxDurationMs: maxDurationMinutes * 60_000,
