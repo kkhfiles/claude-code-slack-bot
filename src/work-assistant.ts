@@ -958,9 +958,13 @@ export async function mailQuiet(): Promise<{ count: number; threads: number; new
  */
 export async function digestMorning(): Promise<string> {
   try {
-    const { code, stdout } = await runTasks(['morning'], 60_000, 'bin/sena_digest.py');
+    const { code, stdout, stderr } = await runTasks(['morning'], 60_000, 'bin/sena_digest.py');
+    // 실패는 빈 글과 같게 넘기되 로그는 남긴다 — 12/07 이 명령이 12/04 부터 늘 터졌는데(UnboundLocalError) 묶음만 08:06 에 따로
+    // 나가 아무도 몰랐다
+    if (code !== 0) logger.warn('08시 묶음을 못 만들어 브리핑만 보냅니다', { code, out: (stderr || stdout).slice(-300) });
     return code === 0 ? stdout.trim() : '';
-  } catch {
+  } catch (err) {
+    logger.warn('08시 묶음을 못 만들어 브리핑만 보냅니다', { err: String((err as any)?.message ?? err).slice(0, 300) });
     return '';
   }
 }
