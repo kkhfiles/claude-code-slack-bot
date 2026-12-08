@@ -99,6 +99,7 @@ import {
 import {
   GUARD_ACTION, buttonsTail, confirmTail, labelOf, needsConfirm, parsePick, resultTail, runGuard, swapTail,
 } from './mycelium-guard';
+import * as deferCatch from './defer-catch';
 
 /**
  * 슬랙 대화 세션의 사고 깊이. SDK 기본값은 `'high'` 다.
@@ -358,6 +359,11 @@ interface MessageEvent {
   noWeb?: boolean;
   /** 메일 후보 차례(`askFromBoard` 의 `single`) — 캡처는 판정이 다 쌓이면 파이썬이 닫으므로 차례 끝에 안 닫는다(`closesTurnCapture`). */
   mail?: boolean;
+  /**
+   * 약속잡기로 다시 넣은 차례(2026-12-09 · `defer-catch.ts`) — `seq` 는 넣기로 정한 때의 「실장님 말 차례 번호」. 그 뒤 실장님의
+   * 새 말이 왔으면(번호가 바뀜) 시작 전에 버린다. 이 차례의 답은 다시 검사하지 않는다.
+   */
+  deferFollow?: { seq: number };
   files?: Array<{
     id: string;
     name: string;
@@ -391,6 +397,10 @@ export class SlackHandler {
   // Active CLI process tracking (for interrupt/stop)
   private activeProcesses: Map<string, TurnHandle> = new Map();
   private messageRuns?: Map<string, Set<Promise<void>>>;
+  /** 대화마다 실장님이 보낸 말의 차례 번호(약속잡기 · `noteHumanTurn`) — 바뀌었으면 다시 넣을 차례를 버린다. */
+  private deferSeq?: Map<string, number>;
+  /** 마지막으로 건 약속잡기(검사와 다시 넣은 차례까지) — 검사가 기다린다. */
+  private lastDeferCatch?: Promise<void>;
   // GPT 대체 차례가 도는 대화 — 문을 안 기다리는 차례(다시 돌리기)도 끊지 않고 끝나기를 기다린다.
   private fallbackRuns: Map<string, Promise<void>> = new Map();
 
@@ -1301,6 +1311,9 @@ export class SlackHandler {
     if (!event.drawer) say = guardDrawerLeak(say);
     const { user, channel, thread_ts, ts } = event;
     const key = this.cliHandler.getSessionKey(user, channel, turnThreadTs(channel, thread_ts, ts));
+    this.noteHumanTurn(key, event);
+    // 이 차례가 받은 때의 실장님 말 번호 — 차례가 끝나기 전에 새 말이 왔으면 약속잡기를 걸지 않는다
+    const seqAtStart = this.deferSeq?.get(key) ?? 0;
     const runs = this.messageRuns ??= new Map<string, Set<Promise<void>>>();
     if (event.approvalResume) {
       // Keep waiting if new work entered while the earlier turn was winding down.
@@ -1313,12 +1326,67 @@ export class SlackHandler {
     let complete!: () => void;
     const completion = new Promise<void>((resolve) => { complete = resolve; });
     running.add(completion);
+    let follow: Awaited<ReturnType<SlackHandler['runMessage']>>;
     try {
-      await this.runMessage(event, say);
+      follow = await this.runMessage(event, say);
     } finally {
       running.delete(completion);
       if (!running.size) runs.delete(key);
       complete();
+    }
+    // 약속잡기는 이 차례가 대화 목록에서 빠진 뒤에 건다 — 기다리지 않는다(원래 답은 이미 나갔다)
+    if (follow?.deferAnswer) {
+      this.lastDeferCatch = this.deferCatchAfter(key, { user, channel, thread_ts, answer: follow.deferAnswer, seq: seqAtStart });
+    }
+  }
+
+  /**
+   * 약속잡기 — 실장님이 보낸 말(슬랙 DM, 서랍)이 오면 그 대화의 차례 번호를 올린다. 받는 즉시(차례를 띄우기 전에) 올려야
+   * 검사를 기다리는 사이에 온 새 말도 다시 넣을 차례를 이긴다. 봇이 넣은 차례(판, 메일, 다시 돌리기, 약속잡기)는 안 센다.
+   */
+  private noteHumanTurn(key: string, event: MessageEvent): void {
+    if (!event.channel?.startsWith('D') || event.replay || event.deferFollow) return;
+    if ((event as any).pushed && !event.drawer) return;
+    const seq = this.deferSeq ??= new Map<string, number>();
+    seq.set(key, (seq.get(key) ?? 0) + 1);
+  }
+
+  /** 약속잡기로 넣은 차례가 아직 유효한가 — 그사이 실장님의 새 말이 왔으면 거짓. */
+  private deferStillWanted(key: string, event: MessageEvent): boolean {
+    return !event.deferFollow || (this.deferSeq?.get(key) ?? 0) === event.deferFollow.seq;
+  }
+
+  /**
+   * 약속잡기(2026-12-09 · `defer-catch.ts`) — 성공으로 끝난 사람 DM 차례의 답 전문을 파이썬에 넘기고, 미루는 말이 걸리면
+   * 같은 세나 세션에 한 차례를 더 넣는다. 부른 쪽은 기다리지 않는다(`void`) — 원래 답은 이미 나갔고, 검사가 터져도 아무
+   * 일이 없어야 한다. 그사이 실장님의 새 말이 오거나 다른 차례가 돌고 있으면 버린다.
+   */
+  private async deferCatchAfter(key: string,
+                                o: { user: string; channel: string; thread_ts?: string; answer: string; seq: number }): Promise<void> {
+    try {
+      if (!deferCatch.deferCatchOn()) return;
+      const seq = o.seq;
+      const v = await deferCatch.checkDefer(o.answer);
+      if (!v.hit) return;
+      const phrases = deferCatch.clipPhrases(v.phrases);
+      const busy = (this.deferSeq?.get(key) ?? 0) !== seq || this.activeProcesses.has(key) || this.fallbackRuns.has(key)
+        || (this.messageRuns?.get(key)?.size ?? 0) > 0;
+      if (busy) {
+        this.logger.info('약속잡기 걸렸지만 새 차례가 있어 버림', { phrases: phrases.length });
+        recordEvent('defer_catch', { result: 'dropped', why: 'new_turn', phrases });
+        return;
+      }
+      this.logger.info('약속잡기 걸림 — 같은 세션에 다시 넣음', { phrases: phrases.length });
+      recordEvent('defer_catch', { result: 'rerun', phrases });
+      const now = Date.now();
+      const ts = `${Math.floor(now / 1000)}.${String((now % 1000) * 1000 + Math.floor(Math.random() * 1000)).padStart(6, '0')}`;
+      await this.handleMessage(
+        { user: o.user, channel: o.channel, thread_ts: o.thread_ts, ts, text: v.prompt, pushed: true,
+          deferFollow: { seq } } as unknown as MessageEvent,
+        this.pushedSay(o.channel),
+      );
+    } catch (err) {
+      this.logger.warn('약속잡기 넘어짐 — 원래 답은 이미 나감', err);
     }
   }
 
@@ -1721,13 +1789,20 @@ export class SlackHandler {
     // 언제나 실제 메시지 ts 여야 한다.
     const originalMessageTs = thread_ts || ts;
 
+    // 약속잡기로 넣은 차례 — 넣기로 정한 뒤 실장님의 새 말이 왔으면 시작 전에 버린다(새 말이 이긴다)
+    if (!this.deferStillWanted(sessionKey, event)) {
+      this.logger.info('약속잡기 차례를 시작 전에 버림 — 실장님의 새 말이 옴');
+      recordEvent('defer_catch', { result: 'dropped', why: 'new_turn_before_start' });
+      return;
+    }
+
     // --- 「체크인」 한 마디 (DM · 사람이 직접 보낸 것만) ---
     //
     // 세션을 태우면 스킬을 거쳐 같은 출력이 나오지만 18초·$0.5 다. 판단이 하나도
     // 없는 요청이라 그 값을 치를 이유가 없다 — tasks.py 가 0.7 초에 끝낸다.
     // **문구가 딱 이것뿐일 때만** 잡는다. 「체크인 어떻게 하지?」 같은 질문은
     // 세션이 받아야 한다.
-    if (isDM && isWorkAssistantEnabled() &&
+    if (isDM && !event.deferFollow && isWorkAssistantEnabled() &&
       /^(체크인|checkin|check-?in|중간\s*점검)\s*(해줘|해주세요|하자|좀)?[.!]?$/i.test((text || '').trim())) {
       await say({ text: await checkinNow(), thread_ts: replyTs });
       if (event.outcomeSink) event.outcomeSink.outcome = 'ok';   // 처리했다(다시 돌리는 쪽이 닫는다)
@@ -1743,7 +1818,8 @@ export class SlackHandler {
     //
     // 문법 판정은 tasks.py 가 한다 — 문법이 아니면 rc 2 로 나오고 아래 평소
     // 경로로 그대로 흘러간다. **틀려도 잃는 것이 없다.**
-    if (isDM && text?.trim() && isWorkAssistantEnabled()) {
+    // 약속잡기로 넣은 차례는 사람 말이 아니라 짧은 문법을 안 거친다
+    if (isDM && !event.deferFollow && text?.trim() && isWorkAssistantEnabled()) {
       const quick = await quickUpdate(text);
       if (quick.kind === 'ok') {
         await this.app.client.reactions.add({
@@ -1779,9 +1855,10 @@ export class SlackHandler {
     // 문(`holdGate`) · 대체 차례에서 15분까지 기다릴 수 있다 — 그 뒤에 저장하면 그사이 재시작에 말이 사라진다.
     // 다시 돌리는 길이면 **원래 캡처를 쓴다** — 새로 붙이면 큐가 안 줄어든다. 메시지 하나에 캡처 하나.
     // 받은 대화방 · 메시지도 같이 적는다 — 밀린 것을 **받은 자리에서** 다시 돌린다(보류 v2).
+    // 약속잡기로 넣은 차례는 캡처를 안 남긴다 — 사람 말이 아니고, 실패해도 드레인이 나중에 다시 돌릴 일이 아니다
     const capture = event.captureId
       ? { id: event.captureId }
-      : (text?.trim() ? captureToInbox(text, 'slack', thread_ts, { channel, msgTs: ts }) : null);
+      : (text?.trim() && !event.deferFollow ? captureToInbox(text, 'slack', thread_ts, { channel, msgTs: ts }) : null);
     // 세나 일지 시작 줄(`episodes.ts`) — 세나 DM 세션의 차례만, 세션을 띄우기 전에(받은 말을 잃지 않게). 다시 돌리는 차례는
     // 처음 받을 때 이미 남겼으므로 안 남긴다
     const episode = isDM && text?.trim() && !event.replay
@@ -1834,6 +1911,13 @@ export class SlackHandler {
         await new Promise((resolve) => setTimeout(resolve, 100));
         existingProcess = this.activeProcesses.get(sessionKey);
       }
+    }
+    // 약속잡기로 넣은 차례 — 기다리는 사이 실장님의 새 말이 왔거나 다른 차례가 아직 돌면 그 차례를 끊지 않고 이쪽을 버린다
+    if (event.deferFollow && (existingProcess || !this.deferStillWanted(sessionKey, event))) {
+      this.logger.info('약속잡기 차례를 버림 — 새 차례가 먼저', { running: !!existingProcess });
+      recordEvent('defer_catch', { result: 'dropped', why: existingProcess ? 'busy' : 'new_turn_before_start' });
+      if (episode) endEpisode(episode, { steps: [], writeRan: false, engine: 'claude', outcome: 'dropped', answer: '' });
+      return;
     }
     this.originalMessages.set(sessionKey, { channel, ts: originalMessageTs });
     if (existingProcess) {
@@ -2822,6 +2906,18 @@ export class SlackHandler {
         }, 5 * 60 * 1000);
       }
     }
+
+    // 약속잡기(`defer-catch.ts`) — 사람이 친 DM 차례가 Claude 로 끝까지 갔으면 보낸 답 전문을 돌려준다. 검사와 다시 넣기는
+    // `handleMessage` 가 이 차례를 대화 목록에서 뺀 뒤에 건다. 오류, 한도, 보류, 끊음, 대체 엔진, 허락 대기는 안 본다
+    return {
+      deferAnswer: deferCatch.deferAnswer({
+        isDM, pushed: !!(event as any).pushed, drawer: !!event.drawer, replay: !!event.replay,
+        deferFollow: !!event.deferFollow, approvalResume: !!event.approvalResume, planMode: isPlanMode, resumeCmd: !!resumeData,
+        failed: cliError || turnThrew || !!turnBlock || turnStopped || fallbackDone || claudeSkipped || awaitingUser || heldQuiet
+          || limitSeen || !!rateLimitInfo || !!rateLimitMessageText || turnEngine !== 'claude',
+        answers: [...sentAnswers],
+      }),
+    };
   }
 
   // --- Build allowed tools list for CLI ---

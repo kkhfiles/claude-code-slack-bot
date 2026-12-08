@@ -109,6 +109,7 @@
     "check:schedgaps": "node scripts/check-scheduled-gaps.mjs",
     "check:calbase": "node scripts/check-calendar-baseline.mjs",
     "check:dmfallback": "node scripts/check-dm-fallback.mjs",
+    "check:defercatch": "node scripts/check-defer-catch.mjs",
     "check:agy": "node scripts/check-agy-rung.mjs",
     "check:sdkroute": "node scripts/check-sdk-routing.mjs",
     "check:limitsamples": "node scripts/check-limit-samples.mjs",
