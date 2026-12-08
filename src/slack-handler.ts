@@ -1917,6 +1917,15 @@ export class SlackHandler {
     const labelTurn = newTurn();
     // DM 은 마지막 답만 — 도구 호출 앞의 중간 글(속생각)은 버린다(`interim-text.ts`, 사고 ic-20261127-2)
     const replyBuf = new ReplyBuffer();
+    // **마지막 답이 조용히 사라지지 않게** — 답으로 올린 글, 내부 번호 문이 붙잡은 글, 마지막 결과의 답을 들어 두고 스트림이
+    // 닫힌 뒤 맞대 본다. 결과가 둘인 스트림의 두 번째 답을 버퍼가 버려 11/30~12/04 네 번 답이 안 나갔다(`interim-text.ts`).
+    const sentAnswers = new Set<string>();
+    const heldAnswers = new Set<string>();
+    let lastAnswer = '';
+    const sayAnswer = async (t: string, last: boolean) => {
+      sentAnswers.add(t);
+      await say({ text: this.formatMessage(t, last), thread_ts: replyTs });
+    };
     // **`try` 밖에 둔다** — 차례가 터졌을 때 `catch` 에서도 캡처에 표시를 남겨야
     // 한다. 안에 두면 그 자리에서 안 보여, 정작 실패한 차례가 자국을 못 남긴다.
     const captureId = capture?.id ?? '';
@@ -2335,9 +2344,10 @@ export class SlackHandler {
               // `currentMessages` 에는 넣어 둔다 — 아래 결과 글(같은 글)이 다시 올리지 않게
               labelSid = assistantEvent.session_id || labelSid;
               const decision = noteText(labelSid, content, labelWant, text || '', labelTurn);
+              if (decision === 'hold') heldAnswers.add(content);
               // DM 은 바로 안 올리고 쥔다 — 뒤에 도구 호출이 오면 중간 글, 차례가 끝나면 답(`interim-text.ts`)
               if (isDM) replyBuf.text(content, decision === 'hold');
-              else if (decision === 'post') await say({ text: this.formatMessage(content, false), thread_ts: replyTs });
+              else if (decision === 'post') await sayAnswer(content, false);
             }
           }
         } else if (event.type === 'result') {
@@ -2410,26 +2420,27 @@ export class SlackHandler {
           const limited = limitSeen || !!rateLimitMessageText;
           // DM 에서 쥐고 있던 마지막 도구 뒤의 글 — 이것이 답이다. 막힌 뒤의 글은 애초에 안 쥐므로(위) 거절 전의
           // 글만 남는다 — 예전처럼 올린다(check:dmfallback 「거절 전의 Claude 글은 올린다」)
-          for (const t of replyBuf.flush()) await say({ text: this.formatMessage(t, false), thread_ts: replyTs });
-          if (resultEvent.subtype === 'success' && resultEvent.result && !limited) {
-            if (!currentMessages.includes(resultEvent.result)
-              && noteText(resultEvent.session_id || labelSid, resultEvent.result, labelWant, text || '', labelTurn) === 'post') {
-              await say({ text: this.formatMessage(resultEvent.result, true), thread_ts: replyTs });
+          // 결과가 둘 이상인 스트림(하위 에이전트를 뒤에 돌린 차례)도 결과마다 그 사이의 답을 올린다
+          for (const t of replyBuf.flush()) await sayAnswer(t, false);
+          lastAnswer = resultEvent.subtype === 'success' && resultEvent.result && !limited ? (resultEvent.result ?? '') : '';
+          if (lastAnswer && !currentMessages.includes(lastAnswer)) {
+            if (noteText(resultEvent.session_id || labelSid, lastAnswer, labelWant, text || '', labelTurn) === 'post') {
+              await sayAnswer(lastAnswer, true);
               tmark('마지막 글');
-            }
+            } else heldAnswers.add(lastAnswer);
           }
           tmark('결과 처리');
         }
       }
       tmark('스트림 닫힘');
       // 결과 이벤트 없이 끝난 차례도 쥐고 있던 답을 잃지 않는다(결과에서 이미 올렸으면 빈 목록)
-      for (const t of replyBuf.flush()) await say({ text: this.formatMessage(t, false), thread_ts: replyTs });
+      for (const t of replyBuf.flush()) await sayAnswer(t, false);
       // 붙잡았는데 훅이 돌려보내지 못한 글은 그대로 올린다 — 답을 잃는 것보다 번호가 나가는 것이 낫다(`internal-labels.ts`)
       if (labelSid) {
         const leftover = finishTurn(labelTurn);
         if (leftover.length && !limitSeen) {
           this.logger.warn('내부 번호를 못 풀고 그대로 올립니다', { n: leftover.length });
-          for (const t of leftover) await say({ text: this.formatMessage(t, true), thread_ts: replyTs });
+          for (const t of leftover) await sayAnswer(t, true);
         }
       }
 
@@ -2437,6 +2448,18 @@ export class SlackHandler {
       // 그랬다. 남기면 옛 실패 표시가 그대로라 다음 드레인이 끊은 요청을 또 돌린다. 끊은 차례는 다음 칸으로도 안 넘긴다.
       const claudeStopped = this.stoppedTurns?.has(cliProcess) ?? false;
       turnStopped = claudeStopped;
+
+      // **마지막 결과의 답이 어느 길로도 안 나갔으면 지금 올리고 자국을 남긴다** — 위 길 어디가 다시 새도 답이 조용히
+      // 사라지지 않게 하는 그물이다. 내부 번호 문이 붙잡은 글(그 문의 몫)과 사람이 끊은 차례는 뺀다.
+      if (lastAnswer && !claudeStopped && !sentAnswers.has(lastAnswer) && !heldAnswers.has(lastAnswer)) {
+        this.logger.warn('마지막 답이 슬랙에 안 나가 지금 올립니다', { chars: lastAnswer.length, dm: isDM });
+        recordEvent('answer_unsent', { where: isDM ? 'dm' : 'channel', chars: lastAnswer.length });
+        try { await sayAnswer(lastAnswer, true); }
+        catch (e) {
+          this.logger.error('마지막 답을 다시 올리지 못함', e);
+          recordEvent('answer_unsent_failed', { where: isDM ? 'dm' : 'channel', chars: lastAnswer.length });
+        }
+      }
       if (claudeStopped && event.replay && captureId) {
         await dropCapture(captureId, '다시 돌리던 것을 사람이 끊음');
         dropHeldFiles(captureId);

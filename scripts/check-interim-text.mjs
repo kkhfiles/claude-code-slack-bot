@@ -8,7 +8,9 @@
  * 이벤트 순서를 그대로 다시 흘려 본다(증상이 났던 모양 — 글 이벤트와 도구 이벤트가 따로).
  *
  * 보는 것
- * - `ReplyBuffer` — 도구 앞의 글은 버리고 마지막 도구 뒤의 글만, 두 번 불러도 한 번만, 붙잡은 글은 안 올림
+ * - `ReplyBuffer` — 도구 앞의 글은 버리고 마지막 도구 뒤의 글만, 두 번 불러도 한 번만, 붙잡은 글은 안 올림.
+ *   결과가 둘인 스트림(하위 에이전트를 뒤에 돌린 차례)은 두 번째 답도 올림(12/04 07:41 답이 안 나간 사고)
+ * - 그물 — 마지막 결과의 답이 안 나갔으면 스트림이 닫힌 뒤 올리고 `answer_unsent` 를 남김
  * - `forgetHeld` — 내부 번호 문이 붙잡은 중간 글은 차례 끝(`finishTurn`)에 남지 않음
  * - 배선 — DM 글은 받는 자리에서 바로 안 올리고 쥐며, 도구 호출에 버리고, 결과와 스트림 끝에서 올림
  */
@@ -57,6 +59,21 @@ eq('결과와 스트림 끝에서 두 번 올리지 않음', replay([{ text: ANS
 eq('붙잡은 글은 안 올림(내부 번호 문 몫)', replay([{ text: 'TSK-3 넣었어요', held: true }, 'result']), []);
 eq('도구로 끝난 차례 — 올릴 것 없음', replay([{ text: '찾아볼게요' }, 'tool', 'result']), []);
 
+// 결과가 둘인 스트림 — 하위 에이전트를 뒤에 돌려 두고 먼저 답한 차례(12/04 07:41 TSK-94 · pm2 로그 결과 22:40:02 · 22:41:34 UTC).
+// 첫 결과 뒤로 버퍼가 늘 빈 목록을 돌려줘 두 번째 답이 안 나갔다(11/30 두 번, 12/01 17:11 도 같은 모양)
+const STARTED = '조사는 시작했어요. 아직 결과는 없고, 근거를 모으는 중이에요.';
+const FOUND = '실장님 가설은 큰 틀에서 맞아 보여요. 다만 원문 규정은 못 열어 봐서 근거는 2차 자료예요.';
+eq('결과 둘 — 두 답 다 나감', replay([
+  'tool', 'tool', 'tool',
+  { text: STARTED },
+  'result',
+  'tool',
+  { text: FOUND },
+  'result',
+]), [STARTED, FOUND]);
+eq('결과 둘 — 두 번째 결과 뒤 스트림 끝에서 또 안 나감', replay([{ text: STARTED }, 'result', { text: FOUND }, 'result']).length, 2);
+eq('결과 뒤 결과 없이 끝난 글도 나감', replay([{ text: STARTED }, 'result', 'tool', { text: FOUND }]), [STARTED, FOUND]);
+
 {
   const buf = new ReplyBuffer();
   buf.text('중간', true);
@@ -85,11 +102,23 @@ if (fs.existsSync(RULES)) labels.setRulesFileForTest(RULES);
 // 배선 — 핸들러가 DM 글을 받는 즉시 올리던 길이 되살아나지 않게
 const src = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
 ok('배선: DM 글은 쥔다', /if \(isDM\) replyBuf\.text\(content, decision === 'hold'\)/.test(src));
-ok('배선: 채널만 바로 올린다', /else if \(decision === 'post'\) await say\(\{ text: this\.formatMessage\(content, false\)/.test(src));
+ok('배선: 채널만 바로 올린다', /else if \(decision === 'post'\) await sayAnswer\(content, false\);/.test(src));
 ok('배선: 도구 호출에 버린다', /const dropped = replyBuf\.tool\(\);/.test(src));
 ok('배선: 붙잡은 중간 글을 문에서 뺀다', /if \(d\.held\) forgetHeld\(labelTurn, d\.text\)/.test(src));
 ok('배선: 결과와 스트림 끝 두 곳에서 올린다',
-  (src.match(/for \(const t of replyBuf\.flush\(\)\) await say\(/g) ?? []).length === 2);
+  (src.match(/for \(const t of replyBuf\.flush\(\)\) await sayAnswer\(t, false\);/g) ?? []).length === 2);
+// 그물 — 마지막 결과의 답이 어느 길로도 안 나갔으면 스트림이 닫힌 뒤 올리고 자국(answer_unsent)을 남긴다
+{
+  const n = src.indexOf("this.logger.warn('마지막 답이 슬랙에 안 나가 지금 올립니다'");
+  ok('배선: 안 나간 마지막 답을 맞대 보는 그물이 스트림 끝 뒤에 있다',
+    n > src.indexOf("tmark('스트림 닫힘');")
+    && /if \(lastAnswer && !claudeStopped && !sentAnswers\.has\(lastAnswer\) && !heldAnswers\.has\(lastAnswer\)\)/.test(src)
+    && src.indexOf("recordEvent('answer_unsent'", n) > n);
+  ok('배선: 결과마다 마지막 답을 새로 든다(막힌 결과는 비움)',
+    /lastAnswer = resultEvent\.subtype === 'success' && resultEvent\.result && !limited \? \(resultEvent\.result \?\? ''\) : '';/.test(src));
+  ok('배선: 답으로 올리는 길은 sentAnswers 에 적는다', /const sayAnswer = async \(t: string, last: boolean\) => \{\s*sentAnswers\.add\(t\);/.test(src));
+  ok('배선: 붙잡은 글은 그물에서 뺀다', /if \(decision === 'hold'\) heldAnswers\.add\(content\);/.test(src));
+}
 // 터진 차례 — 마지막 답을 쥔 채 결과 전에 끊기면 catch 가 그 답을 올린다(재검토에서 찾음: 이 길이 없으면 답을 잃음)
 {
   const c = src.indexOf("this.logger.error('Error handling message', error);");

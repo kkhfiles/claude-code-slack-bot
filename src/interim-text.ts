@@ -19,7 +19,6 @@ export interface HeldText {
 
 export class ReplyBuffer {
   private pending: HeldText[] = [];
-  private posted = false;
 
   /** 도구 호출이 없는 글 — 마지막 답일지 중간 글일지 아직 모른다 */
   text(text: string, held: boolean): void {
@@ -40,10 +39,15 @@ export class ReplyBuffer {
     return gone;
   }
 
-  /** 차례 끝 — 올릴 글(붙잡히지 않은 것). 두 번 불러도 한 번만 돌려준다 */
+  /**
+   * 결과 이벤트나 스트림 끝 — 올릴 글(붙잡히지 않은 것). 돌려준 글은 비우므로 같은 글을 두 번 돌려주지 않는다.
+   *
+   * ⚠️ **한 스트림에 결과가 여럿 올 수 있다** — 세나가 하위 에이전트를 뒤에 돌려 두고 「조사 시작했어요」로 먼저 답하면
+   * 첫 결과가 오고, 하위 에이전트가 끝나면 같은 스트림에 진짜 답과 두 번째 결과가 온다. 예전에는 첫 flush 뒤로 늘 빈
+   * 목록을 돌려줘(`posted` 표시) 두 번째 답이 슬랙에 안 나갔다 — 11/30 두 번, 12/01 17:11, 12/04 07:41(TSK-94 조사 결과).
+   * 그래서 「이미 올렸나」는 표시가 아니라 비운 목록으로만 가린다.
+   */
   flush(): string[] {
-    if (this.posted) return [];
-    this.posted = true;
     const out = this.pending.filter((p) => !p.held).map((p) => p.text);
     this.pending = [];
     return out;
