@@ -604,6 +604,35 @@ export interface RemindItem {
   alert?: string;
   /** 실장님이 연 세션의 결정 DM(스위치 session_dm, 2026-11-30) — 이 결과 번호들이 닫히면 그 DM 을 고쳐 닫음(`session-dm.ts`) */
   track?: string[];
+  /** 맡기신 일 소식 한 통(`items:` 번호, 스위치 item_notify, 2026-12-08) — 일마다 글과 다음 행동 단추(`senaitem_*`). 파이썬이 그림 */
+  blocks?: unknown[];
+}
+
+/** 일 소식 단추의 사건 번호 — 파이썬 `sena_item_notify.EVENT_RE` 와 같은 모양. 단추 값은 사용자 쪽에서 보이므로 다시 본다 */
+export const ITEM_EVENT_RE = /^ev-[A-Za-z0-9.-]{1,60}-\d{1,5}$/;
+export const ITEM_VERBS = ['pick', 'resume', 'drop', 'ok'] as const;
+
+/**
+ * 맡기신 일 소식의 단추 하나(2026-12-08 실장님 결정 결과알림 「바로」) — 정하실 것은 데스크 단추와 같은 길(`sena_results.answer`),
+ * 막힘은 데스크 멈춘 일 단추와 같은 길(`sena_desk_act.stall`), 끝남은 확인. 값은 사건 번호와 번호뿐이고 파이썬이 장부에서 다시 찾는다.
+ * 못 부르면 `{ ok: false }` — 안 던진다.
+ */
+export async function pressItemButton(
+  verb: string, value: string,
+): Promise<{ ok: boolean; note: string; stale?: boolean }> {
+  const [event, arg = ''] = String(value || '').split(' ', 2);
+  if (!(ITEM_VERBS as readonly string[]).includes(verb) || !ITEM_EVENT_RE.test(event || '')) {
+    return { ok: false, note: '단추 값이 맞지 않아요' };
+  }
+  try {
+    const args = ['press', '--event', event, '--verb', verb, ...(arg ? ['--value', arg] : []), '--json'];
+    const { code, stdout } = await runTasks(args, 120_000, 'bin/sena_item_notify.py');
+    if (code !== 0) return { ok: false, note: '처리하지 못했어요 — 데스크에서 해 주세요' };
+    const r = JSON.parse(stdout) as { ok?: unknown; note?: unknown; stale?: unknown };
+    return { ok: r.ok === true, note: String(r.note || ''), stale: r.stale === true };
+  } catch {
+    return { ok: false, note: '처리하지 못했어요 — 데스크에서 해 주세요' };
+  }
 }
 
 /** 보낸 세션 결정 DM 의 결과 번호 중 닫힌 것 — 묻기에 실패하면 null(그 회차는 아무것도 안 고침). */
