@@ -24,6 +24,7 @@ import type { QuickOutcome } from './work-assistant';
 import { alertRouteOn, buildDeskLine, buildDeskBullets, holdNotice, DESK_SITE } from './alert-route';
 import { personaNote } from './persona';
 import { alertRefMetadata } from './dm-context';
+import { awayMarks, awayRule } from './away-mark';
 
 /** 세나 정체성을 앞에 붙인 지시(2026-11-02 결정 F) — 정체성 파일을 못 읽으면 지시만 그대로. */
 export function withSena(rules: string): string {
@@ -3767,10 +3768,12 @@ export class AssistantScheduler {
     let allowedTools: string[];
 
     if (cache && cache.events.length >= 0) {
-      const eventList = cache.events.map(e => {
+      // 내 종일 출장이나 휴가와 겹치는 시각 일정에 「(출장과 겹침)」 — 제목 뒤에 붙여 넘겨 모델이 그대로 옮김(12/09 ic-20261209-1)
+      const marks = awayMarks(cache.events, awayRule(workAssistantRoot()));
+      const eventList = cache.events.map((e, i) => {
         const time = e.isAllDay ? '종일' : `${this.formatTimeFromISO(e.startTime)} ~ ${this.formatTimeFromISO(e.endTime)}`;
         const loc = e.location ? ` — ${e.location}` : '';
-        return `- ${time} ${e.title}${loc} _${e.calendarName}_`;
+        return `- ${time} ${e.title}${marks[i]}${loc} _${e.calendarName}_`;
       }).join('\n') || '(일정 없음)';
 
       prompt += `\n\n## 오늘의 캘린더 데이터 (캐시)\n${eventList}\n\n위 데이터를 사용하세요. 캘린더 도구를 호출하지 마세요.`;
