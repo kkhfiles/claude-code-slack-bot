@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { withoutAutoMemory } = require(path.join(ROOT, 'dist', 'child-env.js'));
+const { withoutAutoMemory, secretaryDir, secretaryNote } = require(path.join(ROOT, 'dist', 'child-env.js'));
 
 let pass = 0;
 const fails = [];
@@ -33,6 +33,24 @@ check('다른 폴더 세션은 그대로', !off(withoutAutoMemory(base, 'P:/gith
 check('하위 폴더(작업 트리)도 그대로 — 세나가 아닌 개발 세션', !off(withoutAutoMemory(base, `${WA}/.claude/worktrees/x`, WA)));
 check('업무 비서 루트를 모르면 그대로', !off(withoutAutoMemory(base, WA, undefined)));
 check('나머지 변수는 그대로 둠', withoutAutoMemory(base, WA, WA).PATH === 'x' && base.CLAUDE_CODE_DISABLE_AUTO_MEMORY === undefined);
+
+// 비서 규칙 폴더(12/09 지시문분리) — 같은 폴더 판정을 쓰고, 파일이 있을 때만 싣는다
+{
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sec-check-'));
+  check('비서 파일이 없으면 안 실음(나누기 전 저장소)', secretaryDir(root, root) === null);
+  fs.mkdirSync(path.join(root, 'prompts', 'secretary'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'prompts', 'secretary', 'CLAUDE.md'), '# 비서\n표식\n');
+  const got = secretaryDir(root.replace(/\//g, '\\') + '\\', root);
+  check('업무 비서 폴더 세션은 비서 폴더를 실음(경로 모양이 달라도)', got === path.join(root, 'prompts', 'secretary'), got);
+  check('다른 폴더 세션은 안 실음', secretaryDir(os.tmpdir(), root) === null);
+  check('하위 폴더(작업 트리)는 안 실음', secretaryDir(path.join(root, 'prompts'), root) === null);
+  check('업무 비서 루트를 모르면 안 실음', secretaryDir(root, undefined) === null);
+  check('Codex 에 붙일 전문을 읽음', secretaryNote(root).includes('표식'));
+  check('없으면 빈 글', secretaryNote(path.join(root, 'none')) === '' && secretaryNote(undefined) === '');
+  fs.rmSync(root, { recursive: true, force: true });
+}
 
 console.log(`\n${pass} 통과 · ${fails.length} 실패`);
 if (fails.length) process.exit(1);

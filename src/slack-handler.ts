@@ -92,6 +92,7 @@ import { sameTier, serviceAgy, serviceCodex } from './model-ladder';
 import { readDrill } from './engine-drill';
 import { waitForFreshToken } from './token-wait';
 import { agyDisplay, agyModel, agyRungsOn, agyTurn, type AgyRung } from './agy-turn';
+import { secretaryNote } from './child-env';
 import {
   AGY_DM_RULES, actionReport, actionSteps, agyDmPrompt, codexMailBlock, fetchTaskList, isMailTurn, mailBodies, mailBodiesBlock,
   mailSubjectMap, parseMailSubjects, runActions, validateActions,
@@ -3623,7 +3624,8 @@ export class SlackHandler {
       const r = await codexTurn(prompt, {
         workingDirectory: workAssistantRoot() ?? process.cwd(),
         sandbox: 'workspace-write',
-        appendSystemPrompt: a.surfaceNote,
+        // Codex 는 루트 CLAUDE.md 만 스스로 읽고 추가 폴더는 안 읽는다 — 비서 규칙(12/09 지시문분리)은 글로 붙인다
+        appendSystemPrompt: [a.surfaceNote, secretaryNote(workAssistantRoot() ?? undefined)].filter(Boolean).join('\n\n'),
         timeoutMs: FALLBACK_TIMEOUT_MS,
         // 깊이는 1차(Claude 대화 차례)의 것 — 대응표가 luna 면 한 단계 위(`effort_up`). 표의 등급 깊이가 아니다.
         effort: svc?.effort ?? INTERACTIVE_EFFORT,

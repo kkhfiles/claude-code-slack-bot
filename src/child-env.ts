@@ -58,6 +58,35 @@ export function withoutAutoMemory(env: Record<string, string>, cwd: string | und
   return norm(cwd) === norm(root) ? { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : env;
 }
 
+/** 비서 규칙 파일의 자리 — 업무 비서 폴더 기준(2026-12-09 지시문분리). */
+export const SECRETARY_REL = path.join('prompts', 'secretary');
+
+/**
+ * 업무 비서 폴더에서 도는 세션에 실을 비서 규칙 폴더 — 아니면 null(2026-12-09 실장님 결정 지시문분리 「시험후적용」).
+ *
+ * 비서 동작 절(트리거, 되묻기, 체크인, 열과 재촉 등)을 루트 `CLAUDE.md` 에서 `prompts/secretary/CLAUDE.md` 로 옮겼다 —
+ * 개발 세션과 세나 실행기에는 안 실리고(세션마다 약 1.7만 토큰), 봇이 그 폴더에서 띄우는 세션에만 추가 폴더로 싣는다.
+ * 추가 폴더의 CLAUDE.md 는 `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` 일 때만 실린다 — 새 세션, 이어 가는 세션, 압축 뒤
+ * 모두 실리고 변수가 없으면 안 실림(12/09 이 SDK 0.3.300 과 시스템 claude.exe 로 실측, 하위 폴더도 같음). 파일이 없으면 null —
+ * 나누기 전 저장소에서는 아무것도 안 바뀐다.
+ */
+export function secretaryDir(cwd: string | undefined, root: string | undefined): string | null {
+  if (!cwd || !root) return null;
+  if (withoutAutoMemory({}, cwd, root).CLAUDE_CODE_DISABLE_AUTO_MEMORY !== '1') return null;
+  const dir = path.join(root, SECRETARY_REL);
+  return fs.existsSync(path.join(dir, 'CLAUDE.md')) ? dir : null;
+}
+
+/** 비서 규칙 전문 — Codex 대체 차례처럼 추가 폴더를 못 읽는 엔진에 시스템 글로 붙인다. 없으면 빈 글. */
+export function secretaryNote(root: string | undefined): string {
+  if (!root) return '';
+  try {
+    return fs.readFileSync(path.join(root, SECRETARY_REL, 'CLAUDE.md'), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 /** 키 파일을 못 읽었거나 모양이 틀림 — 오류 글에 키 값을 싣지 않는다. */
 export class ApiKeyFileError extends Error {}
 

@@ -13,7 +13,7 @@ import { Logger } from './logger';
 import { McpManager } from './mcp-manager';
 import { errorCollector } from './error-collector';
 import { event as recordEvent } from './board-queue';
-import { withoutAutoMemory } from './child-env';
+import { SECRETARY_REL, secretaryDir, withoutAutoMemory } from './child-env';
 import { callerOf, creditEnv, creditStream, type Billing, type CreditPick } from './credit-route';
 import { config } from './config';
 import { ClaudeTap } from './engine-tap';
@@ -622,6 +622,14 @@ export class SdkHandler {
     // 허용 규칙도 같이 사라지니 `settings` 로 필요한 만큼만 직접 준다.
     if (opts.settingSources) sdkOptions.settingSources = opts.settingSources;
     if (opts.additionalDirectories?.length) sdkOptions.additionalDirectories = opts.additionalDirectories;
+    // 비서 규칙(`prompts/secretary/CLAUDE.md`)은 업무 비서 폴더에서 프로젝트 설정을 읽는 세션에만 추가 폴더로 싣는다(12/09 지시문분리).
+    // 프로젝트 설정을 안 읽는 세션(`settingSources: []` — 좁은 길, 요약, 브리핑)은 루트 CLAUDE.md 도 안 읽으므로 그대로 둔다.
+    // 미리 띄운 세션도 이 길을 지나 같은 값이다(지문은 `contextStamp` 가 비서 파일까지 본다).
+    const secDir = secretaryDir(opts.workingDirectory, config.workAssistant.root || undefined);
+    if (secDir && (sdkOptions.settingSources ?? []).includes('project')) {
+      sdkOptions.additionalDirectories = [...(sdkOptions.additionalDirectories ?? []), secDir];
+      sdkOptions.env = { ...sdkOptions.env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' };
+    }
 
     if (opts.skills !== undefined) sdkOptions.skills = opts.skills;
     if (opts.hooks) sdkOptions.hooks = opts.hooks;
@@ -770,6 +778,8 @@ export function contextStamp(cwd?: string): Record<string, string> {
     ['AGENTS.md', cwd && path.join(cwd, 'AGENTS.md')],
     ['project settings.json', cwd && path.join(cwd, '.claude', 'settings.json')],
     ['project settings.local.json', cwd && path.join(cwd, '.claude', 'settings.local.json')],
+    // 비서 규칙(12/09 지시문분리) — 업무 비서 폴더에서만 있는 파일, 다른 폴더는 없는 파일이라 지문이 늘 같다
+    ['secretary CLAUDE.md', cwd && path.join(cwd, SECRETARY_REL, 'CLAUDE.md')],
     ['user CLAUDE.md', path.join(home, '.claude', 'CLAUDE.md')],
     ['user settings.json', path.join(home, '.claude', 'settings.json')],
     ['claude', resolveClaudeExecutable()],
