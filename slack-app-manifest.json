@@ -29,6 +29,13 @@
         "users:read",
         "reactions:read",
         "reactions:write"
+      ],
+      "user": [
+        "channels:history",
+        "groups:history",
+        "im:history",
+        "mpim:history",
+        "users:read"
       ]
     }
   },

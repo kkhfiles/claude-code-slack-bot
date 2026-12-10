@@ -24,6 +24,14 @@ oauth_config:
       - users:read
       - reactions:read
       - reactions:write
+    # 세나 슬랙 기억 — 실장님 계정 토큰(xoxp)으로 실장님이 든 대화방을 읽음(12/10 실장님 결정 슬랙기억 「90일」,
+    # work-assistant bin/sena_slack.py). 이 줄을 빼고 다시 설치하면 사용자 토큰이 취소돼 세나 기억이 멈춤
+    user:
+      - channels:history
+      - groups:history
+      - im:history
+      - mpim:history
+      - users:read
 settings:
   event_subscriptions:
     bot_events:
