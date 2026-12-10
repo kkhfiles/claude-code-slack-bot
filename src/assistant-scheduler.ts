@@ -2348,6 +2348,10 @@ export class AssistantScheduler {
         }
       }
       if (!due.length) return failure;
+      // **알림 하나가 거절돼도 나머지는 보낸다** (2026-12-10) — 일 소식 한 통이 슬랙에 거절(invalid_blocks)되자 그 회차가 통째로
+      // 던져져, 목록에서 그 뒤에 오는 알림(메일 정리 등)이 같은 회차에 못 나갈 뻔했다. 실패한 것은 자국을 안 찍어 다음 회차에 다시 온다
+      const sendFailed: string[] = [];
+      let sent = 0;
       for (const it of due) {
         // 자국이 「그 값」이라 시각을 고치면 다시 울려야 한다 — 열쇠에 시각을 넣는다.
         const key = `${it.id}@${it.at}`;
@@ -2355,21 +2359,28 @@ export class AssistantScheduler {
         const when = it.at.slice(11);
         // 결과 알림은 줄 그대로 — ⏰ 는 실장님이 정한 시각에 울리는 업무 알림 표지이고, 보낸 시각은 슬랙이 이미 보인다(11/10)
         const text = (it.plain ? it.title : `⏰ ${when} — ${it.title}`) + (it.next ? `\n다음 행동: ${it.next}` : '');
-        // 갈래마다 다른 함수로 보낸다 — 활동 기록의 「부른곳」이 그 함수 이름이 되어 알림 계기판(`sena_notify_census.py`)이
-        // 「섞임」 없이 센다(2026-11-23 실장님 결정 「알림줄이기 → 세기만」, 안 B). 보내는 글은 그대로
-        if (it.id.startsWith('items:')) await this.remindItems(text, it.blocks);
-        else if (it.id.startsWith('result:') && it.ask) {
-          const ts = await this.remindResultAsk(text, it.alert);
-          // 세션 결정 DM — 번호를 적어 두면 터미널에서 풀릴 때 닫는다. 못 적어도 DM 은 이미 나갔다
-          if (ts && it.track?.length) {
-            try { sessionDm.track({ rids: it.track, ts, text, at: Date.now() }); }
-            catch (e) { this.logger.warn(`세션 결정 DM 번호를 못 적음 — ${String(e)}`); }
+        try {
+          // 갈래마다 다른 함수로 보낸다 — 활동 기록의 「부른곳」이 그 함수 이름이 되어 알림 계기판(`sena_notify_census.py`)이
+          // 「섞임」 없이 센다(2026-11-23 실장님 결정 「알림줄이기 → 세기만」, 안 B). 보내는 글은 그대로
+          if (it.id.startsWith('items:')) await this.remindItems(text, it.blocks);
+          else if (it.id.startsWith('result:') && it.ask) {
+            const ts = await this.remindResultAsk(text, it.alert);
+            // 세션 결정 DM — 번호를 적어 두면 터미널에서 풀릴 때 닫는다. 못 적어도 DM 은 이미 나갔다
+            if (ts && it.track?.length) {
+              try { sessionDm.track({ rids: it.track, ts, text, at: Date.now() }); }
+              catch (e) { this.logger.warn(`세션 결정 DM 번호를 못 적음 — ${String(e)}`); }
+            }
           }
+          else if (it.id.startsWith('result:')) await this.remindResultNote(text, it.alert);
+          else if (it.id.startsWith('credit:')) await this.remindCredit(text);
+          else if (it.id.startsWith('relief:')) await this.remindRelief(text);
+          else await this.remindTimed(text);
+        } catch (e) {
+          this.logger.error(`Remind: 한 건을 못 보냄 — 다음 회차에 다시 (${it.id})`, e);
+          sendFailed.push(it.id);
+          continue;
         }
-        else if (it.id.startsWith('result:')) await this.remindResultNote(text, it.alert);
-        else if (it.id.startsWith('credit:')) await this.remindCredit(text);
-        else if (it.id.startsWith('relief:')) await this.remindRelief(text);
-        else await this.remindTimed(text);
+        sent++;
         // **보낸 뒤에 찍는다** — 먼저 찍고 보내다 실패하면 영영 안 울린다.
         this.remindSent.add(key);
         if (!await remindDone(it.id, it.at)) {
@@ -2377,8 +2388,8 @@ export class AssistantScheduler {
             `Remind: 표시를 못 찍었습니다 — 이 프로세스에서는 안 울립니다 (${it.id})`);
         }
       }
-      this.logger.info(`Remind — ${due.length}건 울림`);
-      return failure;
+      this.logger.info(`Remind — ${sent}건 울림${sendFailed.length ? ` · ${sendFailed.length}건 못 보냄` : ''}`);
+      return failure ?? (sendFailed.length ? { ok: false, code: 'threw' } : undefined);
     } catch (error) {
       this.logger.error('Remind poll threw', error);
       return { ok: false, code: 'threw' };

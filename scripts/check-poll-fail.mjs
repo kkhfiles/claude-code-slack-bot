@@ -57,6 +57,9 @@ const src = (f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf-8');
 const sched = src('assistant-scheduler.ts');
 check('알림 점검이 RunFailure 를 돌려줌', /private async runRemindPoll\(\): Promise<void \| RunFailure>/.test(sched));
 check('알림 점검이 fail 을 실패로 바꿈', /const failure: RunFailure \| undefined = fail \?/.test(sched));
+// 12/10 — 일 소식 한 통이 거절되자 회차 전체가 던져졌다. 한 건의 보내기 실패는 그 건만 건너뛰고(자국 없이) 회차는 실패로 적는다
+check('알림 한 건이 거절돼도 나머지는 보냄', /sendFailed\.push\(it\.id\);\s*continue;/.test(sched));
+check('못 보낸 건이 있으면 회차를 실패로', /return failure \?\? \(sendFailed\.length \? \{ ok: false, code: 'threw' \} : undefined\)/.test(sched));
 check('보류 점검이 RunFailure 를 돌려줌', /async runHeldPoll\(\): Promise<number \| RunFailure>/.test(sched) && /return \{ ok: false, code: fail \}/.test(sched));
 const wake = src('sena-wake.ts');
 check('각성이 rc 실패를 실패로 적음', /return \{ ok: false, code: 'rc' \}/.test(wake) && /return \{ ok: false, code: 'spawn' \}/.test(wake));

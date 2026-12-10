@@ -57,12 +57,19 @@ const errorsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-check-errors-'));
 // 검사가 적어 11/26~12/02 그 파일의 prewarm 1,303줄 중 1,066줄이 검사 줄이었다(하루 활동 요약이 적중률을 잘못 셈).
 // 스스로 임시 파일을 정하는 검사는 그 값이 이긴다(모듈을 부르기 전에 덮어쓴다). 검사마다 따로인 까닭은 위와 같다.
 
+// **봇이 자식 세션에 주는 변수는 뺀다** (2026-12-10) — 세나가 띄운 탭(봇이나 실행기의 자식)에서 push 하면 빈
+// `WORK_ASSISTANT_CAPTURE_FILE` 같은 값을 물려받아, 「가리킴 파일은 안 넘긴다」(check:dmfallback)가 null 대신 ""를 받아 실패했다.
+// 검사는 봇이 그 값을 스스로 정하는지를 보므로 바깥 값이 섞이면 안 된다.
+const BOT_CHILD_ENV = ['WORK_ASSISTANT_CAPTURE', 'WORK_ASSISTANT_CAPTURE_FILE', 'CLAUDE_BOT_SESSION', 'SENA_RUNNER'];
+const baseEnv = { ...process.env };
+for (const k of BOT_CHILD_ENV) delete baseEnv[k];
+
 const failed = [];
 for (const name of names) {
   process.stdout.write(`${name} … `);
   const slug = name.replace(/[^\w-]/g, '_');
   const env = {
-    ...process.env,
+    ...baseEnv,
     BOT_ERRORS_FILE: path.join(errorsDir, `${slug}.jsonl`),
     WORK_EVENTS_FILE: path.join(errorsDir, `${slug}.events.jsonl`),
   };
