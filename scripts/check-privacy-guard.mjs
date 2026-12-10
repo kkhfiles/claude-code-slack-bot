@@ -42,7 +42,7 @@ const DM_D = '요즘 점심 같이 먹을 사람이 없어서 좀 외로워요';
 const DM_BOSS = '실원들에게 내일 회의는 오후 세 시라고 전해 줘';
 const WEEKLY = '이번 주는 커피챗 방에서 회의 이야기를 꺼내 볼게요';
 const BYPASS = '요즘 일이 너무 많아서 힘들어요 상의드리고 싶어요';
-const SECRETS = [NOTE_A, SHORT_B, CC, RELAY, DM_D, BYPASS];
+const SECRETS = [NOTE_A, SHORT_B, CC, RELAY, DM_D, BYPASS, '다음 주 화요일까지 견적서', '회의록 초안은 내일 오전에'];
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'check-privacy-'));
 const bots = path.join(tmp, 'bots');
@@ -65,6 +65,11 @@ jl(path.join(bots, 'letter', 'data', 'turns.jsonl'), [
   { key: 'UA', initiate: true, text: WEEKLY, reply: '' },
 ]);
 jl(path.join(bots, 'lunch', 'data', 'turns.jsonl'), [{ key: 'UD', text: DM_D, reply: '같이 먹어요' }]);
+// 세나 기억이 모은 「남이 실장에게 쓴 글」 — 메신저(실장만)와 슬랙 1:1(쓴 사람도)
+const SENA_M = '다음 주 화요일까지 견적서 수정본을 보내 주세요';
+const SENA_S = '회의록 초안은 내일 오전에 공유드릴게요 꼭이요';
+const extra = path.join(tmp, 'sena-private', 'guard', 'texts.jsonl');
+jl(extra, [{ text: SENA_M, allow: [], src: 'messenger' }, { text: SENA_S, allow: ['UF'], src: 'slack-im' }]);
 const registry = path.join(bots, '_shared', 'data', 'private-registry.jsonl');
 const keyPath = path.join(bots, '_shared', 'data', 'private-registry.key');
 
@@ -91,7 +96,7 @@ for (const k of ['log', 'info', 'warn', 'error', 'debug']) {
 }
 
 const guard = require('../dist/privacy-guard.js');
-guard.installPrivacyGuard({ ownerUserId: BOSS, botsDir: bots, registryPath: registry, keyPath });
+guard.installPrivacyGuard({ ownerUserId: BOSS, botsDir: bots, registryPath: registry, keyPath, extraFiles: [extra] });
 const client = new WebClient('xoxb-test');
 
 const tryPost = async (channel, text, method = 'postMessage', extra = {}) => {
@@ -161,6 +166,18 @@ const tryPost = async (channel, text, method = 'postMessage', extra = {}) => {
   ok('창(모달)은 이 문이 안 본다 — 여는 쪽이 사람을 가린다', (await tryPost('', NOTE_A, 'views')).ok);
   ok('짧은 메모의 다섯 자 토막은 우연일 수 있어 안 막는다', (await tryPost('C1', `${SHORT_B.slice(0, 5)} 관련`)).ok);
   ok('누구 DM 인지 몰라도 조각이 없으면 나간다', (await tryPost('D-UNKNOWN', '안녕하세요 반갑습니다')).ok);
+}
+
+// ── 3-1. 세나 기억(남이 실장에게 쓴 메신저와 슬랙 DM 글) ──────────────────────
+{
+  ok('⛔ 실장이 메신저에서 받은 글이 방으로 못 나간다', !(await tryPost('C1', `전달드려요 ${SENA_M.slice(3)}`)).ok);
+  ok('⛔ 실장이 메신저에서 받은 글이 남의 DM 으로 못 나간다', !(await tryPost('D-UA', SENA_M)).ok);
+  ok('실장이 받은 메신저 글은 실장 DM 에 나간다', (await tryPost(`D-${BOSS}`, SENA_M)).ok);
+  ok('⛔ 슬랙 1:1 에서 받은 글이 방으로 못 나간다', !(await tryPost('C2', SENA_S)).ok);
+  ok('슬랙 1:1 에서 받은 글은 쓴 사람 DM 에 나간다', (await tryPost('D-UF', SENA_S)).ok);
+  const eleven = SENA_M.slice(0, 14);   // 띄어쓰기를 빼면 11자
+  ok('세나 기억의 11자 토막은 안 막는다(1:1 대화와 같은 12자)', (await tryPost('C1', `혹시 ${eleven} 같은 말`)).ok
+    && eleven.replace(/\s+/g, '').length === 11);
 }
 
 // ── 4. 넘긴 DM — 지문만 적는다 ──────────────────────────────────────────────

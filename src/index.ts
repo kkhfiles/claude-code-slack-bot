@@ -69,6 +69,9 @@ async function start() {
         botsDir: bots,
         registryPath: path.join(bots, '_shared', 'data', 'private-registry.jsonl'),
         keyPath: path.join(bots, '_shared', 'data', 'private-registry.key'),
+        // 세나 기억 — 남이 실장에게 쓴 메신저와 슬랙 DM 글(work-assistant `bin/sena_private_guard.py`, 2026-12-11)
+        extraFiles: [path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+          'sena-private', 'guard', 'texts.jsonl')],
       });
     }
     // 보낸 코드 자리 — 개인 글 문보다도 바깥에서 동기로 잰다(세나 알림 문 1단계, 2026-11-11). 막지도 바꾸지도 않는다.

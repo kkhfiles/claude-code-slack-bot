@@ -24,7 +24,8 @@ import { botOfToken, note, setRedactor } from './activity-log';
  *
  * 개인 글 — 어디서 읽나(`bots/<봇>/data/`)
  *   1on1 신청의 편한 때·메모 · 커피챗 원문 · 칭찬 전달 머리 · 1:1 대화의 사람 말 ·
- *   명단 밖 DM 을 실장에게 넘긴 말(`rememberPrivate` — **원문 대신 지문만** 적는다)
+ *   명단 밖 DM 을 실장에게 넘긴 말(`rememberPrivate` — **원문 대신 지문만** 적는다) ·
+ *   남이 실장에게 쓴 메신저와 슬랙 DM 글(`extraFiles` — 세나 기억 보관소, 2026-12-11)
  * **실장이 쓴 말은 뺀다** — 실장이 방에 올리라고 한 글(전할 말)이 실장 말에서 나온다.
  *
  * ## 지키는 것
@@ -67,6 +68,11 @@ export interface PrivacyGuardOptions {
   registryPath: string;
   /** 지문에 섞는 비밀 열쇠. 없으면 만든다. */
   keyPath: string;
+  /**
+   * 봇 기록 밖의 개인 글 — 한 줄에 `{text, allow}`. 지금은 세나 기억이 모은 「남이 실장에게 쓴 메신저와 슬랙 DM 글」
+   * 한 파일(work-assistant `bin/sena_private_guard.py` 가 무엇을 넣고 뺄지 정함, 2026-12-11). 자는 1:1 대화와 같은 12자.
+   */
+  extraFiles?: string[];
 }
 
 type Index = Map<number, Map<string, Set<string>>>;   // 창 길이 → 지문 → 받을 수 있는 사람
@@ -134,7 +140,7 @@ const SOURCES = ['1on1.jsonl', 'coffeechat.jsonl', 'relay.jsonl', 'turns.jsonl']
 /** 기록이 바뀌었으면 지문을 다시 만든다. 바뀐 것은 크기·수정 시각으로 본다. */
 function refresh(): void {
   if (!opts) return;
-  const files = [...dataDirs().flatMap((d) => SOURCES.map((f) => path.join(d, f))), opts.registryPath];
+  const files = [...dataDirs().flatMap((d) => SOURCES.map((f) => path.join(d, f))), opts.registryPath, ...(opts.extraFiles ?? [])];
   const sig = files.map((f) => {
     try { const s = fs.statSync(f); return `${f}:${s.size}:${s.mtimeMs}`; } catch { return `${f}:-`; }
   }).join('|');
@@ -161,6 +167,12 @@ function refresh(): void {
       const who = String(r?.key ?? '');
       if (!/^[UW]/.test(who) || who === owner || r.initiate || typeof r.text !== 'string') continue;
       put(ix, prints(r.text, NGRAM_DM, SHORT), [who]);
+    }
+  }
+  for (const file of opts.extraFiles ?? []) {
+    for (const r of rows(file)) {
+      if (typeof r?.text !== 'string') continue;
+      put(ix, prints(r.text, NGRAM_DM, SHORT), Array.isArray(r.allow) ? r.allow : []);
     }
   }
   for (const r of rows(opts.registryPath)) {
