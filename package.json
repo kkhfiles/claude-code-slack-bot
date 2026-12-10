@@ -119,7 +119,8 @@
     "check:servladder": "node scripts/check-service-ladder.mjs",
     "check:labels": "node scripts/check-internal-labels.mjs",
     "check:interim": "node scripts/check-interim-text.mjs",
-    "check:itemnotify": "node scripts/check-item-notify.mjs"
+    "check:itemnotify": "node scripts/check-item-notify.mjs",
+    "check:busyhold": "node scripts/check-busy-hold.mjs"
   },
   "keywords": [],
   "author": "",

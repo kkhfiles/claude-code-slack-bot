@@ -35,6 +35,7 @@ import { codexQuota } from './codex-quota';
 import { every, noteConfig, once, type RunFailure, type Task } from './recurring';
 import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
 import { currentPick, routeCreditOpen } from './credit-route';
+import { busyHold } from './busy-hold';
 import { thrownClaudeBlock } from './engine-tap';
 import { runGptTools, type GptRunnerConfig } from './gpt-runner';
 import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
@@ -3472,9 +3473,13 @@ export class AssistantScheduler {
     let result: SessionResult | null = null;
     let why = '';
     const subscriptionStop = claudeSubscriptionStop();
+    // 실장님 작업 중이고 Claude 5시간이 실장님 몫 문턱 넘게 찼으면 막힘과 같게 다음 엔진으로(2026-12-10, `busy-hold.ts` · 켜는 문
+    // BUSY_HOLD). 판정이 이미 오늘 예산 안 크레딧 키를 보지만 아래 크레딧 조건도 그대로 둔다
+    const blocked = !!subscriptionStop || engineState.isBlocked('claude');
+    const held = !blocked && busyHold();
     // 이 세션이 크레딧 키로 뜨면(물길이 오늘 예산 안) 구독 막힘과 무관하니 1차를 띄운다(2026-12-07)
-    if ((subscriptionStop || engineState.isBlocked('claude')) && !routeCreditOpen()) {
-      why = subscriptionStop ? 'claude-subscription-stopped' : 'claude-blocked';
+    if ((blocked || held) && !routeCreditOpen()) {
+      why = subscriptionStop ? 'claude-subscription-stopped' : held ? 'busy-hold' : 'claude-blocked';
       this.logger.warn(`${label} — Claude 가 막혀 있어 1차를 안 띄웁니다(${why})`);
       result = {
         text: '', costUsd: 0, sessionId: '', subtype: 'rate-limited', isError: true, rateLimited: true,

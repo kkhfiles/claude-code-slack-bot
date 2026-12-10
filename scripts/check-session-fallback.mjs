@@ -330,6 +330,28 @@ try {
     eq('풀리면 1차를 띄운다', [spawned, r2.servedBy], [1, 'claude']);
   }
 
+  // ⑦-2 실장님 작업 중 hold(2026-12-10 `busy-hold.ts`)도 막힘과 같은 자리 — 켜는 문이 꺼져 있으면 hold 답이 있어도 1차를 띄운다
+  {
+    resetEngine();
+    const bh = await import('../dist/busy-hold.js');
+    let spawned = 0;
+    const sched = new AssistantScheduler(async () => {}, async () => { spawned += 1; return OKR; }, config.assistant.configDir);
+    process.env.FAKE_CODEX_MODE = 'ok';
+    bh.resetBusyHold(true);
+    delete process.env.BUSY_HOLD;
+    const off = await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('BUSY_HOLD 꺼짐 — 1차를 띄운다', [spawned, off.servedBy], [1, 'claude']);
+    process.env.BUSY_HOLD = 'on';
+    bh.resetBusyHold(true);
+    const on = await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('작업 중 hold — 1차를 안 띄우고 codex 가 받는다', [spawned, on.servedBy, on.text], [1, 'codex', '☀️ codex 답']);
+    bh.resetBusyHold(false);
+    const free = await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('hold 가 풀리면 1차를 띄운다', [spawned, free.servedBy], [2, 'claude']);
+    delete process.env.BUSY_HOLD;
+    bh.resetBusyHold();
+  }
+
   // ⑧ 쓰기 차례가 끝나면 봇이 볼트를 대신 커밋한다(2026-10-19) — codex 모래상자는 `.git` 을 읽기 전용으로 둬서
   //    `tasks.py` 의 커밋이 넘어진다. 바뀐 것이 있을 때만 · 읽기 전용 차례는 안 함 · `GIT_DIR` 이 남아 있어도 볼트에.
   {
