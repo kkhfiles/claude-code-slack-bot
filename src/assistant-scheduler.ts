@@ -2349,7 +2349,8 @@ export class AssistantScheduler {
       }
       if (!due.length) return failure;
       // **알림 하나가 거절돼도 나머지는 보낸다** (2026-12-10) — 일 소식 한 통이 슬랙에 거절(invalid_blocks)되자 그 회차가 통째로
-      // 던져져, 목록에서 그 뒤에 오는 알림(메일 정리 등)이 같은 회차에 못 나갈 뻔했다. 실패한 것은 자국을 안 찍어 다음 회차에 다시 온다
+      // 던져졌다 — 목록에서 그 뒤에 오는 알림(`tasks.py remind` 순서로 메모리 정리 알림)은 같은 회차에 못 나간다(그날은 낼 것이 없었음).
+      // 실패한 것은 자국을 안 찍어 다음 회차에 다시 온다
       const sendFailed: string[] = [];
       let sent = 0;
       for (const it of due) {
