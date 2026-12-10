@@ -425,7 +425,7 @@
 - **순서** — codex(대응표 모델) 다음 Gemini 다음 agy Claude, 켜는 문이 꺼져 있으면 예전 사다리 그대로
 - **지금 집중할 것** — `tasks.py json --slim` 을 재료로 한 줄(JSON)을 받고, 허용 목록 문을 지나 봇이 `tasks.py focus` 를 셸 없이 돌림(`ASSISTANT_MODE=focus` 라 자동 표시)
 - **아침 브리핑** — `tasks.py brief` 출력을 재료로 본문만(읽기만), 한도와 오류 글은 예전처럼 브리핑으로 안 올림
-- **실장님 작업 중이면 예약 일의 Claude 1차를 쉼**(2026-12-10, `busy-hold.ts`, 켜는 문 `BUSY_HOLD=on` 꺼짐) — work-assistant `bin/sena_busy.py --hold` 가 참이면(업무일 08~20시 터미널 30분 안 말씀, 오늘 예산 안 Claude 크레딧 키 없음, Claude 5시간 70% 이상, work-assistant 스위치 `busy_route`) `spawnOrFallback` 이 Claude 막힘과 같은 자리에서 다음 엔진으로. 60초마다 뒤에서 묻고 3분 넘은 답은 버림. DM 차례와 좁은 길, 회의 알림 판단은 안 봄. 검사 `check:busyhold`, `check:sessionfb` ⑦-2
+- **실장님 작업 중이면 예약 일의 Claude 1차를 쉼**(2026-12-10, `busy-hold.ts`, 켜는 문 `BUSY_HOLD=on` 꺼짐) — work-assistant `bin/sena_busy.py --hold` 가 참이면(work-assistant 판단 `sena_busy.judge` 가 「Claude 밖으로」 — 터미널 간격, 달력 회의, 5시간 사용률과 초기화를 함께 보고 예약 일은 작은 일로 봄, 오늘 예산 안 Claude 크레딧 키가 있으면 안 함, 스위치 `busy_route`) `spawnOrFallback` 이 Claude 막힘과 같은 자리에서 다음 엔진으로. 60초마다 뒤에서 묻고 3분 넘은 답은 버림. DM 차례와 좁은 길, 회의 알림 판단은 안 봄. 검사 `check:busyhold`, `check:sessionfb` ⑦-2
 - **회의 알림 판단과 좁은 길도 Claude 막힘을 먼저 봄**(2026-10-19) — `spawnOrFallback` 처럼 엔진 상태가 Claude 막힘이면 Claude 를 안 띄움
   - 회의 알림 판단(`calendar-poller.ts`) — 곧장 사다리(codex 다음 agy)로 감. 자체 「다음 정시」 멈춤은 걷음(10/19 08:00 과 09:55 에 이미 막힌 Claude 를 불렀음)
   - 한도를 적는 곳 — 결과로 온 한도는 전송 탭이 적고, 던진 오류(`thrownClaudeBlock`)와 탭이 못 본 결과(`currentClaudeBlock`)는 판단 쪽이 적음
