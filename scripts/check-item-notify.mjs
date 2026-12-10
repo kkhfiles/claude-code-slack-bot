@@ -85,7 +85,12 @@ const result = sched.indexOf("it.id.startsWith('result:') && it.ask");
 ok('2분 점검이 items: 를 결과 갈래보다 먼저 가름', items > 0 && result > items);
 ok('items: 는 블록과 함께 remindItems 로', /startsWith\('items:'\)\)\s*await this\.remindItems\(text, it\.blocks\)/.test(sched));
 const handler = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
-ok('단추 처리기 등록', /this\.action\(\/\^senaitem_\(pick\|resume\|drop\|ok\)\$\//.test(handler));
+ok('단추 처리기 등록 — 번호 붙은 이름도', handler.includes('this.action(/^senaitem_(pick|resume|drop|ok)(_\\d+)?$/'));
+ok('번호를 떼고 동작만 읽음', handler.includes(".replace(/^senaitem_/, '').replace(/_\\d+$/, '')"));
+{
+  const re = /^senaitem_(pick|resume|drop|ok)(_\d+)?$/;
+  ok('단추 이름 판정', re.test('senaitem_pick_3') && re.test('senaitem_ok') && !re.test('senaitem_pick_x') && !re.test('senaitem_nuke_1'));
+}
 ok('누른 줄만 바꿈 — decisionReply 와 사건 번호', /decisionReply\(r, \(body as any\)\.message, value\.split\(' '\)\[0\]/.test(handler));
 // 파이썬이 그리는 블록의 번호와 봇이 바꾸는 번호가 같아야 한다(`actb_<사건>`)
 const wa = process.env.WA_REPO || '';

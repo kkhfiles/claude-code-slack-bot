@@ -5151,11 +5151,12 @@ export class SlackHandler {
     // --- 맡기신 일 소식 단추 (2026-12-08 실장님 결정 결과알림 「바로」, 스위치 item_notify) ---
     // 값은 「사건 번호 [결과#결정#선택]」뿐이고 동작은 action_id 에 있다. 파이썬(`sena_item_notify.py press`)이 사건 번호로 일과 세션을
     // 장부에서 다시 찾는다. 누른 일의 단추 줄(`actb_<사건>`)만 결과 한 줄로 바꾼다 — 처리 제안과 같은 `decisionReply`
-    this.action(/^senaitem_(pick|resume|drop|ok)$/, async ({ ack, body, respond }) => {
+    // 파이썬이 단추마다 `_<번호>` 를 붙인다 — 슬랙은 한 글 안의 action_id 가 겹치면 글 전체를 거절한다(12/10 2분 점검 6분 멈춤)
+    this.action(/^senaitem_(pick|resume|drop|ok)(_\d+)?$/, async ({ ack, body, respond }) => {
       await ack();
       try {
         const act = (body as any).actions[0];
-        const verb = String(act.action_id || '').replace(/^senaitem_/, '');
+        const verb = String(act.action_id || '').replace(/^senaitem_/, '').replace(/_\d+$/, '');
         const value = String(act.value || '');
         const r = await pressItemButton(verb, value);
         await respond(decisionReply(r, (body as any).message, value.split(' ')[0], '맡기신 일 소식'));
