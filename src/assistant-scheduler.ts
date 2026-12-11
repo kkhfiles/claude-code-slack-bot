@@ -2317,6 +2317,8 @@ export class AssistantScheduler {
   private async remindResultNote(text: string, alert = ''): Promise<void> { await this.sendMessage(text, undefined, alertRefMetadata(alert)); }
   // 맡기신 일 소식 한 통 — 일마다 다음 행동 단추(스위치 item_notify, 2026-12-08 실장님 결정 결과알림 「바로」). 블록이 없으면 글만
   private async remindItems(text: string, blocks?: unknown[]): Promise<void> { await this.sendMessage(text, blocks?.length ? blocks : undefined); }
+  // 아침 묶음 한 통 — 08:00~08:55 에 잡아 둔 소식과 데일리 전 줄, 맡기신 일 단추(work-assistant 스위치 morning_fold, TSK-186.1)
+  private async remindMorning(text: string, blocks?: unknown[]): Promise<void> { await this.sendMessage(text, blocks?.length ? blocks : undefined); }
   private async remindCredit(text: string): Promise<void> { await this.sendMessage(text); }
   private async remindRelief(text: string): Promise<void> { await this.sendMessage(text); }
 
@@ -2365,6 +2367,7 @@ export class AssistantScheduler {
           // 갈래마다 다른 함수로 보낸다 — 활동 기록의 「부른곳」이 그 함수 이름이 되어 알림 계기판(`sena_notify_census.py`)이
           // 「섞임」 없이 센다(2026-11-23 실장님 결정 「알림줄이기 → 세기만」, 안 B). 보내는 글은 그대로
           if (it.id.startsWith('items:')) await this.remindItems(text, it.blocks);
+          else if (it.id.startsWith('morning:')) await this.remindMorning(text, it.blocks);
           else if (it.id.startsWith('result:') && it.ask) {
             const ts = await this.remindResultAsk(text, it.alert);
             // 세션 결정 DM — 번호를 적어 두면 터미널에서 풀릴 때 닫는다. 못 적어도 DM 은 이미 나갔다
