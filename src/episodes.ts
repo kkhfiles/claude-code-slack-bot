@@ -57,15 +57,27 @@ export function episodeId(ts: string): string {
 }
 
 /** 차례 시작 — 세션을 띄우기 전에 남긴다(받은 말을 잃지 않게). */
-export function startEpisode(o: { ts: string; text: string; pushed: boolean; session?: string }): string {
+export function startEpisode(o: { ts: string; text: string; pushed: boolean; session?: string; replayOf?: string }): string {
   const id = episodeId(o.ts);
   const where = whereOf(o.text, o.pushed);
   append({
     id, kind: 'turn-start', at: new Date().toISOString(), where,
     source: where === 'slack' || where === 'drawer' ? '실장 말씀' : '봇이 넘김',
     session: o.session || undefined, text: o.text.slice(0, TEXT_MAX), tasks: tasksIn(o.text),
+    ...(o.replayOf && { replay_of: o.replayOf }),
   });
   return id;
+}
+
+export function episodeForTurn(o: {
+  ts: string; text: string; pushed: boolean; dm: boolean; replay?: boolean; originalTs?: string;
+}): string {
+  if (!o.dm || !o.text.trim() || (o.replay && process.env.SENA_REPLAY_EPISODES !== 'on')) return '';
+  return startEpisode({ ...o, ...(o.replay && o.originalTs && { replayOf: episodeId(o.originalTs) }) });
+}
+
+export function episodeAnswer(primary: string, fallback?: string): string {
+  return process.env.SENA_REPLAY_EPISODES === 'on' ? fallback ?? primary : primary;
 }
 
 export interface EpisodeStep { name: string; input: string; done: boolean; error?: boolean }

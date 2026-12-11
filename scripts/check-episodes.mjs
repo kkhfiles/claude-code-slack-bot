@@ -52,11 +52,25 @@ try {
   const last = JSON.parse(fs.readFileSync(path.join(DIR, files[0]), 'utf-8').trim().split('\n').pop());
   eq('봇이 넘긴 말은 「봇이 넘김」', [last.id, last.source, last.where], [pushedId, '봇이 넘김', 'board']);
 
+  const replay = { ts: '1762400003.000001', text: 'TSK-48 판 고쳐 줘', pushed: true, dm: true,
+    replay: true, originalTs: '1762400000.123456' };
+  delete process.env.SENA_REPLAY_EPISODES;
+  eq('스위치 꺼짐 — 재처리 일지 생략', ep.episodeForTurn(replay), '');
+  eq('스위치 꺼짐 — 기존 답 첫 줄', ep.episodeAnswer('첫 답', '재처리 답'), '첫 답');
+  process.env.SENA_REPLAY_EPISODES = 'on';
+  eq('응답을 생략한 대체 엔진 — 앞 엔진의 답을 대신 쓰지 않음', ep.episodeAnswer('첫 답', ''), '');
+  eq('일반 대화방의 재처리는 적지 않음', ep.episodeForTurn({ ...replay, dm: false }), '');
+  const rid = ep.episodeForTurn(replay);
+  ep.endEpisode(rid, { steps: [], writeRan: false, engine: 'claude-api', outcome: 'ok', answer: ep.episodeAnswer('첫 답', '재처리 답') });
+  const replayRows = fs.readFileSync(path.join(DIR, files[0]), 'utf-8').trim().split('\n').map((l) => JSON.parse(l)).slice(-2);
+  eq('재처리 차례 번호, 원래 차례, 실제 엔진과 답', replayRows.map((r) => [r.kind, r.id, r.replay_of ?? null, r.engine ?? null, r.answer_head ?? null]),
+     [['turn-start', rid, id, null, null], ['turn-end', rid, null, 'claude-api', '재처리 답']]);
+  eq('재처리 번호가 원래 차례를 덮지 않음', rid !== id, true);
+
   // 끼우는 줄 — 모듈만 맞고 빠지면 일지가 조용히 안 쌓인다
   const handler = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
-  eq('시작 줄 — DM 차례, 다시 돌리기 아님, 세션 띄우기 전',
-     /const episode = isDM && text\?\.trim\(\) && !event\.replay\s*\? startEpisode\(/.test(handler)
-     && handler.indexOf('startEpisode(') < handler.indexOf('const sdkOpts'), true);
+  eq('시작 줄 — 세션 띄우기 전', handler.indexOf('const episode = episodeForTurn(') < handler.indexOf('const sdkOpts'), true);
+  eq('재처리할 때 처음 받은 메시지 번호를 넘김', /replay: true, replayOriginalTs: item\.msg_ts/.test(handler), true);
   eq('끝 줄 — finally 의 결과 돌려주기 뒤', /if \(episode\) \{[^}]*?endEpisode\(episode,/.test(handler), true);
 } finally {
   fs.rmSync(DIR, { recursive: true, force: true });

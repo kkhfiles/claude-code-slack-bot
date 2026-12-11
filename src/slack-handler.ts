@@ -51,7 +51,7 @@ import { appendDrawerApproval, captureToInbox, checkinMap, checkinNow, closeDmCa
 import { alertRouteOn } from './alert-route';
 import { personaNote, humorReminder, humorValueLine } from './persona';
 import { identityNotice, recordSnapshot } from './identity-note';
-import { startEpisode, endEpisode } from './episodes';
+import { episodeForTurn, episodeAnswer, endEpisode } from './episodes';
 import { readCard, refreshCard, prefetchNote, DRAWER_TURN } from './memory-card';
 import { boardLabel, event as recordEvent } from './board-queue';
 import { TurnTimer } from './turn-timing';
@@ -235,7 +235,7 @@ interface FallbackArgs {
  */
 interface FallbackResult {
   result: 'ok' | 'held' | 'failed' | 'stopped' | 'next';
-  steps: TurnStep[]; writeRan: boolean; markDone?: Promise<void>; next?: LadderPick;
+  steps: TurnStep[]; writeRan: boolean; markDone?: Promise<void>; next?: LadderPick; answer?: string;
   /** 다 막혀 모아 두었고 ⏸ 엔진 안내가 그것을 말한다 — ⏳ 안내를 안 올렸다(`holdToldByNotice`). */
   quietHold?: boolean;
 }
@@ -345,6 +345,7 @@ interface MessageEvent {
    */
   outcomeSink?: Partial<TurnOutcome>;
   replay?: boolean;
+  replayOriginalTs?: string;
   replayNote?: string;
   resumeSessionId?: string;
   heldSteps?: string[];
@@ -1860,10 +1861,10 @@ export class SlackHandler {
     const capture = event.captureId
       ? { id: event.captureId }
       : (text?.trim() && !event.deferFollow ? captureToInbox(text, 'slack', thread_ts, { channel, msgTs: ts }) : null);
-    // 세나 일지 시작 줄(`episodes.ts`) — 세나 DM 세션의 차례만, 세션을 띄우기 전에(받은 말을 잃지 않게). 다시 돌리는 차례는
-    // 처음 받을 때 이미 남겼으므로 안 남긴다
-    const episode = isDM && text?.trim() && !event.replay
-      ? startEpisode({ ts, text, pushed: !!(event as any).pushed }) : '';
+    // 재처리는 이번 차례의 번호로 남기고, 처음 받은 메시지의 일지 번호에 연결한다.
+    const episode = episodeForTurn({ ts, text: text ?? '', pushed: !!(event as any).pushed,
+      dm: isDM && (!event.replay || channel === config.assistant.dmChannel),
+      replay: event.replay, originalTs: event.replayOriginalTs });
     // **차례를 띄우기 전까지도 처리 중 기록을 둔다**(2026-10-15 검토) — 원문만 있고 기록도 실패 표시도 없으면, 문에서
     // 기다리다 재시작에 끊긴 말은 드레인 목록에 안 든다(실패 표시가 있는 것만 다시 돈다). 차례가 뜨면 아래에서 지운다.
     const waitRec = !event.replay && capture?.id ? waitKey(capture.id) : '';
@@ -2063,6 +2064,7 @@ export class SlackHandler {
     let turnEngine: Engine = 'claude';
     let fallbackSteps: TurnStep[] = [];
     let fallbackWrote = false;
+    let fallbackAnswer: string | undefined;
     /** 고르는 함수에 넘길 것 — 막힘은 부를 때마다 새로 읽는다(codex 한도 조회 포함). */
     const pickInput = async (o: Pick<PickInput, 'claudeOutcome' | 'writeRan'> = {}): Promise<PickInput> => ({
       origin, planMode: isPlanMode, resumeCmd: !!resumeData, hasFiles: processedFiles.length > 0,
@@ -2595,6 +2597,7 @@ export class SlackHandler {
               }
               if (fb.result === 'ok' || fb.result === 'held') {
                 turnEngine = rung;
+                if (channel === config.assistant.dmChannel) fallbackAnswer = fb.answer;
                 cliError = false;
                 // 「Claude·GPT 몫」이 남았으면 모아 두었다 — 결과는 막힘(드레인이 멈추고 회복 때 다시).
                 if (fb.result === 'held') {
@@ -2857,7 +2860,7 @@ export class SlackHandler {
         endEpisode(episode, {
           steps: [...stepLog.steps, ...fallbackSteps], writeRan: stepLog.writeRan || fallbackWrote,
           engine: turnEngine, outcome: outcomeFrom(turnBlock, cliError || turnThrew),
-          answer: currentMessages[currentMessages.length - 1] ?? '', session: session?.sessionId,
+          answer: episodeAnswer(currentMessages[currentMessages.length - 1] ?? '', fallbackAnswer), session: session?.sessionId,
         });
       }
 
@@ -3356,7 +3359,7 @@ export class SlackHandler {
     await this.handleMessage({
       type: 'message', channel: target.channel, user, text: item.text, ts,
       ...(target.thread ? { thread_ts: target.thread } : {}),
-      pushed: true, replay: true, captureId: item.id, outcomeSink,
+      pushed: true, replay: true, replayOriginalTs: item.msg_ts, captureId: item.id, outcomeSink,
       replayNote: replayNote(item, unseen),
       ...(item.session_id ? { resumeSessionId: item.session_id } : {}),
       // 세션이 없어도 「이미 한 것」은 싣는다 — GPT · agy 가 쓰다 끊긴 것을 새 차례로 이어 간다(2026-10-15 검토). 또
@@ -3564,7 +3567,7 @@ export class SlackHandler {
         // 쓰기가 하나도 없었으면(조회 · 잡담) 캡처를 닫는다 — 쓰기가 있었으면 `tasks.py` 가 스스로 닫았다.
         if (captureId && !writeRan && !claudeWrites) await dropCapture(captureId, '대체 엔진이 답함');
         appendLedger({ channel, engine: 'claude-api', model: 'sonnet', captureId, outcome: 'ok' });
-        return { result: 'ok', steps, writeRan };
+        return { result: 'ok', steps, writeRan, answer: reply };
       }
       // 키가 거부됨(폐기 · 오타) — 전송 탭은 사용량 · 과부하만 가르므로 여기서 인증 막힘으로 적는다. 안 적으면 차례마다
       // 한 번씩 헛시도한다. **이 칸에만 건다** — 구독 Claude 에 걸면 토큰이 죽은 날 모든 차례가 크레딧으로 흐른다.
@@ -3655,7 +3658,7 @@ export class SlackHandler {
         // 쓰기가 하나도 없었으면(조회 · 잡담) 캡처를 닫는다 — 쓰기가 있었으면 `tasks.py` 가 스스로 닫았다.
         if (captureId && !r.writeRan && !claudeWrites) await dropCapture(captureId, '대체 엔진이 답함');
         appendLedger({ channel, engine: 'codex', model, captureId, outcome: 'ok' });
-        return { result: 'ok', steps, writeRan: r.writeRan };
+        return { result: 'ok', steps, writeRan: r.writeRan, answer: reply };
       }
       appendLedger({ channel, engine: 'codex', model, captureId, outcome: r.kind });
       // 다음 칸(6단계 agy)이 있으면 그리로 — GPT 가 돌린 명령은 「이미 한 것」으로 넘어간다.
@@ -3785,12 +3788,16 @@ export class SlackHandler {
       const quiet = isQuietReply(plan.reply);
       const trouble = incomplete || ran.runs.some((x) => x.notes.length);
       const silent = !!(event as any).pushed && quiet && !trouble && !plan.needsFull;
+      let answer = '';
       if (!silent) {
         const held = plan.needsFull
           ? `${NEEDS_FULL_LINE}${plan.needsFullReason ? ` — ${plan.needsFullReason}` : ''}`
           : incomplete ? INCOMPLETE_LINE : '';
         const body = [quiet ? '' : plan.reply, report, held].filter(Boolean).join('\n\n');
-        if (body) await a.say({ text: this.formatMessage(body, true), thread_ts: a.replyTs });
+        if (body) {
+          await a.say({ text: this.formatMessage(body, true), thread_ts: a.replyTs });
+          answer = body;
+        }
         // 엔진이 바뀐 첫 답에만 붙인다(V3 · `shouldMark`) — 서랍 차례는 늘(서랍 답에 남는 글).
         if ((event as any).drawer || (!engineNoticeOnly() && shouldMark(rung, a.block, priorWrites || undefined))) {
           const marker = agyMarkerLines({
@@ -3807,12 +3814,12 @@ export class SlackHandler {
         const markDone = this.markTurnFailed(captureId, 'limit', { steps: [...a.claudeSteps, ...steps, ...notRun] },
           a.sessionId, event, a.files, 'full');
         appendLedger({ channel, engine: rung, model: display, captureId, outcome: 'hold' });
-        return { result: 'held', steps, writeRan: wrote, markDone };
+        return { result: 'held', steps, writeRan: wrote, markDone, answer };
       }
       // 쓰기가 하나도 없었으면(조회 · 잡담 · 되물음) 캡처를 닫는다 — 명령이 돌았으면 `tasks.py` 가 스스로 닫았다.
       if (captureId && !wrote && !priorWrites) await dropCapture(captureId, '대체 엔진이 답함');
       appendLedger({ channel, engine: rung, model: display, captureId, outcome: 'ok' });
-      return { result: 'ok', steps, writeRan: wrote };
+      return { result: 'ok', steps, writeRan: wrote, answer };
     } finally {
       if (this.activeProcesses.get(sessionKey) === handle) this.activeProcesses.delete(sessionKey);
     }
