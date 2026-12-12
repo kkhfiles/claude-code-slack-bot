@@ -788,6 +788,95 @@ interface RetryEntry {
   run?: ReportRun | null;
 }
 
+/**
+ * 결정론 러너를 세션보다 **먼저** 띄우는 분석 종 — 무엇을 어디서 띄우나.
+ *
+ * 데일리 둘은 `daily_pipeline_run`(레포 루트에서 `-m mycelium.batch…`), 주간 셋은
+ * `_detached_runner` 공통부를 쓰는 러너(`mycelium/` 에서 `-m batch.…`)라 cwd 가 다르다.
+ *
+ * 주간 셋은 2026-09-09 에 「아직 이 실패를 안 냈으므로」 빼 두었는데, 09-12 토요일에
+ * archive-sync·product-docs 가 같은 모양으로 갔다(7초 · 도구 0회 · 되묻고 종료 ·
+ * `completed` 기록). 이중 기동 가드는 `_detached_runner.Runner.already_launched` 로
+ * 먼저 넣었다(2026-09-14) — 가드 없이 이 표에 넣으면 프롬프트의 두 번째 호출이
+ * 「완주한다」는 거짓 성공 메시지를 세션에 주고 그 회차의 부팅 로그를 지운다.
+ *
+ * 여기 없는 종은 러너가 없는 종이다(세션이 직접 돌린다). 세션은 러너 완주(정오 약 1시간)를 기다려 해설을 쓴다.
+ */
+export const RUNNER_PRELAUNCH_BY_TYPE: Record<string, { argv: string[]; cwdSub?: string }> = {
+  'data-sync': { argv: ['-m', 'mycelium.batch.daily_pipeline_run', '--cycle', 'midnight', '--detach'] },
+  'data-sync-noon': { argv: ['-m', 'mycelium.batch.daily_pipeline_run', '--cycle', 'noon', '--detach'] },
+  'product-docs-sync': { argv: ['-m', 'batch.product_docs_weekly_sync', '--detach'], cwdSub: 'mycelium' },
+  'archive-sync': { argv: ['-m', 'batch.archive_weekly_sync', '--detach'], cwdSub: 'mycelium' },
+  'kg-regression': { argv: ['-m', 'batch.kg_regression_weekly', '--detach'], cwdSub: 'mycelium' },
+  'discovery-improvement': { argv: ['-m', 'batch.discovery_weekly', '--detach'], cwdSub: 'mycelium' },
+};
+
+/**
+ * 분석 세션의 폴백 범위 — **러너를 기다리는 종은 다른 엔진으로 넘기지 않는다**(`null`, 2026-12-12 실장님 결정
+ * 정오해설고침 「둘다」). 12/11 정오 동기화를 받은 Codex 가 러너 완주를 기다리지 않고 6분 만에 「진행 중이라 확인 못 함」으로
+ * 끝나 해설이 빠졌다(전날 Claude 는 1시간 기다려 마침). 한도면 결과가 그대로 한도로 돌아와 재시도 대기열이 Claude 회복 뒤에 잇는다.
+ */
+export function analysisFallbackScope(type: string, cwd: string, writable: string[]): { cwd: string; writable: string[] } | null {
+  return RUNNER_PRELAUNCH_BY_TYPE[type] ? null : { cwd, writable };
+}
+
+/** 러너 종 재시도를 미룬 뒤 다시 보는 간격. */
+export const RUNNER_RETRY_RECHECK_MS = 30 * 60_000;
+
+/**
+ * 재시도 계획이 Claude 회복을 기다려야 하나 — 러너 종이 들었고 Claude 를 못 쓸 때. 러너 종은 다른 엔진으로 안 넘기므로 지금 돌리면
+ * 곧장 한도로 끝나 한 번뿐인 재시도를 버린다(`retryHeld` 는 GPT 가 받을 수 있으면 돌리게 되어 있다).
+ */
+export function retryWaitsForClaude(queue: { type: string }[], claudeUnavailable: boolean): boolean {
+  return claudeUnavailable && queue.some((e) => !!RUNNER_PRELAUNCH_BY_TYPE[e.type]);
+}
+
+/** 봇 재시작으로 끊긴 분석 회차 하나. */
+export interface InterruptedRun {
+  type: string;
+  slot: string;
+  runId: string;
+  schedule: string;
+  trigger: RunTrigger;
+}
+
+/**
+ * 봇 재시작으로 끊긴 러너 분석 회차를 고른다(2026-12-12 실장님 결정 정오해설고침 「둘다」) — 11/30 정오 동기화가 세션이 러너를
+ * 기다리던 12:47 재시작으로 끊겨 결과 줄 없이 남았고, 저녁 정리 작업이 해설 없는 기계본으로 저장했다.
+ *
+ * 고르는 것: report-log 에 열린 채(`open`) 있는 러너 종 회차 중 `maxAgeMs` 안에 열린 것(정리 작업이 닫기 전), 기록 파일에 그 예정일과
+ * 종의 계획 줄이 있고, 그 회차의 결과 줄과 다시 넣은 줄(`requeue`)이 없고, 이미 재시도 계획에 든 회차가 아닌 것. 한 회차는 한 번만
+ * 다시 넣는다 — 재시작이 거듭돼도 무한히 돌지 않게.
+ */
+export function interruptedRuns(
+  runs: { run_id?: string; type?: string; slot?: string; trigger?: string; status?: string; opened_at?: string }[],
+  journal: Record<string, unknown>[],
+  queued: Set<string>,
+  nowMs: number,
+  maxAgeMs: number,
+): InterruptedRun[] {
+  const closed = new Set<string>();
+  const planOf = new Map<string, string>();     // `${slot}|${type}` → schedule
+  for (const r of journal) {
+    if ((r.kind === 'outcome' || r.kind === 'requeue') && typeof r.runId === 'string') closed.add(r.runId);
+    if (r.kind === 'plan' && typeof r.slot === 'string' && typeof r.schedule === 'string' && Array.isArray(r.planned)) {
+      for (const t of r.planned) if (typeof t === 'string') planOf.set(`${r.slot}|${t}`, r.schedule);
+    }
+  }
+  const out: InterruptedRun[] = [];
+  for (const r of runs) {
+    if (r.status !== 'open' || !r.run_id || !r.type || !r.slot || !RUNNER_PRELAUNCH_BY_TYPE[r.type]) continue;
+    const opened = Date.parse(r.opened_at ?? '');
+    if (!Number.isFinite(opened) || nowMs - opened > maxAgeMs || opened > nowMs) continue;
+    if (closed.has(r.run_id) || queued.has(r.run_id)) continue;
+    const schedule = planOf.get(`${r.slot}|${r.type}`);
+    if (!schedule) continue;
+    const trigger: RunTrigger = r.trigger === 'manual' || r.trigger === 'retry' ? r.trigger : 'scheduled';
+    out.push({ type: r.type, slot: r.slot, runId: r.run_id, schedule, trigger });
+  }
+  return out;
+}
+
 /** 스케줄러가 밖에서 받는 것 — 시험이 가짜로 바꾼다. */
 export interface SchedulerDeps {
   /** report-log 명령(`runReportLog` 와 같은 모양). 실패도 `{ error }` 로 — 던지지 않는다. */
@@ -3168,14 +3257,7 @@ export class AssistantScheduler {
    *
    * 여기 없는 종은 러너가 없는 종이다(세션이 직접 돌린다).
    */
-  private static readonly RUNNER_PRELAUNCH_BY_TYPE: Record<string, { argv: string[]; cwdSub?: string }> = {
-    'data-sync': { argv: ['-m', 'mycelium.batch.daily_pipeline_run', '--cycle', 'midnight', '--detach'] },
-    'data-sync-noon': { argv: ['-m', 'mycelium.batch.daily_pipeline_run', '--cycle', 'noon', '--detach'] },
-    'product-docs-sync': { argv: ['-m', 'batch.product_docs_weekly_sync', '--detach'], cwdSub: 'mycelium' },
-    'archive-sync': { argv: ['-m', 'batch.archive_weekly_sync', '--detach'], cwdSub: 'mycelium' },
-    'kg-regression': { argv: ['-m', 'batch.kg_regression_weekly', '--detach'], cwdSub: 'mycelium' },
-    'discovery-improvement': { argv: ['-m', 'batch.discovery_weekly', '--detach'], cwdSub: 'mycelium' },
-  };
+  private static readonly RUNNER_PRELAUNCH_BY_TYPE = RUNNER_PRELAUNCH_BY_TYPE;
 
   /**
    * 결정론 러너를 detach 로 띄운다 — **세션이 뜨기 전에**.
@@ -4621,6 +4703,17 @@ export class AssistantScheduler {
     const plans = this.loadRetryPlans();
     const peek = plans.find((p) => p.id === id);
     if (!peek) return false;
+    // 러너 종이 든 계획은 Claude 를 쓸 수 있을 때만(`retryWaitsForClaude`) — 회복 때 `onEngineRecover` 가 다시 부른다
+    if (retryWaitsForClaude(peek.queue, this.claudeUnavailable())) {
+      // 실장님 작업 중 보류가 풀릴 때는 회복 신호가 없어 30분 뒤에 다시 본다(타이머 없이 두면 재시작 때까지 묻힌다)
+      peek.due = nowMs + RUNNER_RETRY_RECHECK_MS;
+      this.saveRetryPlans(plans);
+      this.armRetryPlan(peek);
+      this.logger.info(`한도 재시도를 미룹니다 — 러너 종이라 Claude 를 기다림 (${why})`, {
+        id, types: peek.queue.map((e) => e.type), due: new Date(peek.due).toISOString(),
+      });
+      return false;
+    }
     const clamped = clampDailyRetryTime(peek.schedule, new Date(nowMs));
     if (clamped.getTime() > nowMs) {
       peek.due = clamped.getTime();
@@ -4645,6 +4738,8 @@ export class AssistantScheduler {
    * 막혀 있으면 파일에 둔다(회복 때 `runDueAnalysisRetries`).
    */
   async rearmAnalysisRetries(now: number = Date.now()): Promise<void> {
+    await this.requeueInterruptedRuns(now).catch((err) =>
+      this.logger.warn('재시작으로 끊긴 분석 회차를 못 찾았습니다(무시)', { error: (err as Error)?.message }));
     const plans = this.loadRetryPlans();
     if (plans.length === 0) return;
     this.logger.info('한도 재시도 계획을 다시 겁니다', { plans: plans.map((p) => [p.id, new Date(p.due).toISOString()]) });
@@ -4657,6 +4752,66 @@ export class AssistantScheduler {
    * 하나라도 사용량이 남아있다면(크레딧 포함), 적절히 폴백」). 그전에는 Claude 만 봐서, GPT 가 먼저 풀려도 13종 보고서가
    * Claude 주간 회복까지 기다렸다(11/07 58시간). 폴백이 받으면 재시도는 `spawnOrFallback` 의 GPT 칸으로 간다.
    */
+  /**
+   * 기동 때 — 봇 재시작으로 끊긴 러너 분석 회차를 같은 회차 그대로 재시도 대기열에 넣는다(`interruptedRuns`, 2026-12-12 실장님 결정
+   * 정오해설고침 「둘다」). 기록 파일에 `requeue` 줄을 먼저 남겨 한 회차는 한 번만 넣는다. 정리 작업보다 앞(6시간 안)만 본다.
+   */
+  private async requeueInterruptedRuns(now: number): Promise<void> {
+    const since = kstDate(new Date(now - 2 * 86_400_000));
+    const runs = await this.reportLog('report_log', ['runs', '--since', since]);
+    if (!Array.isArray(runs)) return;
+    const queued = new Set(this.loadRetryPlans().flatMap((p) => p.queue.map((e) => e.run?.runId)).filter((x): x is string => !!x));
+    const found = interruptedRuns(runs, this.readAnalysisJournals(now, 3), queued, now, RUN_SWEEP_OLDER_THAN_HOURS * 3_600_000);
+    if (found.length === 0) return;
+    const groups = new Map<string, InterruptedRun[]>();
+    for (const f of found) {
+      const k = `${f.schedule}|${f.slot}|${f.trigger}`;
+      groups.set(k, [...(groups.get(k) ?? []), f]);
+    }
+    for (const g of groups.values()) {
+      const { schedule, slot, trigger } = g[0];
+      const queue: RetryEntry[] = g.map((f) => ({
+        type: f.type, run: { runId: f.runId, out: path.join(reportLogState(), 'tmp', `${f.runId}.md`), type: f.type, slot: f.slot },
+      }));
+      for (const f of g) {
+        this.appendAnalysisJournal(schedule, { kind: 'requeue', slot, trigger, type: f.type, runId: f.runId, why: 'restart' });
+      }
+      this.logger.warn('재시작으로 끊긴 분석 회차를 재시도 대기열에 넣습니다', { schedule, slot, types: g.map((f) => f.type) });
+      errorCollector.add('AssistantScheduler', `재시작으로 끊긴 분석 회차 다시 잇기 (${g.map((f) => f.type).join(', ')} ${slot})`);
+      this.scheduleAnalysisRetry(schedule, { slot, trigger }, queue, new Date(now));
+    }
+  }
+
+  /** 최근 `days` 일의 분석 기록 파일 줄 — 파일 이름의 날짜는 쓴 날(예정일이 아님)이라 며칠을 함께 읽는다. 못 읽은 줄은 건너뜀. */
+  private readAnalysisJournals(now: number, days: number): Record<string, unknown>[] {
+    const dir = path.join(this.workingDir, 'reports', 'pipeline-runs');
+    const out: Record<string, unknown>[] = [];
+    for (let i = 0; i < days; i++) {
+      const day = kstDate(new Date(now - i * 86_400_000));
+      let names: string[] = [];
+      try {
+        names = fs.readdirSync(dir).filter((n) => n.startsWith(`${day}-analysis-`) && n.endsWith('.jsonl'));
+      } catch {
+        return out;
+      }
+      for (const n of names) {
+        let text = '';
+        try { text = fs.readFileSync(path.join(dir, n), 'utf-8'); } catch { continue; }
+        for (const line of text.split('\n')) {
+          if (!line.trim()) continue;
+          try { out.push(JSON.parse(line)); } catch { /* 깨진 줄 */ }
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Claude 1차를 지금 못 띄우나 — `spawnOrFallback` 과 같은 기준(막힘, 구독 멈춤, 실장님 작업 중 보류, 크레딧 물길이 닫힘). */
+  private claudeUnavailable(): boolean {
+    const blocked = engineState.isBlocked('claude') || !!claudeSubscriptionStop();
+    return (blocked || busyHold()) && !routeCreditOpen();
+  }
+
   private async retryHeld(): Promise<boolean> {
     // 구독 멈춤(결제 실패 · 해지)도 Claude 막힘이다 — `spawnOrFallback` 과 같은 기준(12/07 독립 검토)
     if (!engineState.isBlocked('claude') && !claudeSubscriptionStop()) return false;
@@ -4980,7 +5135,8 @@ export class AssistantScheduler {
         allowedTools,
         appendSystemPrompt: system,
         additionalDirectories: tmpOpen,
-        fallbackScope: { cwd: this.workingDir, writable: [...codexWritableDirs(), ...tmpOpen] },
+        // 러너를 기다리는 종은 폴백 없음(`analysisFallbackScope` — 한도면 재시도 대기열이 Claude 회복 뒤에 잇는다)
+        fallbackScope: analysisFallbackScope(type, this.workingDir, [...codexWritableDirs(), ...tmpOpen]),
         env,
         resumeSessionId,
         skipMcp: true,
