@@ -195,9 +195,24 @@ eq('붙일 것 없으면 빈 문자열',
     'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT, isPrivate: () => false });
   eq(`스레드는 최근 댓글 순으로 ${MAX_THREADS}개까지`, seen, many.slice(-MAX_THREADS).reverse().map((m) => m.ts));
 
-  // 스레드 하나를 못 읽으면 덩어리 전체가 빈 문자열(차례는 그대로 뜬다) — 반쪽짜리를 붙이지 않는다
-  const flaky = { conversations: { history: async () => ({ messages: top }), replies: async () => { throw new Error('ratelimited'); } } };
-  eq('스레드를 못 읽으면 빈 문자열', await readUnseen(flaky, 'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT, isPrivate: () => false }), '');
+  // 스레드 하나를 못 읽어도 최상위 글은 붙는다 — 고치기 전(history 만)보다 나빠지면 안 된다
+  const withTop = [...top, me(1050, '최상위 새 글')];
+  const flaky = { conversations: { history: async () => ({ messages: withTop }), replies: async () => { throw new Error('ratelimited'); } } };
+  const f = await readUnseen(flaky, 'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT, isPrivate: () => false });
+  ok('스레드를 못 읽어도 최상위 글은 붙는다', /최상위 새 글/.test(f) && !/스레드 댓글/.test(f));
+
+  // 스레드 첫 글이 개인 글이면 이름표에 조각을 안 싣는다
+  const p = await readUnseen(client, 'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT,
+    isPrivate: (s) => s.includes('Max 구독') });
+  ok('개인 글인 첫 글은 이름표에 안 실린다', !/Max 구독/.test(p) && /「개인 글」 글에 단 것/.test(p));
+
+  // 채널에도 보낸 댓글(thread_broadcast)은 최상위 글로 한 번만
+  const bc = { conversations: {
+    history: async () => ({ messages: [bot(1000, '물음', { reply_count: 1, latest_reply: '1020' }), me(1020, '방에도 보낸 답', { subtype: 'thread_broadcast' })] }),
+    replies: async () => ({ messages: [bot(1000, '물음'), me(1020, '방에도 보낸 답', { subtype: 'thread_broadcast' })] }),
+  } };
+  const b = await readUnseen(bc, 'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT, isPrivate: () => false });
+  eq('채널에도 보낸 댓글은 한 번만', (b.match(/방에도 보낸 답/g) ?? []).length, 1);
 }
 
 // ── 세션에 넘기는 글이 붙인 것인가 — 소스에서 센다 ───────────────────────────

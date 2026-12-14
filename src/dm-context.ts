@@ -253,12 +253,20 @@ export async function readUnseen(
       .filter((m) => (m.reply_count ?? 0) > 0 && Number(m.latest_reply ?? 0) > since && m.ts && m.ts !== o.currentTs)
       .sort((a, b) => Number(b.latest_reply) - Number(a.latest_reply))
       .slice(0, MAX_THREADS);
+    // 스레드 하나를 못 읽어도 최상위 글은 붙인다 — 고치기 전에는 history 만 읽어 이 실패가 없었다(재검토)
     const replies = await Promise.all(threads.map(async (t) => {
-      const rr = await client.conversations.replies({ channel, ts: String(t.ts), limit: 30, include_all_metadata: true });
-      const head = String(t.text ?? '').replace(/\s+/g, ' ').trim().slice(0, THREAD_HEAD_CHARS);
-      return (rr.messages ?? [])
-        .filter((m) => m.ts !== t.ts && Number(m.ts) > since)
-        .map((m) => ({ ...m, thread_head: head }));
+      try {
+        const rr = await client.conversations.replies({ channel, ts: String(t.ts), limit: 30, include_all_metadata: true });
+        const full = String(t.text ?? '').replace(/\s+/g, ' ').trim();
+        // 첫 글 앞부분도 개인 글 문을 거친다 — 댓글만 거르면 첫 글 조각이 이름표로 샌다
+        const head = o.isPrivate(full) ? '개인 글' : full.slice(0, THREAD_HEAD_CHARS);
+        return (rr.messages ?? [])
+          .filter((m) => m.ts !== t.ts && Number(m.ts) > since && m.subtype !== 'thread_broadcast')
+          .map((m) => ({ ...m, thread_head: head }));
+      } catch (error) {
+        logger.warn('스레드 댓글을 못 읽어 그 스레드만 뺍니다', { why: String((error as any)?.data?.error ?? (error as Error)?.message ?? error) });
+        return [];
+      }
     }));
     return unseenBlock([...top, ...replies.flat()], { ...o, sinceSec: since });
   })();
