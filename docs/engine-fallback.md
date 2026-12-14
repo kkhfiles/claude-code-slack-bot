@@ -147,6 +147,10 @@
 - **까닭** — `Claude 사용량 소진(풀림 …)`, `Claude 과부하`, 시각을 모르면 `(다시 확인 …)`
 - **agy 칸** — `↪ <표시 이름> 가 답함` 뒤에 앞 칸마다 까닭(아래 「6단계 — agy 두 칸」)
 
+## 답의 내부 번호 — `LABEL_GUARD_FALLBACK=on`(기본 꺼짐)
+
+Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop 훅으로 붙잡아 다시 쓰게 한다(`src/internal-labels.ts`). 대체 칸 셋(크레딧, GPT, agy)은 한 번 부르고 끝나 그 길이 없으므로, 켜면 답의 번호를 서랍 답과 같은 보통 말로 바꿔 넣는다(`scrubFallbackReply`, 업무 비서 `sena_labels.scrub` 과 같은 결과). 거르는 차례는 Claude 칸과 같다 — 사람이 친 DM 이고 번호를 묻는 말이 아닐 때.
+
 ## 엔진 안내 — `ENGINE_NOTICE=on`
 
 - **사다리** — 실제로 붙은 칸만(`dmLadder`), 폴백이 꺼져 있으면 Claude 하나
