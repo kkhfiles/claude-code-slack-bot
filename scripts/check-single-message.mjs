@@ -65,8 +65,10 @@ ok('메일 차례도 표시로 상태 줄을 거름', singleSay.includes('if (!m
   && singleSay.indexOf('isStatusMessage(msg)') < singleSay.indexOf('seen(text, mk)'));
 ok('차례 첫 상태 줄에 표시를 닮', handler.includes('say(markStatus({ text: statusLine, thread_ts: replyTs }))'));
 ok('글자로 상태 줄을 가리는 곳이 없음', !/isStatusLine|isSenaStatus/.test(handler));
-const cancelAt = handler.indexOf('Cancelling existing CLI process for session');
-const beforeCancel = handler.slice(Math.max(0, cancelAt - 1500), cancelAt);
+// 기준점을 못 찾으면 -1 이라 아래 자르기가 파일 거의 전체가 되어 조건 없이 통과한다(12/14 로그 문구를 바꿨을 때 그랬다)
+const cancelAt = handler.indexOf('새 DM 으로 앞 차례를 끊음');
+ok('앞 차례를 끊는 자리를 찾음', cancelAt >= 0);
+const beforeCancel = cancelAt >= 0 ? handler.slice(Math.max(0, cancelAt - 1500), cancelAt) : '';
 ok('봇이 넣은 차례는 앞 차례를 끊기 전에 기다림', beforeCancel.includes('(event as any).pushed || event.replay')
   && beforeCancel.includes('while (this.activeProcesses.get(sessionKey) && Date.now() < until)'));
 
