@@ -1789,8 +1789,8 @@ export interface CodexTurnOpts {
   /** 웹 검색을 끈다(`web_search=disabled`) — 남이 쓴 메일 본문이 든 차례(2026-11-23 「메일실험 → 막기먼저」). Claude 차례는
    *  `disallowedTools` 로 막았는데 GPT 로 넘어간 차례는 codex 기본 웹 검색이 그대로 열려 있었다. */
   noWeb?: boolean;
-  /** 쓰기 모래상자의 네트워크를 연다(`sandbox_workspace_write.network_access=true`) — codex 기본은 막힘이라 gh, git push, 노션 쓰기가
-   *  실패했다(2026-12-14 `codex sandbox` 실측, 실장님 결정 분석네트워크 「열기」). 읽기 전용 차례에는 안 듣는다. */
+  /** 쓰기 모래상자의 네트워크를 연다(`sandbox_workspace_write.network_access=true`) — codex 기본은 막힘이라 gh 와 노션 쓰기가
+   *  실패한다(2026-12-14 `codex sandbox` 실측, 실장님 결정 분석네트워크 「열기」). 읽기 전용 차례에는 안 듣는다. */
   network?: boolean;
 }
 

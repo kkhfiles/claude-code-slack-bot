@@ -481,7 +481,7 @@ try { fs.unlinkSync(evFile); } catch { /* 없으면 그만 */ }
        codexTurnArgs({ ...base, noWeb: true }, outFile).includes('web_search=disabled'));
     ok('보통 차례는 웹 검색 설정을 안 건드린다', !codexTurnArgs(base, outFile).some((f) => f.startsWith('web_search')));
     // 정기 분석이 GPT 로 넘어간 차례는 모래상자 네트워크를 연다(2026-12-14 실장님 결정 분석네트워크 「열기」, work-assistant
-    // TSK-141.20) — codex 기본값은 막힘이라 mycelium 이슈 분석의 gh 호출, 설정 점검의 push, 노션 쓰기가 조용히 실패했다(실측)
+    // TSK-141.20) — codex 기본값은 막힘이라 mycelium 이슈 분석의 gh 호출과 경쟁사 분석의 노션 쓰기가 실패한다(모래상자 실측)
     const NET = 'sandbox_workspace_write.network_access=true';
     ok('network 차례는 쓰기 모래상자 네트워크를 연다(따옴표 없이)', codexTurnArgs({ ...base, network: true }, outFile).includes(NET));
     ok('보통 차례는 네트워크 설정을 안 건드린다', !codexTurnArgs(base, outFile).some((f) => f.startsWith('sandbox_workspace_write')));

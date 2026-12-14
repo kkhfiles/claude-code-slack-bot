@@ -822,8 +822,8 @@ export function analysisFallbackScope(type: string, cwd: string, writable: strin
 
 /**
  * 정기 분석이 GPT 로 넘어갈 때 모래상자 네트워크를 여나 — 켜는 문 `.env` 의 `ANALYSIS_FALLBACK_NETWORK=on`(2026-12-14 실장님 결정
- * 분석네트워크 「열기」, work-assistant TSK-141.20). codex 기본은 막힘이라 mycelium 이슈 분석의 gh, 설정 점검의 push, 경쟁사 분석의
- * 노션 쓰기가 GPT 회차에서 조용히 실패했다(`codex sandbox` 실측 — 막힘이면 프록시 연결 실패, 열면 gh 와 파이썬이 됨).
+ * 분석네트워크 「열기」, work-assistant TSK-141.20). codex 기본은 막힘이라 mycelium 이슈 분석의 gh(이슈 읽기와 닫기)와 경쟁사 분석의
+ * 노션 쓰기가 GPT 회차에서 실패한다(`codex sandbox` 실측 — 막힘이면 프록시 연결 실패, 열면 gh 와 파이썬이 됨. 실제 분석 회차의 실패는 못 봄).
  */
 export function analysisFallbackNetwork(): boolean {
   return process.env.ANALYSIS_FALLBACK_NETWORK === 'on';
