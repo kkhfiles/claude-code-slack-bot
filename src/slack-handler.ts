@@ -62,6 +62,7 @@ import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
 import { LABEL_HOOKS, claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { ReplyBuffer } from './interim-text';
+import { TurnErrorTally } from './superseded-turn';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
   type HeldFile, type HeldItem } from './hold-replay';
@@ -467,6 +468,8 @@ export class SlackHandler {
   private lastCodexModel: string | null = null;
   /** `-stop` 이 끊은 손잡이 — Claude 가 돌던 다시 돌리기도 GPT · agy 처럼 그 캡처를 버린다(2026-10-15 검토). */
   private stoppedTurns?: WeakSet<TurnHandle>;
+  /** 같은 대화의 새 DM 이 끊은 손잡이 — 이미 성공한 차례면 뒤따르는 중단 결과를 오류로 안 센다(`superseded-turn.ts`). */
+  private supersededTurns?: WeakSet<TurnHandle>;
   // 보류 v2 — 밀린 것을 다시 돌리는 동안 같은 방의 새 차례는 기다린다(`hold-replay.ts`). 대화 처리기는
   // 같은 대화의 새 차례가 오면 앞 차례를 끊는데, 다시 돌리는 차례가 끊기면 반쯤 쓴 채로 남는다.
   private holdGate = new ChannelGate();
@@ -1925,7 +1928,8 @@ export class SlackHandler {
     }
     this.originalMessages.set(sessionKey, { channel, ts: originalMessageTs });
     if (existingProcess) {
-      this.logger.debug('Cancelling existing CLI process for session', { sessionKey });
+      this.logger.info('새 DM 으로 앞 차례를 끊음', { sessionKey });
+      (this.supersededTurns ??= new WeakSet()).add(existingProcess);
       existingProcess.interrupt();
     }
 
@@ -1996,6 +2000,8 @@ export class SlackHandler {
     let cliError = false;
     /** 이 차례에서 본 마지막 어시스턴트 메시지 — 차례가 성공으로 끝나야 세션의 이어 갈 지점이 된다. */
     let pendingAssistantUuid: string | undefined;
+    /** 결과를 오류로 셀지 — 성공 뒤 새 DM 이 끊어 생긴 중단 결과는 안 센다(사고 ic-20261214-1) */
+    const errorTally = new TurnErrorTally();
     // **띄우기 전 준비가 얼마나 먹나** (2026-08-29). 판 한 건 23.1초 중 이 구간이
     // 1.12초인데(75건 중앙값) **안에 로그가 하나도 없어 무엇이 도는지 몰랐다.**
     // 줄일 값이 있는지는 재 봐야 안다 — 짐작으로 손대지 않는다.
@@ -2488,7 +2494,12 @@ export class SlackHandler {
           }
 
           // Track error state
-          if (resultEvent.is_error) {
+          // 새 DM 이 끊은 차례가 이미 성공했으면 뒤따르는 중단 결과는 오류가 아니다 — 답은 나갔다
+          const verdict = errorTally.see(resultEvent, this.supersededTurns?.has(cliProcess) ?? false);
+          if (verdict === 'abort-after-success') {
+            this.logger.info('새 DM 으로 끊긴 차례가 이미 성공 — 중단 결과를 오류로 안 셈', { sessionKey });
+          }
+          if (verdict === 'error') {
             cliError = true;
             if (!turnErrorText) turnErrorText = String(resultEvent.result || resultEvent.subtype || '');
             // Handle rate limit from result
