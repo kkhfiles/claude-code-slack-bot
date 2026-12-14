@@ -1789,6 +1789,9 @@ export interface CodexTurnOpts {
   /** 웹 검색을 끈다(`web_search=disabled`) — 남이 쓴 메일 본문이 든 차례(2026-11-23 「메일실험 → 막기먼저」). Claude 차례는
    *  `disallowedTools` 로 막았는데 GPT 로 넘어간 차례는 codex 기본 웹 검색이 그대로 열려 있었다. */
   noWeb?: boolean;
+  /** 쓰기 모래상자의 네트워크를 연다(`sandbox_workspace_write.network_access=true`) — codex 기본은 막힘이라 gh, git push, 노션 쓰기가
+   *  실패했다(2026-12-14 `codex sandbox` 실측, 실장님 결정 분석네트워크 「열기」). 읽기 전용 차례에는 안 듣는다. */
+  network?: boolean;
 }
 
 /** codex 가 돌린 것 하나 — `done` 성공으로 끝남 · `failed` 실패로 끝남(종료 코드 · 상태) · 둘 다 없으면 결과 모름. */
@@ -1830,6 +1833,7 @@ export function codexTurnArgs(opts: CodexTurnOpts, outFile: string): string[] {
     '-c', `model_reasoning_effort=${opts.effort ?? SESSION_CODEX_EFFORT}`,
     // 따옴표 없이 — Windows 에서 셸을 지나며 `"` 가 인자를 깨뜨렸다(가짜 codex 시험이 잡음). codex 는 TOML 로 못 읽은 값을 글자로 받는다
     ...(opts.noWeb ? ['-c', 'web_search=disabled'] : []),
+    ...(write && opts.network ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
     '-o', outFile, '-',
   ];
 }

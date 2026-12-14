@@ -820,6 +820,15 @@ export function analysisFallbackScope(type: string, cwd: string, writable: strin
   return RUNNER_PRELAUNCH_BY_TYPE[type] ? null : { cwd, writable };
 }
 
+/**
+ * 정기 분석이 GPT 로 넘어갈 때 모래상자 네트워크를 여나 — 켜는 문 `.env` 의 `ANALYSIS_FALLBACK_NETWORK=on`(2026-12-14 실장님 결정
+ * 분석네트워크 「열기」, work-assistant TSK-141.20). codex 기본은 막힘이라 mycelium 이슈 분석의 gh, 설정 점검의 push, 경쟁사 분석의
+ * 노션 쓰기가 GPT 회차에서 조용히 실패했다(`codex sandbox` 실측 — 막힘이면 프록시 연결 실패, 열면 gh 와 파이썬이 됨).
+ */
+export function analysisFallbackNetwork(): boolean {
+  return process.env.ANALYSIS_FALLBACK_NETWORK === 'on';
+}
+
 /** 러너 종 재시도를 미룬 뒤 다시 보는 간격. */
 export const RUNNER_RETRY_RECHECK_MS = 30 * 60_000;
 
@@ -918,6 +927,8 @@ export interface SpawnOpts {
   /** Codex 폴백이 쓸 수 있는 곳. 주면 **기본 폴더 목록(비서 · 볼트 · 판) 대신 이것만** 연다 —
    *  폴백이 1차보다 넓게 쓰지 않게(2026-09-29 사용자 결정). `null` 이면 폴백을 안 한다. */
   fallbackScope?: { cwd: string; writable: string[] } | null;
+  /** Codex 폴백의 쓰기 모래상자에 네트워크를 연다 — 정기 분석만(`analysisFallbackNetwork`). 1차 Claude 는 네트워크 제한이 없다. */
+  fallbackNetwork?: boolean;
   /**
    * codex 뒤에 agy 두 칸(Gemini → agy Claude Sonnet · 막힘만 건너뜀)을 받는 일인가 — 6단계 · 켜는 문
    * `DM_FALLBACK_AGY=on`. `text` 글만 주고받는 일(카드 요약) · `focus` 지금 집중할 것(한 줄을 받아 봇이
@@ -3714,6 +3725,8 @@ export class AssistantScheduler {
         // 1차에 주던 환경 변수 그대로 — 전에는 codex 쪽에서 `CLAUDE_SCHEDULED` 등이 사라졌다.
         env: opts.env,
         label,
+        // 정기 분석만 네트워크를 연다(분석네트워크 · 쓰기 모래상자일 때만 codexTurnArgs 가 넘김)
+        network: opts.fallbackNetwork,
       });
       said = turn.kind === 'ok' ? turn.text.trim() : '';
       via = `codex ${cell?.model ?? '(기본 모델)'} ${sandbox}`;
@@ -5137,6 +5150,7 @@ export class AssistantScheduler {
         additionalDirectories: tmpOpen,
         // 러너를 기다리는 종은 폴백 없음(`analysisFallbackScope` — 한도면 재시도 대기열이 Claude 회복 뒤에 잇는다)
         fallbackScope: analysisFallbackScope(type, this.workingDir, [...codexWritableDirs(), ...tmpOpen]),
+        fallbackNetwork: analysisFallbackNetwork(),
         env,
         resumeSessionId,
         skipMcp: true,

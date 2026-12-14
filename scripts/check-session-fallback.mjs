@@ -480,9 +480,16 @@ try { fs.unlinkSync(evFile); } catch { /* 없으면 그만 */ }
     ok('noWeb 차례는 web_search=disabled 를 넘긴다(따옴표 없이 — 셸을 지나도 안 깨짐)',
        codexTurnArgs({ ...base, noWeb: true }, outFile).includes('web_search=disabled'));
     ok('보통 차례는 웹 검색 설정을 안 건드린다', !codexTurnArgs(base, outFile).some((f) => f.startsWith('web_search')));
+    // 정기 분석이 GPT 로 넘어간 차례는 모래상자 네트워크를 연다(2026-12-14 실장님 결정 분석네트워크 「열기」, work-assistant
+    // TSK-141.20) — codex 기본값은 막힘이라 mycelium 이슈 분석의 gh 호출, 설정 점검의 push, 노션 쓰기가 조용히 실패했다(실측)
+    const NET = 'sandbox_workspace_write.network_access=true';
+    ok('network 차례는 쓰기 모래상자 네트워크를 연다(따옴표 없이)', codexTurnArgs({ ...base, network: true }, outFile).includes(NET));
+    ok('보통 차례는 네트워크 설정을 안 건드린다', !codexTurnArgs(base, outFile).some((f) => f.startsWith('sandbox_workspace_write')));
+    ok('읽기 전용 차례는 network 를 받아도 안 연다(1차보다 넓게 안 돎)',
+       !codexTurnArgs({ ...base, sandbox: 'read-only', network: true }, outFile).includes(NET));
   }
-  for (const [sandbox, noWeb] of [['workspace-write', false], ['read-only', false], ['workspace-write', true]]) {
-    const flags = codexTurnArgs({ workingDirectory: os.tmpdir(), sandbox, model: 'gpt-6.1-sol', effort: 'low', noWeb }, outFile);
+  for (const [sandbox, noWeb, network] of [['workspace-write', false], ['read-only', false], ['workspace-write', true], ['workspace-write', false, true]]) {
+    const flags = codexTurnArgs({ workingDirectory: os.tmpdir(), sandbox, model: 'gpt-6.1-sol', effort: 'low', noWeb, network }, outFile);
     ok(`${sandbox} — --sandbox 와 --approve-for-me 를 같이 안 준다`, !(flags.includes('-s') && flags.includes('--approve-for-me')));
     const r = spawnSync('codex', flags, {
       input: '', encoding: 'utf-8', shell: process.platform === 'win32', timeout: 30_000,
@@ -549,6 +556,18 @@ ok('크레딧 칸 직접 호출은 creditScheduled 안 하나', (() => {
   const body = src.slice(src.indexOf('private async creditScheduled('), src.indexOf('private async agyScheduled('));
   return [...body.matchAll(/await this\.spawnSession\(/g)].length === 1;
 })());
+// 분석네트워크(12/14) — 정기 분석 회차만 켜는 문(ANALYSIS_FALLBACK_NETWORK)을 거쳐 network 를 넘기고, 폴백이 그것을 codex 에 넘김
+ok('정기 분석 회차가 네트워크 문을 넘김', /fallbackNetwork: analysisFallbackNetwork\(\)/.test(src));
+ok('예약 일 GPT 폴백이 network 를 codex 에 넘김', /network: opts\.fallbackNetwork/.test(src));
+{
+  const { analysisFallbackNetwork } = await import('../dist/assistant-scheduler.js');
+  const was = process.env.ANALYSIS_FALLBACK_NETWORK;
+  delete process.env.ANALYSIS_FALLBACK_NETWORK;
+  eq('켜는 문이 없으면 닫힘', analysisFallbackNetwork(), false);
+  process.env.ANALYSIS_FALLBACK_NETWORK = 'on';
+  eq('ANALYSIS_FALLBACK_NETWORK=on 이면 열림', analysisFallbackNetwork(), true);
+  if (was === undefined) delete process.env.ANALYSIS_FALLBACK_NETWORK; else process.env.ANALYSIS_FALLBACK_NETWORK = was;
+}
 
 fs.rmSync(STATE_DIR, { recursive: true, force: true });
 
