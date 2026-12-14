@@ -104,19 +104,9 @@ export function senaStep(name: string, input: unknown): string {
   return senaStatus(stepLabel(name, input));
 }
 
-const ALL = new Set([
-  SENA_UNKNOWN, ...Object.values(SENA),
-  ...Object.values(SENA_LINES).flatMap((bands) => Object.values(bands).flat()),
-]);
-
 const WRITING = new Set(Object.values(SENA_LINES.writing).flat());
 
 /** 지금 상태 줄이 이미 작성 줄인지 — 중간 글이 올 때마다 다른 말로 바꿔 쓰지 않게. */
 export function isSenaWriting(text: string): boolean {
   return WRITING.has(text);
-}
-
-/** 이 글이 세나 진행 표시 한 줄인지 — 서랍 차례와 메일 차례가 첫 상태 줄을 답으로 착각하지 않게. */
-export function isSenaStatus(text: string): boolean {
-  return ALL.has(text.trim());
 }

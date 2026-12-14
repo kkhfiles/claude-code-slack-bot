@@ -10,7 +10,7 @@
  *      첫 줄 · 계획 줄 · 작성 줄은 Tension 다섯 구간마다 넷 이상이고(2026-12-02 실장 「반영」), 고른 말이 그 구간 것이며
  *      바로 앞 세 번과 안 겹친다
  *   2. 고르는 기준은 서랍과 같다 — 같은 도구 호출이면 같은 갈래(업무 판 · 메일 · 하위 에이전트)
- *   3. 상태 줄로 알아본다 — 서랍 차례와 메일 차례가 첫 상태 줄을 답으로 착각하지 않게(`isStatusLine`)
+ *   3. (서랍 차례와 메일 차례가 첫 상태 줄을 답으로 안 세는 것은 글자가 아니라 봇이 단 표시로 가린다 — `check:singlemsg`)
  *   4. 소스 배선 — DM 차례는 첫 줄 · 도구 줄 · 작성 줄을 이 문구로 쓰고, 도구 이름 줄은 채널에서만 쓴다
  *
  * **외부 서비스를 안 부른다.**
@@ -23,9 +23,8 @@ import { fileURLToPath } from 'node:url';
 const fails = [];
 const ok = (label, cond) => { if (!cond) fails.push(label); };
 
-const { senaStep, senaStatus, isSenaStatus, isSenaWriting, senaLine, tensionBand, SENA_LINES } = await import('../dist/dm-progress.js');
+const { senaStep, senaStatus, isSenaWriting, senaLine, tensionBand, SENA_LINES } = await import('../dist/dm-progress.js');
 const { allStepLabels, stepLabel } = await import('../dist/drawer-progress.js');
-const { isStatusLine } = await import('../dist/single-message.js');
 
 // ── 1. 문구 ───────────────────────────────────────────────────────────────
 const labels = allStepLabels();
@@ -83,12 +82,6 @@ for (const [[name, input], want] of cases) {
   ok(`${name} 은 서랍 줄 「${stepLabel(name, input)}」에서 옴`, got === senaStatus(stepLabel(name, input)));
 }
 
-// ── 3. 상태 줄로 알아봄 ──────────────────────────────────────────────────
-for (const s of [...pooled, ...labels.map(senaStatus)]) {
-  ok(`「${s}」를 상태 줄로 알아봄`, isStatusLine(s) && isSenaStatus(s));
-}
-ok('옛 상태 줄도 그대로 알아봄(채널)', isStatusLine('🤔 *생각 중...*'));
-ok('세나 답은 상태 줄 아님', !isStatusLine('업무 판 보고 있어요. 그런데 TSK-48 은 이미 끝났어요'));
 
 // ── 4. 소스 배선 ─────────────────────────────────────────────────────────
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -104,5 +97,5 @@ if (fails.length) {
   for (const f of fails) console.error(`  - ${f}`);
   process.exitCode = 1;
 } else {
-  console.log(`✓ check:dmprogress — DM 진행 표시 세나 말투 ${labels.length}갈래 · 상태 줄로 알아봄 · 채널은 그대로`);
+  console.log(`✓ check:dmprogress — DM 진행 표시 세나 말투 ${labels.length}갈래 · 채널은 그대로`);
 }

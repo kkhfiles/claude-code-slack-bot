@@ -87,7 +87,7 @@ import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_L
   appendLedger, claudeSubscriptionStop, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
   ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark, onAutoSubscriptionStop, recordAutoSubscriptionStop,
   localSubscriptionBlock, markAutoSubscriptionNotified } from './dm-fallback';
-import { isStatusLine, singleMessage } from './single-message';
+import { isStatusMessage, markStatus, singleMessage } from './single-message';
 import { codexQuota } from './codex-quota';
 import { sameTier, serviceAgy, serviceCodex } from './model-ladder';
 import { readDrill } from './engine-drill';
@@ -1245,8 +1245,9 @@ export class SlackHandler {
       const mk = typeof msg !== 'string' && Array.isArray(msg?.blocks) && msg.blocks.length > 0
         && msg.blocks.every((b: any) => b?.type === 'context');
       // 진행 상태 한 줄(「🤔 *생각 중...*」)은 답이 아니다 — 세나 세션이 중간에 끊기면 이 줄만 남아 서랍 답이 「생각 중」으로
-      // 굳었다(2026-11-19). 걸러 두면 빈 답이 되고, 빈 답은 `askFromDrawer` 가 서랍 차례에 오류(「답을 받지 못했어요」)로 쓴다
-      if (!mk && isStatusLine(text)) return {};
+      // 굳었다(2026-11-19). 걸러 두면 빈 답이 되고, 빈 답은 `askFromDrawer` 가 서랍 차례에 오류(「답을 받지 못했어요」)로 쓴다.
+      // 글자가 아니라 봇이 단 표시로 가린다 — 세나 답이 「살펴볼게요」 한 줄이어도 답이다(`single-message.ts` `markStatus`)
+      if (!mk && isStatusMessage(msg)) return {};
       seen(text, mk);
       const [first, ...rest] = text.split('\n');
       if (/^\s*\[슬랙\]/.test(first)) {
@@ -1279,7 +1280,7 @@ export class SlackHandler {
         return this.app.client.chat.postMessage({ channel, ...body, text: `${lead}\n${text}` });
       }
       const mk = Array.isArray(blocks) && blocks.length > 0 && blocks.every((b: any) => b?.type === 'context');
-      if (!mk && isStatusLine(text)) return {};
+      if (!mk && isStatusMessage(msg)) return {};
       seen(text, mk);
       return {};
     };
@@ -2121,7 +2122,7 @@ export class SlackHandler {
       // ⚠️ 실패하면 `statusMessageTs` 가 빈 채로 남는다. 쓰는 곳이 전부
       // `if (statusMessageTs)` 로 막혀 있어 조용히 건너뛴다 — 상태 한 줄 때문에
       // 차례를 죽이는 것보다 낫다(전에는 여기서 터지면 차례가 통째로 죽었다).
-      const statusSent = say({ text: statusLine, thread_ts: replyTs })
+      const statusSent = say(markStatus({ text: statusLine, thread_ts: replyTs }))
         .then((r) => { statusMessageTs = r?.ts; })
         .catch(() => { /* 상태 한 줄은 장식 */ });
       mark('생각중 표시');
