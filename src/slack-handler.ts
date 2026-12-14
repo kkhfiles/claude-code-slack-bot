@@ -53,6 +53,7 @@ import { personaNote, humorReminder, humorValueLine } from './persona';
 import { identityNotice, recordSnapshot } from './identity-note';
 import { episodeForTurn, episodeAnswer, endEpisode } from './episodes';
 import { readCard, refreshCard, prefetchNote, DRAWER_TURN } from './memory-card';
+import { readLedgerDelta } from './ledger-delta';
 import { boardLabel, event as recordEvent } from './board-queue';
 import { TurnTimer } from './turn-timing';
 import { readUnseen } from './dm-context';
@@ -1968,6 +1969,11 @@ export class SlackHandler {
             isPrivate: containsPrivate,
           })).catch(() => '')
         : Promise.resolve('');
+    // **그 사이 장부에 들어온 답과 맡기신 일 결과**(2026-12-14 · `ledger-delta.ts`) — 이어 가는 세션만, 파일만 읽는다.
+    // 시작점은 앞서 붙인 차례가 시작한 때 — 끝난 때로 하면 그 차례가 도는 동안 데스크에서 들어온 답이 빠진다(재검토)
+    const turnBegun = new Date();
+    const ledgerFrom = unseenFrom ? (session!.ledgerSince ?? unseenFrom) : undefined;
+    const ledgerDelta = unseenRead && ledgerFrom ? readLedgerDelta(ledgerFrom.getTime() / 1000, containsPrivate) : '';
 
     // Determine permission mode
     const isPlanMode = !!planParsed;
@@ -2196,7 +2202,8 @@ export class SlackHandler {
         slotMap,
         isDM ? identityNotice(resumingId, resuming, stableNote) : '',
       ].filter(Boolean).join('\n');
-      const sessionPrompt = [event.replayNote, ledgerNote(served), unseen,
+      if (ledgerDelta) this.logger.info('그 사이 장부에 들어온 것을 붙임', { lines: ledgerDelta.split('\n').filter((l) => l.startsWith('- ')).length });
+      const sessionPrompt = [event.replayNote, ledgerNote(served), unseen, ledgerDelta,
         finalPrompt + (turnNote ? `\n\n${turnNote}` : '') + remind].filter(Boolean).join('\n');
       // 대체 엔진(GPT, agy)은 차례마다 새로 부르므로 둘을 합친 전문을 시스템 쪽으로 받는다(말은 원래 말 `finalPrompt` 만)
       const surfaceNote = [stableNote, isDM ? humorValueLine() : '', capture ? CAPTURE_NOTE : '', slotMap].filter(Boolean).join('\n');
@@ -2642,8 +2649,13 @@ export class SlackHandler {
       // 엔진의 답)을 다음 차례가 「못 본 글」 · 장부 한 줄로 받는다. 고치면 그 창이 대체 답 뒤에서 시작한다.
       if (session && !claudeSkipped && !fallbackDone) {
         // 못 본 글을 안 붙인 DM 차례는 읽는 시작점을 그대로 둔다(처음이면 이 차례 앞 시각으로 고정)
-        if (unseenRead || !isDM) session.unseenSince = undefined;
-        else if (!session.unseenSince) session.unseenSince = session.lastActivity;
+        if (unseenRead || !isDM) {
+          session.unseenSince = undefined;
+          session.ledgerSince = turnBegun;
+        } else {
+          if (!session.unseenSince) session.unseenSince = session.lastActivity;
+          if (!session.ledgerSince) session.ledgerSince = session.lastActivity;
+        }
         session.lastActivity = new Date();
         this.cliHandler.saveNow();
         tmark('세션 저장');
