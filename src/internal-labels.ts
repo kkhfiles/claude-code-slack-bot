@@ -119,6 +119,17 @@ interface Guard {
  */
 const guards = new Map<string, Guard>();
 const current = new Map<string, string>();
+/**
+ * 차례마다 봇이 읽은 글 — 거르지 않는 차례도 적는다. Stop 훅이 「이 훅이 어느 차례의 것인가」를 마지막 글로 가른다(아래 `labelStopHook`).
+ * 훅 객체는 미리 띄우기 지문 때문에 늘 같아서 차례를 모르고, 같은 세션을 이어 쓰는 두 차례는 세션 번호도 같다.
+ */
+const spoken = new Map<string, { sessionId: string; texts: Set<string> }>();
+
+/** 이 세션에서 `turn` 이 아닌 다른 차례가 읽은 글이면 그 차례 표. */
+function spokenElsewhere(sessionId: string, text: string, turn: string | undefined): string | undefined {
+  for (const [t, s] of spoken) if (t !== turn && s.sessionId === sessionId && s.texts.has(text)) return t;
+  return undefined;
+}
 let turnSeq = 0;
 const norm = (t: string) => (t || '').trim();
 
@@ -141,6 +152,11 @@ export const SEEN_WAIT_MS = 1500;
  * `want` 가 거짓이면 늘 `'post'`(거르지 않는 차례).
  */
 export function noteText(sessionId: string, text: string, want: boolean, question = '', turn = sessionId): 'post' | 'hold' {
+  if (sessionId && turn) {
+    let s = spoken.get(turn);
+    if (!s) { s = { sessionId, texts: new Set() }; spoken.set(turn, s); }
+    s.texts.add(norm(text));
+  }
   if (!want || !sessionId) return 'post';
   if (!current.has(sessionId)) current.set(sessionId, turn);
   let g = guards.get(turn);
@@ -172,6 +188,7 @@ export function forgetHeld(turn: string, text: string): void {
 export function finishTurn(turn: string): string[] {
   const g = guards.get(turn);
   guards.delete(turn);
+  spoken.delete(turn);
   for (const [sid, t] of current) if (t === turn) current.delete(sid);
   if (!g) return [];
   const left = g.held.filter((t) => !g.covered?.has(t));
@@ -207,7 +224,14 @@ export async function labelStopHook(input: any): Promise<Record<string, unknown>
     if (!g || g.covered) return {};
     const last = norm(input.last_assistant_message ?? '');
     // 봇이 마지막 글을 아직 안 읽었으면 잠깐 기다린다(머리말 「겨루기」)
-    for (let waited = 0; last && !g.seen.has(last) && waited < SEEN_WAIT_MS; waited += 50) await sleep(50);
+    const elsewhere = () => spokenElsewhere(input.session_id, last, turn);
+    for (let waited = 0; last && !g.seen.has(last) && !elsewhere() && waited < SEEN_WAIT_MS; waited += 50) await sleep(50);
+    // 그 글을 다른 차례가 읽었다 — 끊긴 앞 차례가 뒤늦게 멈추는 훅이다(TSK-141.20). 지금 차례의 기록으로 돌려보내면 지금 차례의
+    // 붙잡은 답이 끊긴 쪽으로 가고 「돌려보냄」 표시만 남아, 지금 차례의 훅도 차례 끝도 그 답을 안 올린다(답을 잃음)
+    if (last && !g.seen.has(last) && elsewhere()) {
+      logger.info('끊긴 앞 차례의 Stop 훅 — 지금 차례의 기록은 건드리지 않습니다');
+      return {};
+    }
     const held = [...g.held];
     if (last && !g.seen.has(last) && findLabels(last, g.question).length) held.push(last);
     if (!held.length) return {};

@@ -141,6 +141,48 @@ delete process.env.LABEL_GUARD;
   eq('지금 차례는 붙잡은 글을 돌려받음', L.finishTurn(c), [INCIDENT.trim()]);
 }
 
+// 7-c. 끊긴 A 의 Stop 훅이 B 가 지금 차례가 된 뒤에 옴(work-assistant TSK-141.20 · d4271a06f986 결과의 위험) — 훅은 세션 번호로
+//      지금 차례(B)를 찾으므로, A 의 마지막 글로 B 의 기록을 덮으면 B 의 붙잡은 답이 A 쪽으로 돌려보내져 「돌려보냄」 표시만 남고
+//      B 의 훅은 그냥 멈추고 B 의 차례 끝도 안 올려 **B 의 답을 잃는다.** A 의 글이 번호가 있든 없든, A 가 거르는 차례든 아니든
+{
+  const B_HELD = '다른 답 q-1201-x-y 이에요';
+  const cases = [
+    ['번호 없는 A 의 마지막 글', '앞 차례는 여기까지 했어요.', true],
+    ['번호 든 A 의 마지막 글', '앞 차례 답 q-1130-old-one 이에요', true],
+    ['거르지 않던 A(판이 넘긴 차례)', '앞 차례 답 q-1130-old-two 이에요', false],
+  ];
+  for (const [name, aLast, aWant] of cases) {
+    const sid = `s-late-${name}`;
+    const a = L.newTurn();
+    const b = L.newTurn();
+    L.noteText(sid, aLast, aWant, USER, a);
+    L.claimTurn(sid, b);
+    eq(`${name}: B 가 번호 든 답을 붙잡음`, L.noteText(sid, B_HELD, true, USER, b), 'hold');
+    eq(`${name}: A 의 늦은 훅은 그냥 멈추게 둠`, await stop(sid, aLast), {});
+    const rb = await stop(sid, B_HELD);
+    eq(`${name}: B 의 훅은 B 의 글을 돌려보냄`, rb.decision, 'block');
+    ok(`${name}: 돌려보내는 말에 A 의 글은 없음`, !rb.reason?.includes(aLast));
+    eq(`${name}: 끊긴 A 의 차례 끝은 아무것도 안 올림`, L.finishTurn(a), []);
+    eq(`${name}: B 의 다시 쓴 답은 올림`, L.noteText(sid, REWRITE, true, USER, b), 'post');
+    eq(`${name}: B 의 차례 끝 남은 것 없음`, L.finishTurn(b), []);
+  }
+  // 겨루기 — A 의 훅이 봇보다 먼저 A 의 마지막 글을 받음. 봇이 그 글을 A 차례로 읽으면 A 의 훅임을 안다
+  {
+    const sid = 's-late-race';
+    const a = L.newTurn();
+    const b = L.newTurn();
+    const aLast = '앞 차례는 여기까지 했어요.';
+    L.claimTurn(sid, b);
+    L.noteText(sid, B_HELD, true, USER, b);
+    const pending = stop(sid, aLast);
+    setTimeout(() => L.noteText(sid, aLast, true, USER, a), 200);
+    eq('겨루기: A 의 늦은 훅은 그냥 멈추게 둠', await pending, {});
+    eq('겨루기: B 의 훅은 B 의 글을 돌려보냄', (await stop(sid, B_HELD)).decision, 'block');
+    L.finishTurn(a);
+    L.finishTurn(b);
+  }
+}
+
 // 8. 거르지 않는 차례는 번호가 있어도 올리고 훅도 그냥 둠
 {
   const sid = 's-off';
