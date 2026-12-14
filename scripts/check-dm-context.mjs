@@ -27,7 +27,7 @@ const eq = (label, got, want) => {
   }
 };
 
-const { unseenBlock, readUnseen, MAX_MSGS, READ_TIMEOUT_MS } = await import('../dist/dm-context.js');
+const { unseenBlock, readUnseen, MAX_MSGS, READ_TIMEOUT_MS, MAX_THREADS } = await import('../dist/dm-context.js');
 
 const BOT = 'UBOT';
 const ME = 'UOWNER';
@@ -146,7 +146,8 @@ eq('붙일 것 없으면 빈 문자열',
   const t = await readUnseen(client, 'D1', { currentTs: '1100', threadTs: '1000', isNewSession: true, botUserId: BOT, isPrivate: () => false });
   ok('스레드는 replies 로 읽는다', calls[0]?.[0] === 'replies' && /스레드 첫 글/.test(t));
   const h = await readUnseen(client, 'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1000, botUserId: BOT, isPrivate: () => false });
-  eq('최상위는 마지막 차례부터 지금 말 전까지', calls[1], ['history', '1000', '1100', false]);
+  // 첫 글은 12시간 전부터 읽는다(그 뒤 댓글이 달린 스레드를 찾으려고) — 최상위 글은 마지막 차례 뒤 것만 붙는다
+  eq('최상위는 12시간 전부터 지금 말 전까지 읽는다', calls[1], ['history', String(1100 - 12 * 3600), '1100', false]);
   ok('최상위 글이 붙는다', /넛지/.test(h));
   await readUnseen(client, 'D1', { currentTs: '50000', isNewSession: true, botUserId: BOT, isPrivate: () => false });
   eq('새 세션은 12시간 전부터', calls[2]?.[1], String(50000 - 12 * 3600));
@@ -158,6 +159,45 @@ eq('붙일 것 없으면 빈 문자열',
   const t0 = Date.now();
   eq('늦으면 빈 문자열', await readUnseen(hang, 'D1', { currentTs: '1', isNewSession: true, botUserId: BOT, isPrivate: () => false }), '');
   ok(`늦어도 상한(${READ_TIMEOUT_MS}ms) 안에 돌아온다`, Date.now() - t0 < READ_TIMEOUT_MS + 1000);
+}
+
+// ── 최상위 차례 — 마지막 차례 뒤 댓글이 달린 스레드도 붙인다(12/14 09:44 Max 구독 취소) ──────
+// 09:40 본 세션이 메일 차례로 물음(1000)을 내고 차례를 끝냄(1010) → 09:43 실장님이 그 글에 댓글(1020), 스레드 세션이 답(1030)
+// → 09:44 최상위로 다른 말(1100). 본 세션은 그 댓글을 못 보고 「아직 답을 기다린다」고 했다.
+{
+  const calls = [];
+  const top = [
+    bot(1000, 'Claude Max 구독 취소 메일이 왔어요. 직접 하신 건가요?', { reply_count: 2, latest_reply: '1030' }),
+    bot(500, '옛 글 — 댓글이 마지막 차례 전에 끝남', { reply_count: 1, latest_reply: '900' }),
+  ];
+  const client = {
+    conversations: {
+      history: async () => ({ messages: top }),
+      replies: async (a) => {
+        calls.push(a.ts);
+        return a.ts === '1000'
+          ? { messages: [top[0], me(1020, '직접 취소함. 다음 달부터 다른 계정'), bot(1030, '휴, 다행이에요')] }
+          : { messages: [top[1], me(800, '옛 댓글')] };
+      },
+    },
+  };
+  const t = await readUnseen(client, 'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT, isPrivate: () => false });
+  eq('마지막 차례 뒤 댓글이 달린 스레드만 읽는다', calls, ['1000']);
+  ok('스레드 댓글(사람 답)이 붙는다', /사용자\(스레드 댓글 — 「Claude Max 구독 취소/.test(t) && /직접 취소함/.test(t));
+  ok('스레드 세션의 답도 붙는다', /세나\(스레드 댓글/.test(t) && /휴, 다행이에요/.test(t));
+  ok('세션이 이미 본 스레드 첫 글은 다시 안 붙는다', !/- \S+ 세나: Claude Max/.test(t));
+  ok('다시 묻지 말라는 안내가 붙는다', /다시 묻거나/.test(t));
+
+  // 스레드 수 상한 — 댓글이 달린 스레드가 많아도 최근 것 MAX_THREADS 개만
+  const many = Array.from({ length: MAX_THREADS + 2 }, (_, i) => bot(1001 + i, `글 ${i}`, { reply_count: 1, latest_reply: String(1050 + i) }));
+  const seen = [];
+  await readUnseen({ conversations: { history: async () => ({ messages: many }), replies: async (a) => { seen.push(a.ts); return { messages: [] }; } } },
+    'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT, isPrivate: () => false });
+  eq(`스레드는 최근 댓글 순으로 ${MAX_THREADS}개까지`, seen, many.slice(-MAX_THREADS).reverse().map((m) => m.ts));
+
+  // 스레드 하나를 못 읽으면 덩어리 전체가 빈 문자열(차례는 그대로 뜬다) — 반쪽짜리를 붙이지 않는다
+  const flaky = { conversations: { history: async () => ({ messages: top }), replies: async () => { throw new Error('ratelimited'); } } };
+  eq('스레드를 못 읽으면 빈 문자열', await readUnseen(flaky, 'D1', { currentTs: '1100', isNewSession: false, sinceSec: 1010, botUserId: BOT, isPrivate: () => false }), '');
 }
 
 // ── 세션에 넘기는 글이 붙인 것인가 — 소스에서 센다 ───────────────────────────

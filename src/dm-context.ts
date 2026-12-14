@@ -26,6 +26,11 @@ export interface SlackMsg {
   text?: string;
   subtype?: string;
   thread_ts?: string;
+  /** 스레드 첫 글에만 — 댓글 수와 마지막 댓글 ts(history 가 준다) */
+  reply_count?: number;
+  latest_reply?: string;
+  /** 봇이 붙임 — 이 글이 스레드 댓글이면 그 스레드 첫 글 앞부분(`readUnseen` 이 채움) */
+  thread_head?: string;
   /** 슬랙 글에 안 보이게 붙은 표시 정보 — 읽을 때 `include_all_metadata` 를 줘야 온다 */
   metadata?: { event_type?: string; event_payload?: Record<string, unknown> };
 }
@@ -111,6 +116,17 @@ export const MAX_CHARS = 500;
 export const NEW_SESSION_LOOKBACK_SEC = 12 * 3600;
 /** 슬랙 읽기 상한 — 넘으면 안 붙이고 그냥 띄운다. */
 export const READ_TIMEOUT_MS = 2500;
+/**
+ * 최상위 차례에 함께 읽는 스레드 수 — 세션이 마지막 차례를 끝낸 뒤 댓글이 달린 스레드(2026-12-14).
+ *
+ * DM 스레드는 세션 열쇠가 따로라, 스레드에서 끝난 이야기를 본 DM 세션이 모른다. 12/14 09:40 본 세션이 메일 차례로
+ * 「Max 구독 취소를 직접 하셨나요」를 묻고, 09:43 실장님이 그 글에 댓글로 답해 스레드 세션이 답 장부에 적었는데(09:44:00),
+ * 09:44 최상위로 온 다른 말을 받은 본 세션은 그 댓글을 못 보고 「아직 답을 기다리고 있어요」를 덧붙였다
+ * (실장님 「댓글로 이야기를 끝낸 사안인데 아직 답을 기다리고 있다고 함」). 최상위 history 는 스레드 댓글을 안 준다.
+ */
+export const MAX_THREADS = 3;
+/** 스레드 첫 글을 댓글 옆에 적는 길이 — 어느 글에 단 댓글인지만 알면 된다 */
+export const THREAD_HEAD_CHARS = 60;
 
 const kst = (sec: number): string => {
   const d = new Date((sec + 9 * 3600) * 1000);
@@ -133,7 +149,7 @@ const kstDate = (sec: number): string => {
 export function unseenBlock(msgs: SlackMsg[], o: UnseenOpts): string {
   const now = Number(o.currentTs);
   const clock = o.clock ?? (o.frame?.withDate ? kstDate : kst);
-  const picked: { sec: number; who: string; text: string; head: boolean; refs: string }[] = [];
+  const picked: { sec: number; who: string; text: string; head: boolean; refs: string; thread: string }[] = [];
   let hidden = 0;
   const seen = new Set<string>();
   for (const m of msgs) {
@@ -150,7 +166,7 @@ export function unseenBlock(msgs: SlackMsg[], o: UnseenOpts): string {
     if (o.isPrivate(text)) { hidden += 1; continue; }
     const mine = Boolean(m.bot_id || (o.botUserId && m.user === o.botUserId));
     // 번호표는 봇 글의 것만 — 사람 글에 붙은 표시 정보는 안 믿는다
-    picked.push({ sec, who: mine ? '세나' : '사용자', text, head, refs: mine ? refsOf(m) : '' });
+    picked.push({ sec, who: mine ? '세나' : '사용자', text, head, refs: mine ? refsOf(m) : '', thread: m.thread_head ?? '' });
   }
   if (!picked.length && !hidden) return '';
   picked.sort((a, b) => a.sec - b.sec);
@@ -163,7 +179,8 @@ export function unseenBlock(msgs: SlackMsg[], o: UnseenOpts): string {
   ];
   for (const p of shown) {
     const body = p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS)}…` : p.text;
-    const tag = p.head ? `${p.who}(스레드 첫 글 — 사람이 이 글에 댓글을 달았다)` : p.who;
+    const tag = p.head ? `${p.who}(스레드 첫 글 — 사람이 이 글에 댓글을 달았다)`
+      : p.thread ? `${p.who}(스레드 댓글 — 「${p.thread}」 글에 단 것)` : p.who;
     // 번호표는 글을 자른 뒤에 붙인다 — 긴 각성 글에 잘려 나가면 이 장치가 할 일이 없다
     const refs = p.refs ? ` [번호표 — 슬랙 화면에는 안 보임: ${p.refs.replace(/\n+/g, ' / ')}]` : '';
     lines.push(`- ${clock(p.sec)} ${tag}: ${body.replace(/\n+/g, ' / ')}${refs}`);
@@ -183,6 +200,13 @@ export function unseenBlock(msgs: SlackMsg[], o: UnseenOpts): string {
       + '글이나 이름으로 짐작하지 않는다. `r-` 뒤가 결과 번호다(결과 장부가 원래 세션을 안다) — 결정을 고르는 말이면 '
       + '`bin/sena_results.py answer --rid <결과 번호> …`, 원래 세션에 더 전할 말이면 '
       + '`bin/sena_results.py ask --rid <결과 번호> --text-file <파일>`. `r-` 가 아닌 번호는 짐작하지 말고 그 알림만 되묻는다.',
+    );
+  }
+  // 스레드에서 끝난 이야기(12/14) — 이 세션이 물었어도 답은 스레드 세션이 받아 장부에 적었다
+  if (shown.some((p) => p.thread)) {
+    lines.push(
+      '스레드 댓글은 다른 세션이 받아 처리한 대화다. 거기서 답하신 물음이나 끝낸 일은 이 세션이 물었던 것이라도 다시 묻거나 '
+      + '「답을 기다린다」고 하지 않는다 — 답을 기다리는지는 답 장부(`bin/sena_answers.py pending`)로 본다.',
     );
   }
   if (o.frame) return [...lines, ...o.frame.footer].join('\n');
@@ -218,11 +242,25 @@ export async function readUnseen(
       const r = await client.conversations.replies({ channel, ts: o.threadTs, limit: 30, include_all_metadata: true });
       return unseenBlock(r.messages ?? [], o);
     }
-    const oldest = o.sinceSec ?? (Number(o.currentTs) - NEW_SESSION_LOOKBACK_SEC);
+    const lookback = Number(o.currentTs) - NEW_SESSION_LOOKBACK_SEC;
+    const since = o.sinceSec ?? lookback;
+    // 세션이 본 글에 그 뒤 댓글이 달렸을 수 있어 첫 글은 12시간 전부터 본다 — 최상위 글은 `unseenBlock` 이 since 로 거른다
     const r = await client.conversations.history({
-      channel, oldest: String(oldest), latest: o.currentTs, inclusive: false, limit: 20, include_all_metadata: true,
+      channel, oldest: String(Math.min(since, lookback)), latest: o.currentTs, inclusive: false, limit: 20, include_all_metadata: true,
     });
-    return unseenBlock(r.messages ?? [], { ...o, sinceSec: oldest });
+    const top = r.messages ?? [];
+    const threads = top
+      .filter((m) => (m.reply_count ?? 0) > 0 && Number(m.latest_reply ?? 0) > since && m.ts && m.ts !== o.currentTs)
+      .sort((a, b) => Number(b.latest_reply) - Number(a.latest_reply))
+      .slice(0, MAX_THREADS);
+    const replies = await Promise.all(threads.map(async (t) => {
+      const rr = await client.conversations.replies({ channel, ts: String(t.ts), limit: 30, include_all_metadata: true });
+      const head = String(t.text ?? '').replace(/\s+/g, ' ').trim().slice(0, THREAD_HEAD_CHARS);
+      return (rr.messages ?? [])
+        .filter((m) => m.ts !== t.ts && Number(m.ts) > since)
+        .map((m) => ({ ...m, thread_head: head }));
+    }));
+    return unseenBlock([...top, ...replies.flat()], { ...o, sinceSec: since });
   })();
   // **못 읽은 것은 로그에 남긴다** — 조용히 빈 문자열만 내면 권한이 빠져도 이 장치가
   // 아무 일도 안 하는 것을 아무도 모른다. 글은 안 남기고 까닭만.
