@@ -190,6 +190,37 @@ delete process.env.LABEL_GUARD;
   eq('훅은 그냥 둠', await stop(sid, INCIDENT), {});
 }
 
+// 8-b. 대체 엔진(Claude API 크레딧, GPT, agy) 답 — 다시 쓰게 할 길이 없어 서랍 답처럼 보통 말로 바꿔 넣는다(work-assistant
+//      TSK-141.20, 사고 ic-20261123-4 의 다음 개발 거리). 바꾼 글은 파이썬 `sena_labels.scrub` 과 글자까지 같아야 한다(정본 하나)
+{
+  eq('물음 번호', L.scrubLabels(INCIDENT), '문안은 이렇게 정해 두고, 답 대기에 그 물음로 걸어 뒀어요. 승인하시면 반영할게요.');
+  eq('지시, 사고, 커밋 번호', L.scrubLabels('지시 90ea6219196b 를 사고 ic-20261123-4 에 이었고 `f56d3c8` 로 고쳤어요'),
+    '지시 … 를 사고 그 사고 기록 에 이었고 … 로 고쳤어요');
+  eq('주소 안은 안 바꿈', L.scrubLabels('<https://desk.dispatchflow.cc/r/90ea6219196b|데스크> 에서 90ea6219196b 확인'),
+    '<https://desk.dispatchflow.cc/r/90ea6219196b|데스크> 에서 … 확인');
+  eq('번호를 물으신 말이면 그대로', L.scrubLabels(INCIDENT, '그 물음 번호 뭐야'), INCIDENT);
+  eq('번호 없는 글은 그대로', L.scrubLabels(REWRITE), REWRITE);
+
+  const dm = { isDM: true, pushed: false, drawer: false, userText: USER };
+  delete process.env.LABEL_GUARD_FALLBACK;
+  eq('스위치 꺼짐(기본) — 그대로', L.scrubFallbackReply(dm, INCIDENT), INCIDENT);
+  process.env.LABEL_GUARD_FALLBACK = 'on';
+  eq('켜면 사람이 친 DM 은 바꿈', L.scrubFallbackReply(dm, INCIDENT), L.scrubLabels(INCIDENT));
+  eq('켜도 판·메일이 넘긴 차례는 그대로', L.scrubFallbackReply({ ...dm, pushed: true }, INCIDENT), INCIDENT);
+  eq('켜도 서랍 차례는 그대로(서랍 쓰기가 거름)', L.scrubFallbackReply({ ...dm, drawer: true }, INCIDENT), INCIDENT);
+  eq('켜도 채널은 그대로', L.scrubFallbackReply({ ...dm, isDM: false }, INCIDENT), INCIDENT);
+  process.env.LABEL_GUARD = 'off';
+  eq('번호 문 전체를 끄면 그대로', L.scrubFallbackReply(dm, INCIDENT), INCIDENT);
+  delete process.env.LABEL_GUARD;
+  delete process.env.LABEL_GUARD_FALLBACK;
+
+  // 배선 — 대체 칸 셋이 답을 올리기 전에 거침
+  const handler = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
+  ok('Claude API 칸', /const reply = this\.fallbackReply\(event, channel, text\.trim\(\)\);/.test(handler));
+  ok('GPT 칸', /const reply = this\.fallbackReply\(event, channel, r\.text\.trim\(\)\);/.test(handler));
+  ok('agy 칸', /const said = this\.fallbackReply\(event, channel, plan\.reply\);/.test(handler));
+}
+
 // 9. 미리 띄우기 지문과 SDK 옵션 — 훅 객체는 늘 같고 SDK 까지 간다
 eq('지문에 찍히는 모양', JSON.parse(JSON.stringify(L.LABEL_HOOKS)), { Stop: [{ hooks: [null] }] });
 {

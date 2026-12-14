@@ -60,7 +60,7 @@ import { readUnseen } from './dm-context';
 import type { SlackMsg } from './dm-context';
 import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
-import { LABEL_HOOKS, claimTurn, finishTurn, forgetHeld, newTurn, noteText, wantGuard } from './internal-labels';
+import { LABEL_HOOKS, claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { ReplyBuffer } from './interim-text';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
@@ -3509,6 +3509,13 @@ export class SlackHandler {
    * - 프롬프트 — 넘겨줄 메모(앞 칸이 한 것) + 못 본 대화방 글 + 사람 말(GPT 칸과 같다)
    * - 못 했으면(크레딧 소진 · 키 파일 · 상한 · 시간 · 오류 · 빈 답) 다음 칸으로 · 없으면 모아 둔다(예전 한도 안내)
    */
+  /** 대체 칸의 답 — 사람이 친 DM 이면 내부 번호를 보통 말로(`internal-labels.ts` `scrubFallbackReply`, 켜는 문 LABEL_GUARD_FALLBACK). */
+  private fallbackReply(event: MessageEvent, channel: string, reply: string): string {
+    return scrubFallbackReply({
+      isDM: channel.startsWith('D'), pushed: !!(event as any).pushed, drawer: !!(event as any).drawer, userText: event.text || '',
+    }, reply);
+  }
+
   private async runClaudeApiFallback(a: FallbackArgs): Promise<FallbackResult> {
     const { event, channel, sessionKey, captureId } = a;
     let proc: SdkProcess | null = null;
@@ -3567,7 +3574,7 @@ export class SlackHandler {
         appendLedger({ channel, engine: 'claude-api', model: 'sonnet', captureId, outcome: 'stopped' });
         return { result: 'stopped', steps, writeRan };
       }
-      const reply = text.trim();
+      const reply = this.fallbackReply(event, channel, text.trim());
       if (!failure && reply) {
         await a.say({ text: this.formatMessage(reply, true), thread_ts: a.replyTs });
         // 판에서 온 차례가 「조용히」로 답했으면 답이 안 보이므로 표시 줄도 안 올린다.
@@ -3659,7 +3666,7 @@ export class SlackHandler {
         return { result: 'stopped', steps, writeRan: r.writeRan };
       }
       if (r.kind === 'ok') {
-        const reply = r.text.trim();
+        const reply = this.fallbackReply(event, channel, r.text.trim());
         if (reply) await a.say({ text: this.formatMessage(reply, true), thread_ts: a.replyTs });
         // 판에서 온 차례가 「조용히」로 답했으면 답이 안 보이므로 표시 줄도 안 올린다.
         // 엔진이 바뀐 첫 답에만 붙인다(V3 · `shouldMark`) — 서랍 차례는 늘(서랍 답에 남는 글).
@@ -3806,7 +3813,8 @@ export class SlackHandler {
         const held = plan.needsFull
           ? `${NEEDS_FULL_LINE}${plan.needsFullReason ? ` — ${plan.needsFullReason}` : ''}`
           : incomplete ? INCOMPLETE_LINE : '';
-        const body = [quiet ? '' : plan.reply, report, held].filter(Boolean).join('\n\n');
+        const said = this.fallbackReply(event, channel, plan.reply);
+        const body = [quiet ? '' : said, report, held].filter(Boolean).join('\n\n');
         if (body) {
           await a.say({ text: this.formatMessage(body, true), thread_ts: a.replyTs });
           answer = body;

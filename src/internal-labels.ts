@@ -21,6 +21,9 @@
  * **안 붙잡는 차례** — 실장님 말에 「번호」, 「근거」, 「id」가 있거나(정체성 「근거를 물으시면 그때 번호를 댄다」) 그 번호를
  * 직접 쓰셨을 때, 봇이 넘긴 차례(판, 메일), 서랍 차례, 채널. 장부 낱말(답 대기, 장부)은 보통 말과 겹쳐 안 센다 — 돌려보내는
  * 안내와 정체성이 맡는다. 끄는 문은 `.env` 의 `LABEL_GUARD=off`.
+ *
+ * **대체 엔진(Claude API 크레딧, GPT, agy)의 답**은 다시 쓰게 할 길이 없어 번호를 보통 말로 바꿔 넣는다(`scrubFallbackReply`,
+ * 켜는 문 `LABEL_GUARD_FALLBACK=on`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -71,14 +74,14 @@ function loadRules(): Rules | null {
   }
 }
 
-/** 글에 든 내부 번호 — 나온 순서, 같은 번호는 한 번. 실장님 말(`question`)이 번호를 묻거나 그 번호를 쓰셨으면 뺀다. */
-export function findLabels(text: string, question = ''): string[] {
+/** 글에 든 내부 번호와 그 모양 이름 — 나온 순서, 같은 번호는 한 번. 실장님 말(`question`)이 번호를 묻거나 그 번호를 쓰셨으면 뺀다. */
+function findHits(text: string, question = ''): Array<{ name: string; label: string }> {
   const r = loadRules();
   if (!r || !text) return [];
   if (question && r.ask.test(question)) return [];
   let body = text;
   for (const s of r.strip) body = body.replace(s, ' ');
-  const hits: Array<[number, string]> = [];
+  const hits: Array<[number, string, string]> = [];
   const seen = new Set<string>();
   for (const p of r.patterns) {
     p.re.lastIndex = 0;
@@ -87,10 +90,62 @@ export function findLabels(text: string, question = ''): string[] {
       if (seen.has(label) || (question && question.includes(label))) continue;
       if ([...seen].some((s) => s.includes(label))) continue;
       seen.add(label);
-      hits.push([m.index ?? 0, label]);
+      hits.push([m.index ?? 0, p.name, label]);
     }
   }
-  return hits.sort((a, b) => a[0] - b[0]).map(([, l]) => l);
+  return hits.sort((a, b) => a[0] - b[0]).map(([, name, label]) => ({ name, label }));
+}
+
+/** 글에 든 내부 번호 — 나온 순서, 같은 번호는 한 번. 실장님 말(`question`)이 번호를 묻거나 그 번호를 쓰셨으면 뺀다. */
+export function findLabels(text: string, question = ''): string[] {
+  return findHits(text, question).map((h) => h.label);
+}
+
+/** 번호를 바꿔 넣을 보통 말 — 업무 비서 `bin/sena_labels.py` 의 `PLAIN` 과 같다(16진, 결과, 세션, 커밋 번호는 「…」). */
+const PLAIN: Record<string, string> = {
+  '물음 번호': '그 물음', '사고 번호': '그 사고 기록', '판단 번호': '판단 메모', '말씀 번호': '말씀 기록',
+  '일지 번호': '일지', '예약 번호': '그 예약',
+};
+
+/**
+ * 글의 내부 번호를 보통 말로 바꾼다 — 업무 비서 `sena_labels.scrub` 을 옮긴 것(글자까지 같게). 다시 쓰게 할 길이 없는 곳에서 쓴다.
+ * 주소(`<https://…|…>`, `file:///…`) 안은 안 바꾼다(링크가 깨짐). 실장님이 번호를 물으신 말이면 그대로.
+ */
+export function scrubLabels(text: string, question = ''): string {
+  const r = loadRules();
+  const hits = findHits(text, question).sort((a, b) => b.label.length - a.label.length);
+  if (!r || !hits.length) return text;
+  const spans = r.strip
+    .flatMap((s) => [...text.matchAll(s)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length] as [number, number]))
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const pieces: string[] = [];
+  let pos = 0;
+  for (const [a, b] of [...spans, [text.length, text.length] as [number, number]]) {
+    if (a < pos) {                       // 앞 구간과 겹친 주소 — 겹치지 않은 꼬리만 그대로 붙임
+      if (b > pos) { pieces.push(text.slice(pos, b)); pos = b; }
+      continue;
+    }
+    let gap = text.slice(pos, a);
+    for (const h of hits) {
+      const word = PLAIN[h.name] ?? '…';
+      gap = gap.split('`' + h.label + '`').join(word).split(h.label).join(word);
+    }
+    pieces.push(gap, text.slice(a, b));
+    pos = b;
+  }
+  return pieces.join('');
+}
+
+/**
+ * 대체 엔진(Claude API 크레딧, GPT, agy)의 DM 답 — 한 번 부르고 끝나 Stop 훅으로 다시 쓰게 할 수 없으므로 번호를 보통 말로 바꿔
+ * 넣는다(work-assistant TSK-141.20, 사고 ic-20261123-4 의 다음 개발 거리). 거르는 차례는 `wantGuard` 와 같다.
+ * 켜는 문은 `.env` 의 `LABEL_GUARD_FALLBACK=on`(기본 꺼짐 — 실장님 화면 글이 바뀌므로 시안 확인 뒤 켠다).
+ */
+export function scrubFallbackReply(o: { isDM: boolean; pushed: boolean; drawer: boolean; userText: string }, reply: string): string {
+  if (process.env.LABEL_GUARD_FALLBACK !== 'on' || !wantGuard(o)) return reply;
+  const out = scrubLabels(reply, o.userText);
+  if (out !== reply) logger.info('대체 엔진 답의 내부 번호를 보통 말로 바꿈', { labels: findLabels(reply, o.userText) });
+  return out;
 }
 
 /** 이 차례에 거를까 — 사람이 친 DM 이고 번호를 묻는 말이 아닐 때. */
