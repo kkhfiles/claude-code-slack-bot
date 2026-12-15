@@ -2,7 +2,7 @@
  * **실장님이 연 세션의 결정 DM — 터미널에서 풀면 저절로 닫힘** (work-assistant 11/30 실장님 결정 열린세션DM, 스위치 `session_dm`).
  *
  * 결과 알림 중 `track` 이 붙은 것(세션 결과 「결정 대기」)을 보내면 그 메시지 번호(ts)와 결과 번호를 상태 파일에 적어 둔다.
- * 2분 점검마다 파이썬(`sena_results.py dm-closed`)에 닫힌 결과를 묻고, 닫힌 DM 은 「터미널에서 처리하셔서 닫았어요」로 고친다.
+ * 2분 점검마다 파이썬(`sena_results.py dm-closed`)에 닫힌 결과를 묻고, 닫힌 DM 은 「처리하셔서 닫았어요」로 고친다(터미널에서 말씀하셨거나 데스크에서 고르심 — 12/15 실장님 결정 데스크닫힘).
  *
  * **판정은 파이썬 한 곳** — 열린 결정의 정의(`waiting_decisions`)는 서랍, 답 대기, 묶음 DM 과 같다. 여기서는 나르기만 한다.
  * **묻다 실패하면 아무것도 안 고친다** — 닫힘을 모르는 채 고치면 열린 결정이 닫힌 것처럼 보인다. 다음 회차에 다시 묻는다.
@@ -24,7 +24,7 @@ export interface TrackedDm {
 }
 
 export const TRACK_MS = 7 * 86_400_000;
-export const CLOSED_HEAD = '✅ 터미널에서 처리하셔서 닫았어요';
+export const CLOSED_HEAD = '✅ 처리하셔서 닫았어요';
 
 export function stateFile(): string {
   return process.env.SENA_SESSION_DM_FILE
