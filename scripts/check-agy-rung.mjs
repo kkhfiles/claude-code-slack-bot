@@ -724,7 +724,7 @@ try {
     // ✋ 는 반응 표에 이름(raised_hand)이 있고 끝 상태 묶음에 들어 있어야 진행 중 반응(🤔 등)을 걷고 붙는다
     const sh = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
     ok('✋ 반응 이름 · 끝 상태 묶음', sh.includes("'✋': 'raised_hand'")
-      && sh.includes("['white_check_mark', 'x', 'stop_button', 'clipboard', 'raised_hand']"));
+      && sh.includes("['white_check_mark', 'x', 'stop_button', 'clipboard', 'raised_hand', 'leftwards_arrow_with_hook']"));
   }
 
   // ================================================================ ⑩ 첨부 · 켜는 문 → agy 안 부름 · 개인 글은 agy 가 받음

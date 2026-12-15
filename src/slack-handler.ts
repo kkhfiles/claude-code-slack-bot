@@ -62,7 +62,7 @@ import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
 import { LABEL_HOOKS, claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { ReplyBuffer } from './interim-text';
-import { TurnErrorTally } from './superseded-turn';
+import { TurnErrorTally, supersededNote } from './superseded-turn';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
   type HeldFile, type HeldItem } from './hold-replay';
@@ -214,6 +214,10 @@ export function snapshotBootInflight(): void {
  * 메모리 감시기가 pid 로 찾는다.
  */
 interface TurnHandle { interrupt(): void; readonly pid?: number }
+/** 차례가 반응을 다는 사람 메시지 */
+interface MsgRef { channel: string; ts: string }
+/** 지금 도는 차례 — 새 DM 이 끊으면 사람이 친 말과 돈 도구를 다음 차례에 넘긴다(`supersededNote`) */
+interface LiveTurn { human: boolean; text: string; stepLog: StepLog; tally: TurnErrorTally }
 
 /** 슬랙 reaction_added 이벤트에서 쓰는 칸만. */
 interface ReactionEvent { user?: string; reaction?: string; item?: { type?: string; channel?: string; ts?: string } }
@@ -411,7 +415,10 @@ export class SlackHandler {
   // UI state
   private todoMessages: Map<string, string> = new Map();
   private originalMessages: Map<string, { channel: string; ts: string }> = new Map();
+  /** 메시지(`채널:ts`)마다 지금 달아 둔 반응 — 대화마다 세면 끊긴 차례와 새 차례가 섞인다 */
   private currentReactions: Map<string, Set<string>> = new Map();
+  /** 대화마다 지금 도는 차례(`LiveTurn`) */
+  private liveTurns?: Map<string, LiveTurn>;
   // **반응은 순서만 지키고 기다리지 않는다** (2026-08-31). 반응 하나가 슬랙 왕복
   // 한두 번인데 그 결과를 읽는 곳이 어디에도 없다. 그런데 차례의 앞뒤 양쪽에서
   // 기다리고 있었다 — 띄우기 전 0.52초, 차례 끝 2.16초 중 대부분(08/31 실측).
@@ -1927,8 +1934,17 @@ export class SlackHandler {
       return;
     }
     this.originalMessages.set(sessionKey, { channel, ts: originalMessageTs });
+    // **답 전에 끊긴 사람 말은 이 차례가 이어 받는다**(2026-12-15 13:15) — 끊긴 차례는 이어 갈 지점을 안 옮겨 이 차례는
+    // 앞 말씀을 모른다. 앞 말씀과 이미 돈 쓰기를 프롬프트 앞에 붙인다(`supersededNote`). 앞 차례가 이미 답했거나 봇이
+    // 넣은 차례면 안 붙인다.
+    let cutNote = '';
     if (existingProcess) {
       this.logger.info('새 DM 으로 앞 차례를 끊음', { sessionKey });
+      const cut = this.liveTurns?.get(sessionKey);
+      if (cut?.human && !cut.tally.succeeded && !(event as any).pushed) {
+        cutNote = supersededNote({ text: cut.text, steps: cut.stepLog.steps });
+        if (cutNote) this.logger.info('끊긴 앞 말씀을 이 차례에 넘김', { writes: cut.stepLog.steps.filter((s) => s.write).length });
+      }
       (this.supersededTurns ??= new WeakSet()).add(existingProcess);
       existingProcess.interrupt();
     }
@@ -2042,6 +2058,12 @@ export class SlackHandler {
     // 폴러)이 `outcomeSink` 로 받는다. 실패 표시도 여기서 기다릴 수 있게 들어 둔다 — 부른 쪽이
     // 그 캡처를 곧바로 버리면(메일 폴러) 늦게 온 표시가 버린 것을 다시 「끊긴 채 닫힘」으로 만든다.
     const stepLog = new StepLog();
+    // 이 차례의 메시지와 도는 차례 — 반응은 자기 메시지에만 단다(새 DM 이 끊으면 대화의 메시지 자리가 바뀐다)
+    const myMsg: MsgRef = { channel, ts: originalMessageTs };
+    const liveTurn: LiveTurn = { human: !(event as any).pushed && !event.replay, text: text || '', stepLog, tally: errorTally };
+    (this.liveTurns ??= new Map()).set(sessionKey, liveTurn);
+    /** 새 DM 이 답 전에 끊었나 — 오류로 안 세고 다음 차례가 이어 받는다(`supersededNote`) */
+    let supersededCut = false;
     let turnBlock: Block | null = null;
     let turnThrew = false;
     /** 연속 오류 알림이 쓰는 것 — 오류 글과 사람이 끊었는지(끊은 것은 오류로 안 센다). */
@@ -2134,8 +2156,8 @@ export class SlackHandler {
       mark('생각중 표시');
 
       // Add anchor reaction first to prevent line jumping when progress reactions change
-      await this.addAnchorReaction(sessionKey);
-      await this.updateMessageReaction(sessionKey, statusEmoji);
+      await this.addAnchorReaction(sessionKey, myMsg);
+      await this.updateMessageReaction(sessionKey, statusEmoji, myMsg);
       mark('반응 달기');
 
       // 새 스레드 첫 차례의 명령 안내 줄(중단 · 새 세션 · 계획 · 도움말 명령 나열)은 없앴다 — 11/30 DM 에서, 같은 날
@@ -2210,7 +2232,7 @@ export class SlackHandler {
         isDM ? identityNotice(resumingId, resuming, stableNote) : '',
       ].filter(Boolean).join('\n');
       if (ledgerDelta) this.logger.info('그 사이 장부에 들어온 것을 붙임', { lines: ledgerDelta.split('\n').filter((l) => l.startsWith('- ')).length });
-      const sessionPrompt = [event.replayNote, ledgerNote(served), unseen, ledgerDelta,
+      const sessionPrompt = [event.replayNote, ledgerNote(served), unseen, ledgerDelta, cutNote,
         finalPrompt + (turnNote ? `\n\n${turnNote}` : '') + remind].filter(Boolean).join('\n');
       // 대체 엔진(GPT, agy)은 차례마다 새로 부르므로 둘을 합친 전문을 시스템 쪽으로 받는다(말은 원래 말 `finalPrompt` 만)
       const surfaceNote = [stableNote, isDM ? humorValueLine() : '', capture ? CAPTURE_NOTE : '', slotMap].filter(Boolean).join('\n');
@@ -2331,7 +2353,7 @@ export class SlackHandler {
                 this.queueStatus(sessionKey, channel, statusMessageTs, newStatusText);
               }
             }
-            await this.updateMessageReaction(sessionKey, toolEmoji);
+            await this.updateMessageReaction(sessionKey, toolEmoji, myMsg);
           }
           continue;
         }
@@ -2440,7 +2462,7 @@ export class SlackHandler {
                   this.queueStatus(sessionKey, channel, statusMessageTs, newStatusText);
                 }
               }
-              await this.updateMessageReaction(sessionKey, '✍️');
+              await this.updateMessageReaction(sessionKey, '✍️', myMsg);
               // 내부 번호가 든 세나 글은 올리지 않고 맡긴다 — Stop 훅이 같은 차례 안에서 풀어 다시 쓰게 한다.
               // `currentMessages` 에는 넣어 둔다 — 아래 결과 글(같은 글)이 다시 올리지 않게
               labelSid = assistantEvent.session_id || labelSid;
@@ -2498,6 +2520,10 @@ export class SlackHandler {
           const verdict = errorTally.see(resultEvent, this.supersededTurns?.has(cliProcess) ?? false);
           if (verdict === 'abort-after-success') {
             this.logger.info('새 DM 으로 끊긴 차례가 이미 성공 — 중단 결과를 오류로 안 셈', { sessionKey });
+          }
+          if (verdict === 'superseded') {
+            supersededCut = true;
+            this.logger.info('새 DM 이 답 전에 끊은 차례 — 오류로 안 세고 다음 차례가 이어 받음', { sessionKey });
           }
           if (verdict === 'error') {
             cliError = true;
@@ -2675,9 +2701,12 @@ export class SlackHandler {
 
       // Completed
       // 다 막혀 모아 둔 차례(`heldQuiet`)는 오류가 아니다 — 「❌ 오류 발생」이면 사람이 같은 말을 다시 보낸다.
-      const doneEmoji = heldQuiet ? '⏸' : cliError ? '❌' : isPlanMode ? '📋' : '✅';
+      // 새 DM 이 답 전에 끊은 차례는 ↪(다음 말씀에서 이어서 답함) — 「❌ 오류 발생」이면 앞 말씀이 실패한 줄로 읽힌다(12/15)
+      const cutOnly = supersededCut && !cliError;
+      const doneEmoji = heldQuiet ? '⏸' : cliError ? '❌' : cutOnly ? '↪️' : isPlanMode ? '📋' : '✅';
       const doneLabel = heldQuiet ? t('status.held', locale)
-        : cliError ? t('status.errorOccurred', locale) : isPlanMode ? t('status.planReady', locale) : t('status.taskCompleted', locale);
+        : cliError ? t('status.errorOccurred', locale) : cutOnly ? t('status.superseded', locale)
+        : isPlanMode ? t('status.planReady', locale) : t('status.taskCompleted', locale);
       // 완료 줄의 도구 목록도 DM 에서는 뗀다 — "작업 완료 (Read, Bash ×2)" 의
       // 괄호는 대화창에서 읽는 사람이 쓸 데가 없다. 완료 표시 자체는 남긴다.
       const toolSummary = (!isDM && toolUsageCounts.size > 0)
@@ -2708,8 +2737,8 @@ export class SlackHandler {
           (pushed || (isDM && !isPlanMode)) && !cliError && !heldQuiet);
       }
       // 모아 둔 차례의 반응은 ✋(받았고 회복 때 처리) — ❌ 는 실패로 읽혀 다시 보내게 만든다.
-      await this.updateMessageReaction(sessionKey, heldQuiet ? '✋' : doneEmoji);
-      await this.removeAnchorReaction(sessionKey);
+      await this.updateMessageReaction(sessionKey, heldQuiet ? '✋' : doneEmoji, myMsg);
+      await this.removeAnchorReaction(sessionKey, myMsg);
       tmark('완료 표시');
       if (tailT0) this.logger.info('뒤처리', { ms: tail });
 
@@ -2805,22 +2834,30 @@ export class SlackHandler {
         ? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText)
         : this.isRateLimitError(error) ? thrownClaudeBlock(error) : null;
       turnBlock = block;
-      turnThrew = true;
+      // 새 DM 이 답 전에 끊어 터진 차례 — 오류가 아니다. 다음 차례가 앞 말씀을 이어 받았으므로 실패 표시도 안 남긴다
+      // (남기면 드레인이 같은 말을 다시 돌린다 · 2026-12-15)
+      const cutThrown = !block && !!turnHandle && (this.supersededTurns?.has(turnHandle) ?? false) && !errorTally.succeeded;
+      if (cutThrown) supersededCut = true;
+      turnThrew = !cutThrown;
       turnErrorText = turnErrorText || String(error?.message || error);
       if (turnHandle && this.stoppedTurns?.has(turnHandle)) turnStopped = true;
       // 막혀 터졌고 ⏸ 안내가 말하는 차례면 ❌ · ⏳ 대신 「⏸ 모아 둠」과 ✋(위 완료 표시와 같은 규칙).
       const quiet = !!block && this.holdToldByNotice(channel);
 
       if (statusMessageTs) {
-        this.queueStatus(sessionKey, channel, statusMessageTs,
-          quiet ? `⏸ ${t('status.held', locale)}` : `❌ ${t('status.errorOccurred', locale)}`);
+        if (cutThrown && isDM) this.queueStatus(sessionKey, channel, statusMessageTs, '', true);
+        else this.queueStatus(sessionKey, channel, statusMessageTs,
+          cutThrown ? `↪️ ${t('status.superseded', locale)}`
+            : quiet ? `⏸ ${t('status.held', locale)}` : `❌ ${t('status.errorOccurred', locale)}`);
       }
-      await this.updateMessageReaction(sessionKey, quiet ? '✋' : '❌');
-      await this.removeAnchorReaction(sessionKey);
+      await this.updateMessageReaction(sessionKey, cutThrown ? '↪️' : quiet ? '✋' : '❌', myMsg);
+      await this.removeAnchorReaction(sessionKey, myMsg);
 
       // **터진 것도 같은 자국을 남긴다.** 한도인지 아닌지는 재시도 *시점*만
       // 가르고, 「처리 못 했다」는 사실은 둘이 같다. 단 사람이 끊어 터진 다시 돌리기는 버린다(위 `claudeStopped`).
-      if (turnHandle && this.stoppedTurns?.has(turnHandle) && event.replay && captureId) {
+      if (cutThrown) {
+        this.logger.info('새 DM 이 답 전에 끊어 터진 차례 — 오류로 안 세고 다음 차례가 이어 받음', { sessionKey });
+      } else if (turnHandle && this.stoppedTurns?.has(turnHandle) && event.replay && captureId) {
         await dropCapture(captureId, '다시 돌리던 것을 사람이 끊음');
         dropHeldFiles(captureId);
       } else {
@@ -2842,8 +2879,12 @@ export class SlackHandler {
       releaseNotice?.();
       // 터진 차례의 내부 번호 기록을 지운다(끝까지 간 차례는 위 「스트림 닫힘」에서 이미 지웠다)
       finishTurn(labelTurn);
-      this.activeProcesses.delete(sessionKey);
-      { const m = readInflight(); delete m[sessionKey]; if (waitRec) delete m[waitRec]; writeInflight(m); }
+      // **이 차례 것만 지운다** — 새 DM 이 이 차례를 끊었으면 같은 열쇠에 이미 새 차례가 앉아 있다. 예전에는 그것까지
+      // 지워 셋째 DM 이 둘째 차례를 못 끊고, 재시작 때 둘째 차례의 도는 중 기록도 사라졌다(2026-12-15)
+      const cutByNewDm = !!turnHandle && (this.supersededTurns?.has(turnHandle) ?? false);
+      if (!turnHandle || this.activeProcesses.get(sessionKey) === turnHandle) this.activeProcesses.delete(sessionKey);
+      if (this.liveTurns?.get(sessionKey) === liveTurn) this.liveTurns.delete(sessionKey);
+      { const m = readInflight(); if (!cutByNewDm) delete m[sessionKey]; if (waitRec) delete m[waitRec]; writeInflight(m); }
       // **차례가 끝나면 캡처 가리킴을 비운다.** 안 비우면 다음 쓰기가 앞 차례의
       // 캡처를 닫는다 — 파이썬의 30분 시한은 봇이 죽었을 때의 안전망이지
       // 평소에 기대는 길이 아니다. **이 차례의 값일 때만 지운다** — 이 차례를 끊고 들어온
@@ -2927,8 +2968,8 @@ export class SlackHandler {
         setTimeout(() => {
           this.todoManager.cleanupSession(session.sessionId!);
           this.todoMessages.delete(sessionKey);
-          this.originalMessages.delete(sessionKey);
-          this.currentReactions.delete(sessionKey);
+          if (this.originalMessages.get(sessionKey)?.ts === myMsg.ts) this.originalMessages.delete(sessionKey);
+          this.currentReactions.delete(`${myMsg.channel}:${myMsg.ts}`);
           // 줄에 선 반응은 진작 다 나갔다(5분). 안 지우면 세션마다 약속이 하나씩 쌓인다.
           this.slackChain.delete(sessionKey);
         }, 5 * 60 * 1000);
@@ -4002,6 +4043,8 @@ export class SlackHandler {
     '✍️': 'writing_hand',
     // 다 막혀 모아 둔 차례(⏸ 안내가 말할 때) — 받았고 회복 때 처리한다는 표시
     '✋': 'raised_hand',
+    // 새 DM 이 답 전에 끊은 차례 — 다음 말씀에서 이어서 답한다(2026-12-15)
+    '↪️': 'leftwards_arrow_with_hook',
   };
 
   private getToolReactionEmoji(toolName: string): string {
@@ -4017,7 +4060,7 @@ export class SlackHandler {
   // Conflicting reaction groups: within each group, only one should be shown at a time
   private readonly conflictingReactionGroups: string[][] = [
     // Terminal states conflict with each other and with in-progress states
-    ['white_check_mark', 'x', 'stop_button', 'clipboard', 'raised_hand'],
+    ['white_check_mark', 'x', 'stop_button', 'clipboard', 'raised_hand', 'leftwards_arrow_with_hook'],
     // In-progress states conflict with each other and with terminal states
     ['thinking_face', 'memo', 'mag', 'pencil2', 'computer', 'globe_with_meridians', 'robot_face', 'electric_plug', 'gear', 'writing_hand', 'arrows_counterclockwise'],
   ];
@@ -4075,9 +4118,9 @@ export class SlackHandler {
     });
   }
 
-  private async addAnchorReaction(sessionKey: string): Promise<void> {
+  private async addAnchorReaction(sessionKey: string, target?: MsgRef): Promise<void> {
     this.queueSlack(sessionKey, async () => {
-      const originalMessage = this.originalMessages.get(sessionKey);
+      const originalMessage = target ?? this.originalMessages.get(sessionKey);
       if (!originalMessage) return;
       try {
         await this.app.client.reactions.add({ channel: originalMessage.channel, timestamp: originalMessage.ts, name: this.ANCHOR_REACTION });
@@ -4085,9 +4128,9 @@ export class SlackHandler {
     });
   }
 
-  private async removeAnchorReaction(sessionKey: string): Promise<void> {
+  private async removeAnchorReaction(sessionKey: string, target?: MsgRef): Promise<void> {
     this.queueSlack(sessionKey, async () => {
-      const originalMessage = this.originalMessages.get(sessionKey);
+      const originalMessage = target ?? this.originalMessages.get(sessionKey);
       if (!originalMessage) return;
       try {
         await this.app.client.reactions.remove({ channel: originalMessage.channel, timestamp: originalMessage.ts, name: this.ANCHOR_REACTION });
@@ -4095,16 +4138,22 @@ export class SlackHandler {
     });
   }
 
-  private async updateMessageReaction(sessionKey: string, emoji: string): Promise<void> {
+  /**
+   * 반응을 고친다. **차례가 자기 메시지를 들고 부른다**(`target`, 2026-12-15) — 대화 하나에 메시지 자리가 하나라
+   * 새 DM 이 앞 차례를 끊으면 자리가 새 메시지로 바뀌고, 끊긴 차례가 뒤늦게 단 ❌ 와 도구 반응이 새 메시지에 붙었다
+   * (12/15 13:16 `already_reacted` 경고가 그것). 단 반응 목록도 메시지마다 따로 센다.
+   */
+  private async updateMessageReaction(sessionKey: string, emoji: string, target?: MsgRef): Promise<void> {
     this.queueSlack(sessionKey, async () => {
-      const originalMessage = this.originalMessages.get(sessionKey);
+      const originalMessage = target ?? this.originalMessages.get(sessionKey);
       if (!originalMessage) return;
 
       const reactionName = this.emojiToReaction[emoji] || emoji;
-      let activeReactions = this.currentReactions.get(sessionKey);
+      const rkey = `${originalMessage.channel}:${originalMessage.ts}`;
+      let activeReactions = this.currentReactions.get(rkey);
       if (!activeReactions) {
         activeReactions = new Set();
-        this.currentReactions.set(sessionKey, activeReactions);
+        this.currentReactions.set(rkey, activeReactions);
       }
 
       // Already showing this exact reaction — nothing to do
