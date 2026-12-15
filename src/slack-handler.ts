@@ -53,6 +53,7 @@ import { personaNote, humorReminder, humorValueLine } from './persona';
 import { identityNotice, recordSnapshot } from './identity-note';
 import { episodeForTurn, episodeAnswer, endEpisode } from './episodes';
 import { readCard, refreshCard, prefetchNote, DRAWER_TURN } from './memory-card';
+import { lessonsNote } from './lessons-note';
 import { readLedgerDelta } from './ledger-delta';
 import { boardLabel, event as recordEvent } from './board-queue';
 import { TurnTimer } from './turn-timing';
@@ -2137,6 +2138,10 @@ export class SlackHandler {
       // 일지에서 미리 꺼내 붙이기(`memory-card.ts`) — 사람이 쓴 DM 과 서랍 차례만, 번호표와 나란히 돈다
       const prefetchPending: Promise<string> = isDM && (!(event as any).pushed || DRAWER_TURN.test(text || ''))
         ? prefetchNote(text || '') : Promise.resolve('');
+      // 세나 교훈 몇 줄(`lessons-note.ts`, 스위치 lessons_live) — 미리 꺼내기와 같은 차례(사람이 쓴 DM 과 서랍), 판 버튼과 메일 후보처럼
+      // 정해진 출력을 내는 차례는 뺀다. 꺼져 있으면 파이썬도 안 띄우고 빈 글
+      const lessonsPending: Promise<string> = isDM && (!(event as any).pushed || DRAWER_TURN.test(text || ''))
+        ? lessonsNote() : Promise.resolve('');
 
       const statusEmoji = isPlanMode ? '📝' : '🤔';
       // DM 은 세나 말투 한 줄(이모지 · 굵게 없음, Tension 구간마다 여러 말에서 고름, `dm-progress.ts`) — 채널은 그대로
@@ -2223,10 +2228,12 @@ export class SlackHandler {
       const resumingId = resumeSessionId ?? session?.sessionId;
       const resuming = !!(resumingId || continueLastSession);
       const prefetched = await prefetchPending;
+      const lessons = await lessonsPending;
       const turnNote = [
         isDM ? humorValueLine() : '',
         isDM ? readCard() : '',
         prefetched,
+        lessons,
         capture ? CAPTURE_NOTE : '',
         slotMap,
         isDM ? identityNotice(resumingId, resuming, stableNote) : '',

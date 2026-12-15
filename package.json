@@ -96,6 +96,7 @@
     "check:drawerprogress": "node scripts/check-drawer-progress.mjs",
     "check:episodes": "node scripts/check-episodes.mjs",
     "check:memorycard": "node scripts/check-memory-card.mjs",
+    "check:lessons": "node scripts/check-lessons-note.mjs",
     "check:singlemsg": "node scripts/check-single-message.mjs",
     "check:alertroute": "node scripts/check-alert-route.mjs",
     "check:deskorigin": "node scripts/check-desk-origin.mjs",
