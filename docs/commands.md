@@ -36,13 +36,16 @@
     - `-schedule`: 세션 자동 시작(인사 예약)
   - **API 키**: 크레딧 장부가 키를 줄 때만 넣고 아니면 늘 뺌 (`src/credit-route.ts`, 검사 `npm run check:noaccounts`와 `check:creditroute`, 상세 `docs/engine-fallback.md` 「API 크레딧 물길」)
 - `-briefing`/`-br`/`브리핑`: 모닝 브리핑 즉시 실행 (`AssistantScheduler.runBriefing()`)
-  - 캐시된 캘린더 데이터 사용 (MCP 미호출), 캐시 날짜가 오늘이 아니면 `refreshCache()` 호출 후 사용, 실패 시 MCP fallback
+  - 캐시된 캘린더 데이터 사용(`CalendarPoller.today()`) — 오늘 받은 것이 없거나 못 읽은 달력이 있으면 새로 받음. 브리핑 세션에는 달력 도구가 없음
+  - **달력을 못 읽은 날**(2026-12-16 ic-20261216-5) — 일정 줄은 모델이 아니라 봇이 넣음(`src/briefing-calendar.ts`), 자국 파일에 `calendar: owed` 를 남기고 2분마다 확인해 달력이 돌아오면 일정만 한 통 보냄(그날 안, 재시작해도 이어짐). 검사 `npm run check:briefcal`
   - `ErrorCollector`에 수집된 봇 에러를 `⚠️ 시스템 이슈` 섹션으로 일괄 보고
   - **재시작 시 catch-up**: `catchUpBriefingIfNeeded()` — 「올린 날」 자국(`.briefing-delivered.json` · 올린 뒤에만 찍음)이 오늘이 아니면 15초 후 즉시 실행 · 자국 파일이 아직 없으면 `.assistant-costs.json` 으로 한 번 판단 (2026-10-14)
   - **한도 · 오류 글은 브리핑으로 안 올림** — 예약 · catch-up · 수동 모두 · 한도면 ⏳ 한 줄
   - **한도 회복 뒤**: 회복 타이머(`onEngineRecover`)가 업무일 · 브리핑 시각 뒤 · 정오 전이고 오늘 못 올렸으면 다시 실행
   - **주간 요약(그 주 첫 업무일)**: `monday-briefing-extra.md` 프롬프트 자동 주입 (주간 비용 통계 + 보고서 요약) · 보통 월요일이고 월요일이 휴일 · 휴가면 그다음 업무일
 - **캘린더 리마인더**: `CalendarPoller` — 직접 Google Calendar REST API HTTP 폴링
+  - 구글이 잠깐 응답하지 않으면(5xx, 429, 연결 실패) 1, 3, 8초 뒤 다시 부름. 거절(4xx)은 다시 안 부름. 못 읽은 것을 빈 일정으로 저장하지 않음 — 빈 일정은 취소 알림이 됨
+  - 세 번 이어 못 읽으면 까닭(응답 없음, 로그인 풀림)마다 한 번 알리고 폴링은 계속함
   - 전체 캘린더 조회 후 `excludeCalendars`로만 제외 (화이트리스트 없음)
   - 5분 간격 폴링, diff 감지 시에만 AI 판단 (Haiku 모델 · 4.5 실측 중앙값 $0.072/회(20회, ~2026-10-07) · 5.5 는 단가가 그 1/10)
   - AI 판단 경량 모드: `cwd=tmpdir` + `--system-prompt` + `--tools ""` + `--no-session-persistence`

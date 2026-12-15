@@ -85,6 +85,9 @@ const runtime = new SdkHandler({
 const excluded = runtime.buildOptions('test', { skipMcp: true, tools: [], settingSources: [] }).sdkOptions;
 assert.equal(excluded.strictMcpConfig, true);
 assert.equal(excluded.mcpServers, undefined);
+// A session without MCP servers must not list MCP tools as allowed: they do not exist there (2026-12-16 briefing).
+const mixed = runtime.buildOptions('test', { skipMcp: true, allowedTools: ['Read', 'mcp__google-calendar__list-events'] }).sdkOptions;
+assert.deepEqual(mixed.allowedTools, ['Read']);
 const included = runtime.buildOptions('test', { skipMcp: false }).sdkOptions;
 assert.deepEqual(included.mcpServers, servers);
 assert.notEqual(included.strictMcpConfig, true);

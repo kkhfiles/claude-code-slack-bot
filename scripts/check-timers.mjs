@@ -39,6 +39,7 @@ const REGISTRAR = {
   vaultSweepTimer: 'startVaultSweep',
   actionsTimer: 'startActionsTicker',
   runSweepTimer: 'startRunSweeper',
+  owedCalendarTimer: 'armCalendarFollowUp',
 };
 
 /**

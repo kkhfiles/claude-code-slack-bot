@@ -59,7 +59,26 @@ export interface CalendarCache {
    * 차례의 변경은 다음 차례에 비교할 것이 없어 영영 판단되지 않았다.
    */
   baseline?: GCalEvent[];
+  /** 이번에 구글이 응답하지 않아 못 읽은 달력 이름 — 있으면 `events` 가 오늘 일정의 전부가 아니다. */
+  missing?: string[];
 }
+
+/** 달력을 왜 못 읽나 — `busy` 구글이 잠깐 응답하지 않음(기다리면 됨) · `auth` 로그인이 풀림(사람이 다시 로그인). */
+export type CalendarDown = 'busy' | 'auth';
+
+/**
+ * 잠깐 넘어진 구글 — 5xx · 429 · 연결 실패 · 시간 넘김을 다시 불러도 안 될 때 던진다. **「일정 없음」과 섞지 않으려고
+ * 빈 목록 대신 던진다**(2026-12-16 ic-20261216-5: 토큰 갱신이 HTTP 500 한 번에 끝나 아침 브리핑에서 일정이 빠졌다).
+ */
+class GoogleBusy extends Error {}
+
+/** 구글이 거절했나(4xx) — 아니면 기다리면 되는 실패로 본다(본문을 받다 끊긴 것 포함). */
+const refused = (error: unknown): boolean => !(error instanceof GoogleBusy) && /HTTP 4\d\d/.test(String((error as Error)?.message));
+
+/** 요청 하나가 답을 기다리는 시간 — 없으면 멈춘 연결이 브리핑을 붙잡는다. */
+const GOOGLE_TIMEOUT_MS = 10_000;
+
+const isToday = (iso: string): boolean => new Date(iso).toDateString() === new Date().toDateString();
 
 interface CalendarDiff {
   added: GCalEvent[];
@@ -121,9 +140,15 @@ export class CalendarPoller {
   private readonly notificationsFile: string;
   private readonly mutedEventsFile: string;
 
-  // Auth failure tracking
-  private consecutiveAuthFailures = 0;
-  private paused = false;
+  // 못 읽는 동안 — 폴링은 계속 돌고(멈추면 재시작 전까지 회의 알림이 사라진다) 안내만 까닭마다 한 번
+  private consecutiveFailures = 0;
+  private alerted = new Set<CalendarDown>();
+  /** 오늘 「봇 쪽에서 있었던 일」에 이미 적은 실패 — 5분마다 같은 줄이 쌓이지 않게. 읽히면 비운다. */
+  private noted = new Set<string>();
+  /** 마지막에 왜 못 읽었나 — 읽었으면 null. */
+  downWhy: CalendarDown | null = null;
+  /** 다시 부르기 전에 기다리는 시간 — 시험이 0 으로 바꾼다. */
+  private retryWaitsMs = [1_000, 3_000, 8_000];
 
   // Diff dedup
   private lastDiffHash = '';
@@ -223,20 +248,70 @@ export class CalendarPoller {
     return null;
   }
 
+  /**
+   * 오늘 일정 — 오늘 받아 둔 것이 있으면 그것, 없거나 못 읽은 달력이 있으면 새로 받는다. 하나도 못 받으면 null
+   * (까닭은 `downWhy`). 날짜는 이 PC 시각으로 본다 — 08:00 KST 는 UTC 로 아직 어제다.
+   */
+  async today(): Promise<CalendarCache | null> {
+    const cache = this.getCache();
+    const kept = cache && isToday(cache.fetchedAt) ? cache : null;
+    if (kept && !kept.missing?.length) return kept;
+    this.logger.info('Calendar cache is stale (not today) or partial, refreshing...');
+    return (await this.refreshCache()) ?? kept;
+  }
+
   /** Fetch today's events and update cache. Returns fresh cache or null on failure. */
   async refreshCache(): Promise<CalendarCache | null> {
     const accessToken = await this.getAccessToken();
     if (!accessToken) return null;
 
     try {
-      const events = await this.fetchAllEvents(accessToken);
+      const { events, missing } = await this.fetchAllEvents(accessToken);
       // 판단을 못 끝낸 기준이 있으면 그대로 둔다 — 브리핑이 캐시를 새로 받았다고 그 변경이 사라지면 안 된다.
-      this.saveCache(events, this.loadCache()?.baseline);
+      this.saveCache(events, this.loadCache()?.baseline, missing);
       return this.getCache();
     } catch (error) {
-      this.logger.error('Failed to refresh cache', error);
+      this.noteFetchFailure(error);
       return null;
     }
+  }
+
+  // --- 구글 부르기 ---
+
+  /**
+   * 읽기와 토큰 갱신은 이것으로 부른다 — 잠깐 넘어진 답이면 기다렸다 다시 부르고, 끝내 안 되면 `GoogleBusy` 를 던진다.
+   * 거절(4xx)은 다시 해도 같으므로 그대로 돌려준다. **일정을 넣는 요청에는 안 쓴다**(답만 잃은 요청을 다시 보내면 둘이 된다).
+   */
+  private async callGoogle(url: string, init: RequestInit): Promise<Response> {
+    for (let tries = 0; ; tries++) {
+      let why: string;
+      try {
+        const response = await fetch(url, { ...init, signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS) });
+        if (response.status < 500 && response.status !== 429) return response;
+        why = `HTTP ${response.status}`;
+      } catch (error) {
+        why = (error as Error).name === 'TimeoutError' ? '시간 넘김' : '연결 실패';
+      }
+      if (tries >= this.retryWaitsMs.length) throw new GoogleBusy(`${why}, ${tries + 1}번 시도`);
+      this.logger.warn('구글 달력이 응답하지 않아 다시 부릅니다', { why, tries: tries + 1 });
+      await new Promise((resolve) => setTimeout(resolve, this.retryWaitsMs[tries]));
+    }
+  }
+
+  /** 실패를 「봇 쪽에서 있었던 일」에 — 이어지는 같은 실패는 하루 한 줄. */
+  private noteIssue(message: string): void {
+    const key = `${new Date().toDateString()} ${message}`;
+    if (this.noted.has(key)) return;
+    this.noted.add(key);
+    errorCollector.add('CalendarPoller', message);
+  }
+
+  /** 토큰은 받았는데 일정을 못 읽었다. */
+  private noteFetchFailure(error: unknown): void {
+    const message = (error as Error).message;
+    this.downWhy = refused(error) ? 'auth' : 'busy';
+    this.noteIssue(error instanceof GoogleBusy ? `구글 달력이 응답하지 않음 (${message})` : `일정 조회 실패: ${message}`);
+    this.logger.error('Failed to fetch events', error);
   }
 
   // --- 본인만 보는 캘린더에 넣고 빼기 (1on1 확정 · 2026-09-30) ---
@@ -355,7 +430,7 @@ export class CalendarPoller {
       }
       return JSON.parse(fs.readFileSync(this.tokensPath, 'utf-8'));
     } catch (error) {
-      errorCollector.add('CalendarPoller', `토큰 파일 로드 실패: ${(error as Error).message}`);
+      this.noteIssue(`토큰 파일 로드 실패: ${(error as Error).message}`);
       return null;
     }
   }
@@ -365,12 +440,12 @@ export class CalendarPoller {
       const data = JSON.parse(fs.readFileSync(this.credentialsPath, 'utf-8'));
       const installed = data.installed || data.web;
       if (!installed?.client_id || !installed?.client_secret) {
-        errorCollector.add('CalendarPoller', '자격 증명 파일에 client_id/client_secret 없음');
+        this.noteIssue('자격 증명 파일에 client_id/client_secret 없음');
         return null;
       }
       return { client_id: installed.client_id, client_secret: installed.client_secret };
     } catch (error) {
-      errorCollector.add('CalendarPoller', `자격 증명 파일 로드 실패: ${(error as Error).message}`);
+      this.noteIssue(`자격 증명 파일 로드 실패: ${(error as Error).message}`);
       return null;
     }
   }
@@ -378,7 +453,8 @@ export class CalendarPoller {
   private async getAccessToken(): Promise<string | null> {
     const tokens = this.loadTokens();
     if (!tokens?.normal) {
-      errorCollector.add('CalendarPoller', '토큰 파일 없음 또는 normal 키 없음');
+      this.downWhy = 'auth';
+      this.noteIssue('토큰 파일 없음 또는 normal 키 없음');
       return null;
     }
 
@@ -389,10 +465,13 @@ export class CalendarPoller {
 
     // Need refresh
     const creds = this.loadCredentials();
-    if (!creds) return null;
+    if (!creds) {
+      this.downWhy = 'auth';
+      return null;
+    }
 
     try {
-      const response = await fetch('https://oauth2.googleapis.com/token', {
+      const response = await this.callGoogle('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -404,7 +483,8 @@ export class CalendarPoller {
       });
 
       if (!response.ok) {
-        errorCollector.add('CalendarPoller', `토큰 갱신 실패 (HTTP ${response.status})`);
+        this.downWhy = 'auth';
+        this.noteIssue(`토큰 갱신 실패 (HTTP ${response.status})`);
         this.logger.error('Token refresh failed', { status: response.status });
         return null;
       }
@@ -420,7 +500,9 @@ export class CalendarPoller {
       this.logger.info('Google Calendar token refreshed');
       return tokens.normal.access_token;
     } catch (error) {
-      errorCollector.add('CalendarPoller', `토큰 갱신 에러: ${(error as Error).message}`);
+      this.downWhy = 'busy';
+      this.noteIssue(error instanceof GoogleBusy
+        ? `구글 달력이 응답하지 않음 (${error.message})` : `토큰 갱신 에러: ${(error as Error).message}`);
       this.logger.error('Token refresh error', error);
       return null;
     }
@@ -442,7 +524,7 @@ export class CalendarPoller {
     url.searchParams.set('orderBy', 'startTime');
     url.searchParams.set('maxResults', '50');
 
-    const response = await fetch(url.toString(), {
+    const response = await this.callGoogle(url.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
 
@@ -487,44 +569,42 @@ export class CalendarPoller {
       (config?.briefing.excludeCalendars || []).map((n: string) => n.toLowerCase()),
     );
 
-    try {
-      const response = await fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList', {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (!response.ok) {
-        errorCollector.add('CalendarPoller', `캘린더 목록 조회 실패 (HTTP ${response.status})`);
-        return [];
-      }
+    const response = await this.callGoogle('https://www.googleapis.com/calendar/v3/users/me/calendarList', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    // 못 읽은 것을 빈 목록으로 돌려주지 않는다 — 부르는 쪽이 「오늘 일정 없음」으로 캐시를 덮고 취소 알림을 만든다
+    if (!response.ok) throw new Error(`캘린더 목록 HTTP ${response.status}`);
 
-      const data = await response.json() as Record<string, unknown>;
-      const items = (data.items || []) as Array<Record<string, unknown>>;
+    const data = await response.json() as Record<string, unknown>;
+    const items = (data.items || []) as Array<Record<string, unknown>>;
 
-      const calendars: { id: string; name: string }[] = [];
-      for (const item of items) {
-        const id = item.id as string;
-        if (!id) continue;
-        const name = (item.summaryOverride || item.summary || id) as string;
-        if (excludeNames.has(name.toLowerCase())) continue;
-        calendars.push({ id, name });
-      }
-
-      this.logger.debug('Fetching calendars', {
-        total: items.length,
-        excluded: excludeNames.size,
-        active: calendars.map(c => c.name),
-      });
-
-      return calendars;
-    } catch (error) {
-      errorCollector.add('CalendarPoller', '캘린더 목록 조회 실패');
-      this.logger.warn('Calendar list fetch failed', error);
-      return [];
+    const calendars: { id: string; name: string }[] = [];
+    for (const item of items) {
+      const id = item.id as string;
+      if (!id) continue;
+      const name = (item.summaryOverride || item.summary || id) as string;
+      if (excludeNames.has(name.toLowerCase())) continue;
+      calendars.push({ id, name });
     }
+
+    this.logger.debug('Fetching calendars', {
+      total: items.length,
+      excluded: excludeNames.size,
+      active: calendars.map(c => c.name),
+    });
+
+    return calendars;
   }
 
-  private async fetchAllEvents(accessToken: string): Promise<GCalEvent[]> {
+  /**
+   * 오늘 일정 전부. 달력 하나가 잠깐 응답하지 않으면 오늘 앞서 읽은 그 달력의 일정을 그대로 쓰고, 앞서 읽은 것이
+   * 없으면 이름을 `missing` 에 적는다 — 그냥 빼면 일정이 빠진 줄 모르고, 폴링은 「삭제된 일정」으로 본다.
+   */
+  private async fetchAllEvents(accessToken: string): Promise<{ events: GCalEvent[]; missing: string[] }> {
     const calendars = await this.getAllCalendarIds(accessToken);
-    if (calendars.length === 0) return [];
+    const missing: string[] = [];
+    const cache = this.loadCache();
+    const kept = cache && isToday(cache.fetchedAt) ? cache : null;
 
     // Today 00:00 ~ 23:59 in local timezone
     const now = new Date();
@@ -545,7 +625,11 @@ export class CalendarPoller {
       } else {
         const cal = calendars[i];
         const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
-        errorCollector.add('CalendarPoller', `캘린더 조회 실패 (${cal.name}): ${reason}`);
+        if (!refused(result.reason)) {
+          if (kept && !kept.missing?.includes(cal.name)) allEvents.push(...kept.events.filter((e) => e.calendarId === cal.id));
+          else missing.push(cal.name);
+        }
+        this.noteIssue(`캘린더 조회 실패 (${cal.name}): ${reason}`);
         this.logger.warn('Calendar fetch failed', { calendarId: cal.id, calendarName: cal.name, reason });
       }
     }
@@ -557,7 +641,12 @@ export class CalendarPoller {
       return a.startTime.localeCompare(b.startTime);
     });
 
-    return allEvents;
+    // 여기까지 왔으면 구글과 말은 된다 — 다음 실패는 새 실패로 센다
+    this.downWhy = missing.length ? 'busy' : null;
+    this.consecutiveFailures = 0;
+    this.alerted.clear();
+    if (!missing.length) this.noted.clear();
+    return { events: allEvents, missing };
   }
 
   // --- Cache management ---
@@ -573,11 +662,12 @@ export class CalendarPoller {
     return null;
   }
 
-  private saveCache(events: GCalEvent[], baseline?: GCalEvent[]): void {
+  private saveCache(events: GCalEvent[], baseline?: GCalEvent[], missing: string[] = []): void {
     const cache: CalendarCache = {
       fetchedAt: new Date().toISOString(),
       events,
       ...(baseline ? { baseline } : {}),
+      ...(missing.length ? { missing } : {}),
     };
     try {
       fs.writeFileSync(this.cacheFile, JSON.stringify(cache, null, 2), 'utf-8');
@@ -1088,9 +1178,22 @@ export class CalendarPoller {
     }
   }
 
+  /**
+   * 이번 폴링이 일정을 못 읽었다 — 세 번 이어지면 알린다. **폴링은 계속 돈다**: 전에는 여기서 멈추고 재시작 전까지 안
+   * 풀려, 구글이 15분만 넘어져도 그날 회의 알림이 사라질 수 있었다(2026-12-16).
+   */
+  private async pollFailed(): Promise<void> {
+    this.consecutiveFailures++;
+    const why = this.downWhy ?? 'busy';
+    if (this.consecutiveFailures < 3 || this.alerted.has(why)) return;
+    this.alerted.add(why);
+    await this.sendMessage(why === 'auth'
+      ? '⚠️ 캘린더 인증 갱신 필요 — 회의 알림 멈춤, 다시 로그인하시면 저절로 이어짐'
+      : '⚠️ 구글 달력이 10분 넘게 응답하지 않아 회의 알림 멈춤 — 돌아오면 저절로 이어짐').catch(() => {});
+  }
+
   private async pollOnce(): Promise<void> {
     if (!this.isWorkingHours()) return;
-    if (this.paused) return;
 
     // Date change detection — reset diff hash
     const today = new Date().toISOString().substring(0, 10);
@@ -1101,29 +1204,16 @@ export class CalendarPoller {
 
     // 1. Get access token
     const accessToken = await this.getAccessToken();
-    if (!accessToken) {
-      this.consecutiveAuthFailures++;
-      if (this.consecutiveAuthFailures >= 3 && !this.paused) {
-        this.paused = true;
-        errorCollector.add('CalendarPoller', '인증 연속 3회 실패 — 폴링 일시 중지');
-        await this.sendMessage('⚠️ 캘린더 인증 갱신 필요 — 리마인더 일시 중지됨').catch(() => {});
-      }
-      return;
-    }
-    this.consecutiveAuthFailures = 0;
-    if (this.paused) {
-      this.paused = false;
-      this.logger.info('CalendarPoller resumed after auth recovery');
-    }
+    if (!accessToken) return this.pollFailed();
 
     // 2. Fetch all events for today
     let currentEvents: GCalEvent[];
+    let missing: string[];
     try {
-      currentEvents = await this.fetchAllEvents(accessToken);
+      ({ events: currentEvents, missing } = await this.fetchAllEvents(accessToken));
     } catch (error) {
-      errorCollector.add('CalendarPoller', `이벤트 조회 실패: ${(error as Error).message}`);
-      this.logger.error('Failed to fetch events', error);
-      return;
+      this.noteFetchFailure(error);
+      return this.pollFailed();
     }
 
     // 3. Load previous cache — 판단을 못 끝낸 기준이 있으면 그것과 비교한다
@@ -1135,18 +1225,18 @@ export class CalendarPoller {
 
     // 5. No diff → 지금 일정이 곧 기준
     if (this.isDiffEmpty(diff)) {
-      this.saveCache(currentEvents);
+      this.saveCache(currentEvents, undefined, missing);
       return;
     }
 
     // 6. 캐시는 지금 일정으로(브리핑이 읽는다) · 비교 기준은 판단이 끝날 때까지 그대로 —
     //    판단 도중 죽거나 판단이 다 실패해도 다음 차례가 같은 변경을 다시 본다.
-    this.saveCache(currentEvents, baseline);
+    this.saveCache(currentEvents, baseline, missing);
 
     // 7. Check diff hash for dedup
     const diffHash = this.hashDiff(diff);
     if (diffHash === this.lastDiffHash) {
-      this.saveCache(currentEvents);
+      this.saveCache(currentEvents, undefined, missing);
       return;
     }
 
@@ -1169,7 +1259,7 @@ export class CalendarPoller {
           this.logger.warn('회의 알림 판단 — JSON 이 아닌 답이 이어져 이 변경을 알림 없이 받습니다', { n });
           this.unparseable = null;
           this.lastDiffHash = diffHash;
-          this.saveCache(currentEvents);
+          this.saveCache(currentEvents, undefined, missing);
           return;
         }
       }
@@ -1181,7 +1271,7 @@ export class CalendarPoller {
     // 판단이 끝났다(알릴 것 없음 포함) — 이제야 기준을 지금 일정으로 옮긴다.
     this.lastDiffHash = diffHash;
     this.judgeFailNoted = false;
-    this.saveCache(currentEvents);
+    this.saveCache(currentEvents, undefined, missing);
     if (notifications.length > 0) {
       this.addNotifications(notifications);
     }

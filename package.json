@@ -112,6 +112,7 @@
     "check:timernames": "node scripts/check-timer-names.mjs",
     "check:schedgaps": "node scripts/check-scheduled-gaps.mjs",
     "check:calbase": "node scripts/check-calendar-baseline.mjs",
+    "check:briefcal": "node scripts/check-briefing-calendar.mjs",
     "check:dmfallback": "node scripts/check-dm-fallback.mjs",
     "check:defercatch": "node scripts/check-defer-catch.mjs",
     "check:agy": "node scripts/check-agy-rung.mjs",

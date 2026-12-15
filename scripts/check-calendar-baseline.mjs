@@ -68,7 +68,7 @@ p.notificationsFile = path.join(TMP, 'calendar-notifications.json');
 p.mutedEventsFile = path.join(TMP, 'calendar-muted.json');
 let events = [];
 p.getAccessToken = async () => 'tok-시험';
-p.fetchAllEvents = async () => events.map((e) => ({ ...e }));
+p.fetchAllEvents = async () => ({ events: events.map((e) => ({ ...e })), missing: [] });
 const cache = () => JSON.parse(fs.readFileSync(p.cacheFile, 'utf-8'));
 const notes = () => (fs.existsSync(p.notificationsFile) ? JSON.parse(fs.readFileSync(p.notificationsFile, 'utf-8')) : []);
 

@@ -668,6 +668,13 @@ export class SdkHandler {
     if (opts.skipMcp) {
       // Omitting mcpServers does not exclude user/project MCP configurations.
       sdkOptions.strictMcpConfig = true;
+      // MCP 를 안 띄우는 세션의 허락 목록에 MCP 도구가 있으면 없는 도구다 — 아침 브리핑이 「대신 쓸 달력 도구」를 이렇게
+      // 적어 둬, 정작 쓸 날에 모델이 「도구가 이 세션에 없어」를 실장 DM 에 적었다(2026-12-16 ic-20261216-5).
+      const absent = resolvedAllowedTools?.filter((t) => t.startsWith('mcp__')) ?? [];
+      if (absent.length) {
+        this.logger.warn('MCP 를 안 띄우는 세션에 MCP 도구가 적혀 있어 뺐습니다', { tools: absent });
+        resolvedAllowedTools = resolvedAllowedTools!.filter((t) => !t.startsWith('mcp__'));
+      }
     } else {
       const mcpServers = this.mcpManager.getServerConfiguration();
       if (mcpServers && Object.keys(mcpServers).length > 0) {

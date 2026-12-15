@@ -1514,7 +1514,7 @@ export class SlackHandler {
         const result = await this.assistantScheduler.runBriefing();
         await say({ text: result.text, thread_ts: thread_ts || ts });
         // 올린 뒤에만 그날 자국 — 놓친 브리핑 · 회복 뒤 다시가 같은 브리핑을 또 올리지 않게.
-        if (result.ok) this.assistantScheduler.markBriefingDelivered('manual', result.servedBy);
+        if (result.ok) this.assistantScheduler.markBriefingDelivered('manual', result.servedBy, result.calendarOwed);
         // NAS 이동 컨펌 큐 버튼 (스케줄 브리핑 후처리와 동일)
         try {
           const nasBlocks = await buildNasQueueBlocks(await listNasQueue());

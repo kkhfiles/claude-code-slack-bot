@@ -6,7 +6,8 @@ import { pythonCommand } from './python-command';
 import { discoveryRunnerArgs, gateDiscoveryReport, publishDiscoveryRound } from './discovery-report-gate';
 import Holidays from 'date-holidays';
 import { Logger } from './logger';
-import { CalendarPoller } from './calendar-poller';
+import { CalendarPoller, type CalendarCache } from './calendar-poller';
+import { CALENDAR_BY_BOT, owedCalendarText, withCalendarGap, type CalendarGap } from './briefing-calendar';
 import { errorCollector } from './error-collector';
 import { isRateLimitText, isSessionRateLimited, isSubscriptionOffText } from './rate-limit-utils';
 import { listNasQueue, buildNasQueueBlocks } from './nas-confirm';
@@ -32,7 +33,7 @@ export function withSena(rules: string): string {
 }
 import { engineState } from './engine-state';
 import { codexQuota } from './codex-quota';
-import { every, noteConfig, once, type RunFailure, type Task } from './recurring';
+import { caught, every, noteConfig, once, type RunFailure, type Task } from './recurring';
 import { claudeSubscriptionStop, dmFallbackOn, dmLadder } from './dm-fallback';
 import { currentPick, routeCreditOpen } from './credit-route';
 import { busyHold } from './busy-hold';
@@ -947,6 +948,8 @@ export interface SessionUsage {
 
 export interface SessionResult {
   text: string;
+  /** 아침 브리핑 — 달력을 (다) 못 읽어 나중에 일정만 따로 보내야 한다(`markBriefingDelivered` 가 자국에 남긴다). */
+  calendarOwed?: boolean;
   costUsd: number;
   sessionId: string;
   subtype: string;  // 'success' | 'error_max_budget_usd' | ...
@@ -1050,6 +1053,8 @@ export function retryTaskName(schedule: string): string {
 const BRIEFING_RECOVER_UNTIL = '12:00';
 /** 브리핑이 한도로 못 나갔을 때의 한 줄 — 회복 타이머가 정오 전에 다시 돌린다(`recoverBriefingIfNeeded`). */
 const BRIEFING_LIMIT_NOTICE = '⏳ 브리핑 중 사용량 한도 — 정오 전에 풀리면 그때 다시 돌림';
+/** 못 보낸 일정을 다시 보려는 간격 — 그날 안에만(`sendOwedCalendar`). */
+const OWED_CALENDAR_MS = 2 * 60_000;
 const BRIEFING_CATCHUP_LIMIT_NOTICE = '⏳ 늦게 만들던 브리핑이 Claude 한도에 걸려 멈췄어요.';
 
 /**
@@ -1171,6 +1176,9 @@ export class AssistantScheduler {
 
   // Calendar poller (replaces MCP-based reminder polling)
   private calendarPoller: CalendarPoller | null = null;
+  /** 브리핑에 못 실은 일정을 달력이 돌아오면 보내는 타이머 — 빚이 있는 날만 산다. */
+  private owedCalendarTimer: Task | null = null;
+  private owedCalendarBusy = false;
 
   // Cost tracking
   private costEntries: CostEntry[] = [];
@@ -1292,7 +1300,7 @@ export class AssistantScheduler {
    * Manual trigger for -briefing command. 올리는 것은 대화 처리기다 — `ok` 면 올린 뒤
    * `markBriefingDelivered('manual')` 를 부른다. **한도 · 실패 글은 브리핑으로 안 돌려준다.**
    */
-  async runBriefing(): Promise<{ text: string; ok: boolean; servedBy?: Backend }> {
+  async runBriefing(): Promise<{ text: string; ok: boolean; servedBy?: Backend; calendarOwed?: boolean }> {
     if (!this.config?.briefing.enabled) {
       return { text: '브리핑이 설정에서 꺼져 있어요.', ok: false };
     }
@@ -1306,7 +1314,7 @@ export class AssistantScheduler {
       this.logger.error('Manual briefing failed', { subtype: result.subtype, servedBy: result.servedBy });
       return { text: '❌ 브리핑 못 만듦 — 봇 로그 확인', ok: false };
     }
-    return { text: result.text + this.formatErrorReport(), ok: true, servedBy: result.servedBy };
+    return { text: result.text + this.formatErrorReport(), ok: true, servedBy: result.servedBy, calendarOwed: result.calendarOwed };
   }
 
   /** Manual trigger for -analyze command. Run single type or all default-schedule types. */
@@ -1671,6 +1679,7 @@ export class AssistantScheduler {
     if (this.config.reminders.enabled) {
       this.startCalendarPoller();
     }
+    this.armCalendarFollowUp();
     // Unconditional — not gated by any config section. Must live here (not only in start())
     // because clearAllTimers() kills daouKeepAliveTimer on every config reload; scheduleAll()
     // is its re-registration counterpart. Omitting it silently ended the keep-alive chain on
@@ -1713,6 +1722,10 @@ export class AssistantScheduler {
     if (this.calendarPoller) {
       this.calendarPoller.stop();
       this.calendarPoller = null;
+    }
+    if (this.owedCalendarTimer) {
+      this.owedCalendarTimer.stop(reason);
+      this.owedCalendarTimer = null;
     }
     for (const timer of this.analysisTimers.values()) {
       timer.stop(reason);
@@ -3093,7 +3106,7 @@ export class AssistantScheduler {
     if (mailNewest && !(await mailQuietMark(mailNewest))) {
       this.logger.warn(`08시 한 통 — 메일 처리 표시를 못 옮김 · 다음 한 줄이 또 셈 (${mailNewest})`);
     }
-    this.markBriefingDelivered(how, result.servedBy);
+    this.markBriefingDelivered(how, result.servedBy, result.calendarOwed);
     return 'posted';
   }
 
@@ -3111,15 +3124,76 @@ export class AssistantScheduler {
 
   /**
    * 오늘 브리핑을 올렸다고 적는다 — 수동 `-briefing` 은 대화 처리기가 올린 뒤 부른다.
-   * 실패해도 던지지 않는다(못 적으면 놓친 브리핑이 한 번 더 돌 뿐이다).
+   * 실패해도 던지지 않는다(못 적으면 놓친 브리핑이 한 번 더 돌 뿐이다). `calendarOwed` 면 못 실은 일정을 빚으로
+   * 적고 달력이 돌아오기를 기다린다.
    */
-  markBriefingDelivered(how: string, via?: string): void {
-    const body = JSON.stringify({ date: kstDate(new Date()), at: new Date().toISOString(), how, via: via ?? null });
+  markBriefingDelivered(how: string, via?: string, calendarOwed?: boolean): void {
+    const body = JSON.stringify({ date: kstDate(new Date()), at: new Date().toISOString(), how, via: via ?? null,
+      ...(calendarOwed ? { calendar: 'owed' } : {}) });
     try {
       fs.writeFileSync(briefingMarkFile(), body, 'utf-8');
     } catch (err) {
       this.logger.warn('브리핑 자국을 못 적었습니다', err);
     }
+    this.armCalendarFollowUp();
+  }
+
+  /** 오늘 브리핑에 못 실은 일정이 있으면 그 자국, 없으면 null. */
+  private owedCalendarMark(): Record<string, unknown> | null {
+    try {
+      const mark = JSON.parse(fs.readFileSync(briefingMarkFile(), 'utf-8'));
+      return mark?.calendar === 'owed' && mark.date === kstDate(new Date()) ? mark : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 빚이 있으면 타이머를 걸고 없으면 걷는다 — 브리핑을 올린 뒤, 기동과 설정 다시 읽기(`scheduleAll`) 때 부른다. */
+  private armCalendarFollowUp(): void {
+    if (!this.owedCalendarMark()) {
+      this.owedCalendarTimer?.stop('stop');
+      this.owedCalendarTimer = null;
+    } else if (!this.owedCalendarTimer) {
+      this.owedCalendarTimer = every({
+        name: 'scheduler:briefing-calendar',
+        everyMs: OWED_CALENDAR_MS,
+        run: () => this.sendOwedCalendar().catch(caught((err) => this.logger.error('못 보낸 일정 보내기 실패', err))),
+      });
+    }
+  }
+
+  /**
+   * 달력이 돌아왔으면 오늘 일정만 한 통 보내고 빚을 지운다. 아직이면 조용히 다음 차례로, 날이 바뀌면 그만둔다.
+   * 빚을 **먼저** 지우고 보내다 실패하면 되돌린다 — 보낸 뒤에 지우면, 지우기가 실패한 날 2분마다 같은 글이 나간다.
+   */
+  async sendOwedCalendar(): Promise<void> {
+    if (this.owedCalendarBusy) return;
+    this.owedCalendarBusy = true;
+    try {
+      const mark = this.owedCalendarMark();
+      if (mark) {
+        const cache = await this.calendarPoller?.today();
+        if (!cache || cache.missing?.length) return;
+        const { calendar: _owed, ...paid } = mark;
+        fs.writeFileSync(briefingMarkFile(), JSON.stringify(paid), 'utf-8');
+        try {
+          await this.sendMessage(owedCalendarText(this.calendarItems(cache)));
+        } catch (err) {
+          fs.writeFileSync(briefingMarkFile(), JSON.stringify(mark), 'utf-8');
+          throw err;
+        }
+        this.logger.info('브리핑에 못 실은 일정을 보냈습니다', { count: cache.events.length });
+      }
+      this.armCalendarFollowUp();
+    } finally {
+      this.owedCalendarBusy = false;
+    }
+  }
+
+  /** 「HH:MM 제목」 — 종일은 「종일 제목」. 내 종일 출장이나 휴가와 겹치면 「(출장과 겹침)」이 붙는다(12/09 ic-20261209-1). */
+  private calendarItems(cache: CalendarCache): string[] {
+    const marks = awayMarks(cache.events, awayRule(workAssistantRoot()));
+    return cache.events.map((e, i) => `${e.isAllDay ? '종일' : this.formatTimeFromISO(e.startTime)} ${e.title}${marks[i]}`);
   }
 
   /**
@@ -3873,19 +3947,12 @@ export class AssistantScheduler {
     // 못 돌려 「오늘 할 일」이 「확인 실패」 두 줄이 됨). 못 돌린 칸은 그 사실을 적어 넘긴다 — 지시문이 「다시 돌리지 말 것」
     prompt += '\n\n' + formatBriefingPrechecks(await this.briefingPrechecks());
 
-    // Inject cached calendar data if available (saves MCP cost)
-    // Validate cache is from today — stale cache shows yesterday's events
-    // Use local timezone (KST), not UTC — at 08:00 KST, UTC date is still yesterday
-    const toLocalDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const todayLocal = toLocalDate(new Date());
-    let cache = this.calendarPoller?.getCache();
-    if (cache && toLocalDate(new Date(cache.fetchedAt)) !== todayLocal) {
-      this.logger.info('Calendar cache is stale (not today), refreshing...');
-      cache = await this.calendarPoller?.refreshCache() ?? null;
-    }
-    let allowedTools: string[];
-
-    if (cache && cache.events.length >= 0) {
+    // 오늘 일정은 봇이 직접 읽어 싣는다(`CalendarPoller.today` 가 다시 부르기까지 맡는다). 세션에는 달력 도구가 없다 —
+    // 못 읽은 날은 모델에게 일정을 안 맡기고 정한 한 줄을 봇이 넣는다(`briefing-calendar.ts`)
+    const poller = this.calendarPoller;
+    const cache = await poller?.today() ?? null;
+    let gap: CalendarGap | null = null;
+    if (cache) {
       // 내 종일 출장이나 휴가와 겹치는 시각 일정에 「(출장과 겹침)」 — 제목 뒤에 붙여 넘겨 모델이 그대로 옮김(12/09 ic-20261209-1)
       const marks = awayMarks(cache.events, awayRule(workAssistantRoot()));
       const eventList = cache.events.map((e, i) => {
@@ -3895,10 +3962,10 @@ export class AssistantScheduler {
       }).join('\n') || '(일정 없음)';
 
       prompt += `\n\n## 오늘의 캘린더 데이터 (캐시)\n${eventList}\n\n위 데이터를 사용하세요. 캘린더 도구를 호출하지 마세요.`;
-      allowedTools = ['Read', 'Glob', 'Grep']; // No GCAL tools needed
+      if (cache.missing?.length) gap = { why: 'busy', missing: cache.missing };
     } else {
-      // Fallback to MCP if no cache
-      allowedTools = ['Read', 'Glob', 'Grep', ...GCAL_READ_TOOLS];
+      prompt += `\n\n${CALENDAR_BY_BOT}`;
+      gap = { why: poller ? poller.downWhy ?? 'busy' : 'off' };
     }
 
     // **haiku 를 걷어냈다**(2026-09-08 사용자). 정기 작업의 바닥은 sonnet+low 다.
@@ -3909,7 +3976,7 @@ export class AssistantScheduler {
       model: 'sonnet',
       effort: 'low',
       permissionMode: 'default',
-      allowedTools,
+      allowedTools: ['Read', 'Glob', 'Grep'],
       noSessionPersistence: true,
       skipMcp: true,
       appendSystemPrompt: withSena(''),
@@ -3922,6 +3989,11 @@ export class AssistantScheduler {
     const briefingStart = result.text.lastIndexOf('☀️');
     if (briefingStart > 0) {
       result.text = result.text.substring(briefingStart);
+    }
+    // 한도나 오류로 끝난 글에는 안 붙인다 — 빈 답이 브리핑처럼 보이면 안 된다
+    if (gap && briefingOutcome(result) === 'ok') {
+      result.text = withCalendarGap(result.text, gap);
+      result.calendarOwed = gap.why !== 'off';
     }
 
     return result;

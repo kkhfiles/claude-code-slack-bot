@@ -525,6 +525,7 @@ src/
 ├── todo-manager.ts              # Task list management
 ├── mcp-manager.ts               # MCP server management
 ├── calendar-poller.ts           # Google Calendar direct HTTP polling
+├── briefing-calendar.ts         # Briefing schedule line when Google Calendar is unreachable
 ├── error-collector.ts           # Error collection for briefing reports
 ├── rate-limit-utils.ts          # Shared rate limit detection + usage/overload classification
 ├── engine-state.ts              # Engine state (blocks, recovery times, utilization) — .engine-state.json
