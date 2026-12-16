@@ -292,6 +292,18 @@ try {
       + '• 일정 — 구글 달력이 잠시 응답하지 않음, 확인되는 대로 따로 보냄\n\n*지난주 요약*\n보고서 3건');
   });
 
+  await part('할 일에 캘린더라는 말', async () => {
+    const { p } = poller();
+    down = { token: 'always:500' };
+    const text = '☀️ 실장님, 좋은 아침이에요. 오늘 할 일 2건이에요.\n• 오늘 할 일\n    ◦ 캘린더 데이터 동기화 점검\n    ◦ 달력 도구 정리\n'
+      + '• 일정\n    ◦ 캘린더 데이터가 오지 않아 확인 못 함\n• 날씨 — 7°C, 캘린더 도구가 이 세션에 없어 일정 못 봄';
+    const r = await brief(text, p).s.executeBriefing();
+    ok(`④ 할 일 줄은 「캘린더」라는 말이 있어도 남는다 (받음\n${r.text})`,
+      r.text.includes('캘린더 데이터 동기화 점검') && r.text.includes('달력 도구 정리'));
+    ok(`④ 사정을 설명한 줄은 걷힌다 (받음\n${r.text})`, !r.text.includes('오지 않아') && !r.text.includes('세션에 없어'));
+    ok(`④ 사정이 붙은 날씨 줄은 그 구절만 걷고 남는다 (받음\n${r.text})`, r.text.split('\n').includes('• 날씨 — 7°C'));
+  });
+
   await part('로그인이 풀림', async () => {
     const { p } = poller();
     down = { token: 'always:400' };

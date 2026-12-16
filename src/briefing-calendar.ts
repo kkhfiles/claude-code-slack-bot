@@ -17,8 +17,17 @@ export const CALENDAR_BY_BOT = '## 오늘의 캘린더 데이터\n'
 const isTop = (line: string) => /^[•*-]\s/.test(line);
 const CALENDAR_HEAD = /^[•*-]\s*\*?(오늘\s*)?일정/;
 const TODO_HEAD = /^[•*-]\s*\*?오늘\s.*할\s*일/;
-/** 일정 불릿 밖에 새어 나온 안쪽 사정. */
-const INSIDE = /(캘린더|달력)\s*(데이터|도구)|이\s*세션에/;
+/**
+ * 일정 불릿 밖에 새어 나온 안쪽 사정 — 데이터나 도구가 **없다, 못 했다**는 설명일 때만. 「캘린더 데이터 동기화 점검」 같은
+ * 할 일 줄은 남긴다(넓게 잡으면 할 일이 말없이 사라진다).
+ */
+const INSIDE = /(캘린더|달력)\s*(데이터|도구)[^,—·]*?(없|못|않|안\s)|이\s*세션에/;
+/** 한 줄에서 사정을 설명한 구절만 걷는다(「• 날씨 — 7°C, 캘린더 도구가 없어 …」 → 「• 날씨 — 7°C」). 줄 전체가 사정이면 null. */
+function scrub(line: string): string | null {
+  if (!INSIDE.test(line)) return line;
+  const cut = line.replace(/(,\s*|\s+[—·]\s+)[^,—·]*/g, (seg) => (INSIDE.test(seg) ? '' : seg));
+  return INSIDE.test(cut) ? null : cut;
+}
 
 function gapLine(gap: CalendarGap): string {
   if (gap.missing?.length) {
@@ -45,11 +54,10 @@ export function withCalendarGap(text: string, gap: CalendarGap): string {
       if (first !== head[0]) head[0] = /[요.!]$/.test(first) ? first.replace(/요$/, '요.') : `${first}이에요.`;
     }
     blocks = blocks.map((b) => {
-      const drop = CALENDAR_HEAD.test(b[0]) || INSIDE.test(b[0]);
-      // 걷는 것은 불릿과 들여 쓴 하위 줄까지 — 빈 줄 뒤에 이어진 주간 요약은 남긴다
+      // 일정 불릿은 들여 쓴 하위 줄까지 걷는다 — 빈 줄 뒤에 이어진 주간 요약은 남긴다
       const end = b.findIndex((l, i) => i > 0 && !/^\s+\S/.test(l));
-      const kept = drop ? (end < 0 ? [] : b.slice(end)) : b;
-      return kept.filter((l) => !INSIDE.test(l));
+      const kept = CALENDAR_HEAD.test(b[0]) ? (end < 0 ? [] : b.slice(end)) : b;
+      return kept.map(scrub).filter((l): l is string => l !== null);
     }).filter((b) => b.length);
   }
   const after = Math.max(
