@@ -52,6 +52,7 @@ import { alertRouteOn } from './alert-route';
 import { personaNote, humorReminder, humorValueLine } from './persona';
 import { identityNotice, recordSnapshot } from './identity-note';
 import { episodeForTurn, episodeAnswer, endEpisode } from './episodes';
+import { controlNote, observeTurn } from './control-note';
 import { readCard, refreshCard, prefetchNote, DRAWER_TURN } from './memory-card';
 import { lessonsNote } from './lessons-note';
 import { readLedgerDelta } from './ledger-delta';
@@ -2143,6 +2144,11 @@ export class SlackHandler {
       // 정해진 출력을 내는 차례는 뺀다. 꺼져 있으면 파이썬도 안 띄우고 빈 글
       const lessonsPending: Promise<string> = isDM && (!(event as any).pushed || DRAWER_TURN.test(text || ''))
         ? lessonsNote() : Promise.resolve('');
+      // 관제판(`control-note.ts`, 스위치 control_note) — 다른 세나가 하는 일과 최근 판단. 사람 DM 과 서랍, 업무를 만들 수 있는 메일 차례에.
+      // 판 버튼처럼 정해진 출력만 내는 차례는 뺀다. 꺼져 있으면 파이썬도 안 띄우고 빈 글
+      const controlTurn = isDM && (!(event as any).pushed || DRAWER_TURN.test(text || '') || isMailTurn(text || ''));
+      const controlPending: Promise<string> = controlTurn
+        ? controlNote({ ep: episode, session: session.sessionId, isPrivate: containsPrivate }) : Promise.resolve('');
 
       const statusEmoji = isPlanMode ? '📝' : '🤔';
       // DM 은 세나 말투 한 줄(이모지 · 굵게 없음, Tension 구간마다 여러 말에서 고름, `dm-progress.ts`) — 채널은 그대로
@@ -2230,6 +2236,11 @@ export class SlackHandler {
       const resuming = !!(resumingId || continueLastSession);
       const prefetched = await prefetchPending;
       const lessons = await lessonsPending;
+      const control = await controlPending;
+      // 봇이 넘긴 차례(서랍, 메일)는 첫 줄의 표시(「[서랍 차례 …]」, 「[메일]」)로 무슨 말인지 가르므로 앞을 비우고 말 끝에 싣는다
+      const controlFront = !!control && !(event as any).pushed;
+      const controlHead = controlFront ? `${control}\n` : '';
+      if (control) this.logger.info('관제판 글을 붙임', { lines: control.split('\n').filter((l) => l.startsWith('- ')).length });
       const turnNote = [
         isDM ? humorValueLine() : '',
         isDM ? readCard() : '',
@@ -2238,12 +2249,13 @@ export class SlackHandler {
         capture ? CAPTURE_NOTE : '',
         slotMap,
         isDM ? identityNotice(resumingId, resuming, stableNote) : '',
+        controlFront ? '' : control,
       ].filter(Boolean).join('\n');
       if (ledgerDelta) this.logger.info('그 사이 장부에 들어온 것을 붙임', { lines: ledgerDelta.split('\n').filter((l) => l.startsWith('- ')).length });
-      const sessionPrompt = [event.replayNote, ledgerNote(served), unseen, ledgerDelta, cutNote,
+      const sessionPrompt = [event.replayNote, ledgerNote(served), controlHead, unseen, ledgerDelta, cutNote,
         finalPrompt + (turnNote ? `\n\n${turnNote}` : '') + remind].filter(Boolean).join('\n');
       // 대체 엔진(GPT, agy)은 차례마다 새로 부르므로 둘을 합친 전문을 시스템 쪽으로 받는다(말은 원래 말 `finalPrompt` 만)
-      const surfaceNote = [stableNote, isDM ? humorValueLine() : '', capture ? CAPTURE_NOTE : '', slotMap].filter(Boolean).join('\n');
+      const surfaceNote = [stableNote, isDM ? humorValueLine() : '', capture ? CAPTURE_NOTE : '', slotMap, control].filter(Boolean).join('\n');
       // **캡처 id 를 세션에 넘긴다.** 닫는 규칙을 세션에 맡겼더니 안 닫혔다
       // (2026-08-06: 업무 등록·로그·상호 링크까지 다 해 놓고 닫기만 빠져 두 건이
       // 큐에 남았다). 이제 tasks.py 의 쓰기 명령이 성공하면 스스로 닫는다 —
@@ -2296,6 +2308,8 @@ export class SlackHandler {
         : this.sdkHandler.runQuery(sessionPrompt, sdkOpts);
 
       this.logger.info('Interactive session started', { via: claudeSkipped ? 'skipped' : 'sdk' });
+      // 총괄의 「정할 것만 적기」(스위치 overseer_log) — 띄운 뒤에 걸고 기다리지 않는다
+      if (controlTurn) observeTurn(episode, session.sessionId);
       // 여기서 상태 한 줄의 `ts` 를 받는다 — 세션이 뜨기를 기다리는 중이라 공짜다.
       // 아래 스트림이 그 `ts` 로 상태를 고쳐 쓰므로 들어가기 전에 받아 둔다.
       await statusSent;

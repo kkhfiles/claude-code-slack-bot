@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { controlStamp } from './control-switch';
 import { drawerAnswer } from './drawer-leak';
 
 export const TEXT_MAX = 2000;
@@ -65,6 +66,7 @@ export function startEpisode(o: { ts: string; text: string; pushed: boolean; ses
     source: where === 'slack' || where === 'drawer' ? '실장 말씀' : '봇이 넘김',
     session: o.session || undefined, text: o.text.slice(0, TEXT_MAX), tasks: tasksIn(o.text),
     ...(o.replayOf && { replay_of: o.replayOf }),
+    ...controlStamp(),      // 관제판이 봇이 다시 떠서 끊긴 차례를 가르는 번호(스위치 control_write, 꺼지면 빈 것)
   });
   return id;
 }

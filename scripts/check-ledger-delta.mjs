@@ -118,7 +118,7 @@ const asks = [{ id: 'q-1214-max-cancel', text: 'Claude Max(dynamic 계정) 구�
     && /unseenRead && ledgerFrom \? readLedgerDelta\(ledgerFrom\.getTime\(\) \/ 1000, containsPrivate\)/.test(src));
   ok('붙인 차례가 끝나면 시작점을 그 차례 시작으로 민다', /session\.unseenSince = undefined;\s*session\.ledgerSince = turnBegun;/.test(src));
   ok('안 붙인 차례는 시작점을 그대로 둔다', /if \(!session\.ledgerSince\) session\.ledgerSince = session\.lastActivity;/.test(src));
-  ok('세션에 넘기는 글에 들어간다', /const sessionPrompt = \[event\.replayNote, ledgerNote\(served\), unseen, ledgerDelta,/.test(src));
+  ok('세션에 넘기는 글에 들어간다', /const sessionPrompt = \[event\.replayNote, ledgerNote\(served\), controlHead, unseen, ledgerDelta,/.test(src));
 }
 
 if (fails.length) {

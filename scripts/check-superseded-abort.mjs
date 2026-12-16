@@ -93,7 +93,7 @@ ok('배선: 끊은 사유를 로그에 남김', /새 DM 으로 앞 차례를 끊
 ok('배선: 결과 처리가 판정을 거침', /errorTally\.see\(resultEvent, this\.supersededTurns\?\.has\(cliProcess\)/.test(src));
 ok('배선: 오류 블록이 판정 결과로만 열림', /if \(verdict === 'error'\) \{\s*cliError = true;/.test(src));
 ok('배선: 끊을 때 앞 말씀을 넘김 메모로', src.includes('cutNote = supersededNote({ text: cut.text, steps: cut.stepLog.steps })'));
-ok('배선: 넘김 메모가 세션 프롬프트에 실림', src.includes('const sessionPrompt = [event.replayNote, ledgerNote(served), unseen, ledgerDelta, cutNote,'));
+ok('배선: 넘김 메모가 세션 프롬프트에 실림', src.includes('const sessionPrompt = [event.replayNote, ledgerNote(served), controlHead, unseen, ledgerDelta, cutNote,'));
 // 차례 안의 반응은 자기 메시지(`myMsg`)에만 — 대화 자리로 달면 새 DM 이 끊은 뒤 새 메시지에 붙는다(12/15 already_reacted)
 const turnBody = src.slice(src.indexOf('const myMsg: MsgRef'), src.indexOf('private getToolReactionEmoji'));
 ok('배선: 차례의 반응은 자기 메시지에만', turnBody.length > 0
