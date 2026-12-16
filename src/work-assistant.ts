@@ -1011,6 +1011,24 @@ export async function digestMorningAck(): Promise<boolean> {
   }
 }
 
+/**
+ * 아침 DM 짧은 판(`sena_short.py morning`, 스위치 short_morning, 2026-12-16 실장님 「정말 중요하고 시급한 정보와 결정만」) — 본문으로 보낼
+ * 글. 스위치가 꺼졌거나 못 만들면 빈 글이고, 그때는 예전 긴 글을 그대로 보낸다.
+ */
+export async function shortMorning(): Promise<string> {
+  try {
+    const { code, stdout, stderr } = await runTasks(['morning'], 60_000, 'bin/sena_short.py');
+    const text = code === 0 ? stdout.trim() : '';
+    if (!text && (code !== 0 || stderr.trim())) {
+      logger.warn('짧은 아침 글을 못 만들어 긴 글로 보냅니다', { code, out: (stderr || stdout).slice(-300) });
+    }
+    return text;
+  } catch (err) {
+    logger.warn('짧은 아침 글을 못 만들어 긴 글로 보냅니다', { err: String((err as any)?.message ?? err).slice(0, 300) });
+    return '';
+  }
+}
+
 /** 여기까지 셌다고 표시 — **올린 뒤에** 부른다(먼저 옮기면 못 올린 날의 몫이 사라진다). */
 export async function mailQuietMark(ts: string): Promise<boolean> {
   try {

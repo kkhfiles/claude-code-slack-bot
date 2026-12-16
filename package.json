@@ -113,6 +113,7 @@
     "check:schedgaps": "node scripts/check-scheduled-gaps.mjs",
     "check:calbase": "node scripts/check-calendar-baseline.mjs",
     "check:briefcal": "node scripts/check-briefing-calendar.mjs",
+    "check:shortmorning": "node scripts/check-short-morning.mjs",
     "check:dmfallback": "node scripts/check-dm-fallback.mjs",
     "check:defercatch": "node scripts/check-defer-catch.mjs",
     "check:agy": "node scripts/check-agy-rung.mjs",

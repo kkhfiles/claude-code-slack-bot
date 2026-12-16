@@ -540,8 +540,9 @@ export class SlackHandler {
     // Initialize assistant scheduler if configured
     if (config.assistant.dmChannel && config.assistant.configDir) {
       this.assistantScheduler = new AssistantScheduler(
-        async (text, blocks?, metadata?) => {
-          const base = { channel: config.assistant.dmChannel, text, ...(blocks ? { blocks } : {}) };
+        async (text, blocks?, metadata?, opts?) => {
+          const base = { channel: config.assistant.dmChannel, text, ...(blocks ? { blocks } : {}),
+            ...(opts?.threadTs ? { thread_ts: opts.threadTs } : {}) };
           // 보낸 메시지 번호(ts)를 돌려준다 — 세션 결정 DM 을 나중에 고쳐 닫는 데 씀(`session-dm.ts`, 2026-11-30)
           if (!metadata) return (await this.app.client.chat.postMessage(base)).ts as string | undefined;
           // 번호표(알림 번호, 11/24)는 글에 안 보이는 덧붙임 — 슬랙이 거절하면 번호표 없이 다시 보내 알림 자체는 잃지 않는다

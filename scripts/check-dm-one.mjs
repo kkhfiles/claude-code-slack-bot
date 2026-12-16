@@ -36,9 +36,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => fs.readFileSync(path.join(here, '..', 'src', f), 'utf-8');
 const sched = read('assistant-scheduler.ts');
 const deliver = sched.slice(sched.indexOf('private async deliverBriefing('), sched.indexOf('private async postNasQueue('));
-ok('브리핑이 묶음 불릿을 붙임', /const bullets = await digestMorning\(\);/.test(deliver) && /result\.text \+ extra/.test(deliver));
+ok('브리핑이 묶음 불릿을 붙임', /const bullets = await digestMorning\(\);/.test(deliver) && /const full = result\.text \+ extra/.test(deliver));
 ok('보낸 뒤에만 묶음 확정(12/02 재검토)',
-  deliver.indexOf('await digestMorningAck()') > deliver.indexOf('await this.sendMessage(result.text + extra'));
+  deliver.indexOf('await digestMorningAck()') > deliver.lastIndexOf('await this.sendMessage(full'));
 ok('처리 제안 몫은 데스크 길일 때만(12/02 재검토)', /if \(alertRouteOn\(\)\) \{[\s\S]*buildDeskBullets/.test(deliver));
 ok('붙인 날은 처리 제안 한 줄을 따로 안 보냄',
   /this\.deskLineDay = kstDate\(new Date\(\)\);/.test(deliver)

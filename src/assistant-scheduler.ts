@@ -15,7 +15,7 @@ import { isWorkAssistantEnabled, briefNudge, quickUpdate,
   noteUpdate, stageUpdate, summaryCandidates, summaryApply,
   refreshBoardIfChanged, isQuietPeriod, sessionFocusWithin, currentStore,
   offsitePush, commitHarvest, remindDue, remindDone, deliverHeld, finishDrawerTurn, closeDrawerCapture, captureToInbox,
-  workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, digestMorning, digestMorningAck, boardOutputToTell, dropCapture,
+  workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, digestMorning, digestMorningAck, shortMorning, boardOutputToTell, dropCapture,
   offDays, ymd, narrowTask, narrowCard, narrowApply, narrowCodex, codexTurn, codexWritableDirs, commitVaultLeftovers,
   improveGather, improveAccept, improveShow, improvePosted, improveDecide, runTasks, sessionDmClosed } from './work-assistant';
 import * as sessionDm from './session-dm';
@@ -1196,7 +1196,9 @@ export class AssistantScheduler {
     // metadata — 글에 안 보이게 싣는 번호표(결과 DM 의 알림 번호 · `dm-context.ts` `alertRefMetadata`, 2026-11-24)
     // 돌려주는 값 — 보낸 메시지 번호(ts). 세션 결정 DM 을 나중에 고쳐 닫는 데 씀(`session-dm.ts`, 2026-11-30). 없으면 안 따라감
     private sendMessage: (text: string, blocks?: unknown[],
-      metadata?: { event_type: string; event_payload: Record<string, string> }) => Promise<string | void>,
+      metadata?: { event_type: string; event_payload: Record<string, string> },
+      // threadTs — 그 메시지의 댓글로(짧은 아침 글 밑에 긴 글, 2026-12-16)
+      opts?: { threadTs?: string }) => Promise<string | void>,
     private spawnSession: (prompt: string, opts: SpawnOpts) => Promise<SessionResult>,
     configDir: string,
     /**
@@ -3097,7 +3099,21 @@ export class AssistantScheduler {
         deskCarried = true;
       }
     }
-    await this.sendMessage(result.text + extra + this.formatErrorReport());
+    const full = result.text + extra + this.formatErrorReport();
+    // 짧은 판(스위치 short_morning) — 본문은 시급한 것만, 긴 글은 그 댓글로. 빈 글이면 예전처럼 긴 글이 본문
+    const short = await shortMorning();
+    if (short) {
+      const ts = await this.sendMessage(short);
+      try {
+        await this.sendMessage(full, undefined, undefined, ts ? { threadTs: ts } : undefined);
+      } catch (err) {
+        // 본문은 이미 나갔다 — 던지면 실패로 쳐서 브리핑을 통째로 다시 보낸다
+        this.logger.warn('짧은 아침 글의 댓글(긴 글)을 못 보냄', err);
+        errorCollector.add('아침 브리핑', `자세한 아침 보고를 댓글로 못 보냄 — ${(err as Error).message}`);
+      }
+    } else {
+      await this.sendMessage(full);
+    }
     // 보낸 뒤에만 확정한다 — 못 보내면 묶음이 그날 다시 낸다
     if (bullets && !(await digestMorningAck())) {
       this.logger.warn('08시 한 통 — 묶음 확정을 못 적음 · 브리핑 자국이 찍히면 묶음은 다시 안 보냄');
