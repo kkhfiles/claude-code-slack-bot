@@ -26,7 +26,9 @@ const fails = [];
 const ok = (msg, cond) => { if (!cond) fails.push(msg); };
 
 const LIST = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'session-env.json'), 'utf-8'));
-const SESSION = { CLAUDECODE: '1', claude_code_messaging_token: 't', CODEX_THREAD_ID: 'x', ANTIGRAVITY_CSRF_TOKEN: 'c' };
+const SESSION = { CLAUDECODE: '1', claude_code_messaging_token: 't', CODEX_THREAD_ID: 'x', ANTIGRAVITY_CSRF_TOKEN: 'c',
+  // 2026-12-16 재시작에서 새어 pm2 저장 환경에 실린 셋
+  CLAUDE_CODE_CHILD_NOTES_DIR: 'd', CLAUDE_AGENT_SDK_VERSION: 'v', CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS: '1' };
 const KEEP = { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0', CODEX_QUOTA_PYTHON: 'py',
   CLAUDE_CODE_USE_POWERSHELL_TOOL: '1', AGY_CLI_DISABLE_AUTO_UPDATE: '1', CLAUDE_BOT_SESSION: '1', PATH: 'p' };
 
