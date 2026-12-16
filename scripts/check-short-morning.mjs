@@ -26,7 +26,7 @@ process.env.WORK_ASSISTANT_ROOT = ROOT;
 process.env.REPORT_LOG_STATE = path.join(TMP, 'report-log-state');
 process.env.REPORT_LOG_REPO = path.join(TMP, 'report-log-없는-클론');
 process.env.ACK_FILE = ACK;
-delete process.env.ALERT_ROUTE_DESK;
+process.env.ALERT_ROUTE_DESK = 'off';   // 지우면 운영 폴더의 .env 값(on)이 들어온다
 
 fs.writeFileSync(path.join(BIN, 'tasks.py'), '', 'utf-8');
 fs.writeFileSync(path.join(BIN, 'sena_digest.py'), [
