@@ -3209,10 +3209,17 @@ export class AssistantScheduler {
 
   /**
    * 늦게 보낼 일정 — 「HH:MM 제목」, 종일은 「종일 제목」, 하는 중이면 끝나는 시각을 붙인다. 이미 끝난 것은 빼고 센다.
+   * 어제 시작했거나 내일 끝나는 시각에는 날짜를 붙인다 — 16시에 「10:00까지」는 지난 시각으로 읽힌다.
    * 내 종일 출장이나 휴가와 겹치면 「(출장과 겹침)」이 붙는다(12/09 ic-20261209-1).
    */
   private owedItems(cache: CalendarCache, now: Date): { items: string[]; ended: number } {
     const marks = awayMarks(cache.events, awayRule(workAssistantRoot()));
+    const today = kstDate(now);
+    const clock = (iso: string): string => {
+      const at = new Date(iso);
+      const day = Number.isNaN(at.getTime()) ? today : kstDate(at);
+      return `${day === today ? '' : `${day.slice(5).replace('-', '/')} `}${this.formatTimeFromISO(iso)}`;
+    };
     const items: string[] = [];
     let ended = 0;
     cache.events.forEach((e, i) => {
@@ -3221,8 +3228,8 @@ export class AssistantScheduler {
       } else if (Date.parse(e.endTime) <= now.getTime()) {
         ended++;
       } else {
-        const live = Date.parse(e.startTime) <= now.getTime() ? ` — 진행 중, ${this.formatTimeFromISO(e.endTime)}까지` : '';
-        items.push(`${this.formatTimeFromISO(e.startTime)} ${e.title}${marks[i]}${live}`);
+        const live = Date.parse(e.startTime) <= now.getTime() ? ` — 진행 중, ${clock(e.endTime)}까지` : '';
+        items.push(`${clock(e.startTime)} ${e.title}${marks[i]}${live}`);
       }
     });
     return { items, ended };

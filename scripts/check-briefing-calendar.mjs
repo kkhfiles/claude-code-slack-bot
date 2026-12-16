@@ -319,6 +319,15 @@ try {
     const utc = { ...raw('u', '10', '해외 통화'), start: { dateTime: `${DAY}T05:00:00Z` }, end: { dateTime: `${DAY}T06:00:00Z` } };
     eq('⑥ 시간대 표기가 달라도 시각으로 견준다', await late('14:30', [utc]),
       text(`${HEAD} 1건이에요.`, '• 일정', '    ◦ 14:00 해외 통화 — 진행 중, 15:00까지'));
+    // 날을 넘기는 일정 — 날짜 없이 「10:00까지」면 이미 지난 시각으로 읽힌다
+    const near = (days, hm) => new Date(at(hm).getTime() + days * 86_400_000);
+    const md = (d) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(5, 10).replace('-', '/');
+    const span = (id, title, from, to) => ({ ...raw(id, '10', title), start: { dateTime: from.toISOString() }, end: { dateTime: to.toISOString() } });
+    const [prev, next] = [near(-1, '22:00'), near(1, '10:00')];
+    eq('⑥ 어제 시작했거나 내일 끝나면 그 시각에 날짜를 붙인다',
+      await late('09:30', [span('a', '야간 시험', prev, at('10:00')), span('b', '이틀 시험', at('09:00'), next)]),
+      text(`${HEAD} 2건이에요.`, '• 일정', `    ◦ ${md(prev)} 22:00 야간 시험 — 진행 중, 10:00까지`,
+        `    ◦ 09:00 이틀 시험 — 진행 중, ${md(next)} 10:00까지`));
   });
 
   await part('일정 불릿이 마지막', async () => {
