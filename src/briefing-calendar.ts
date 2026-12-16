@@ -31,7 +31,7 @@ function scrub(line: string): string | null {
 
 function gapLine(gap: CalendarGap): string {
   if (gap.missing?.length) {
-    return `• 일정 일부 — ${gap.missing.map((n) => `「${n}」`).join(', ')} 달력이 잠시 응답하지 않음, 확인되는 대로 전체를 다시 보냄`;
+    return `• 일정 일부 — ${gap.missing.map((n) => `「${n}」`).join(', ')} 달력이 잠시 응답하지 않음, 확인되는 대로 남은 일정을 다시 보냄`;
   }
   if (gap.why === 'off') return '• 일정 — 달력 읽기가 꺼져 있음';
   if (gap.why === 'auth') return '• 일정 — 구글 달력 로그인이 풀려 못 읽음, 다시 로그인하시면 따로 보냄';
@@ -70,8 +70,12 @@ export function withCalendarGap(text: string, gap: CalendarGap): string {
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** 달력이 돌아온 뒤 일정만 보내는 글. `items` 는 「HH:MM 제목」이나 「종일 제목」. */
-export function owedCalendarText(items: string[]): string {
-  if (!items.length) return '🗓 실장님, 아침에 못 읽은 구글 달력을 확인했어요. 오늘 일정은 없어요.';
-  return `🗓 실장님, 아침에 못 보낸 오늘 일정 ${items.length}건이에요.\n• 일정\n${items.map((i) => `    ◦ ${esc(i)}`).join('\n')}`;
+/**
+ * 달력이 돌아온 뒤 일정만 보내는 글. `items` 는 아직 안 끝난 일정(「HH:MM 제목」이나 「종일 제목」), `ended` 는 이미 끝나
+ * 뺀 건수 — 낮에 돌아온 날 지난 회의를 할 일처럼 늘어놓지 않고, 뺀 것이 있다는 것은 알린다.
+ */
+export function owedCalendarText(items: string[], ended = 0): string {
+  const past = ended ? ` ${ended}건은 이미 끝났어요.` : '';
+  if (!items.length) return `🗓 실장님, 아침에 못 읽은 구글 달력을 확인했어요. 오늘 ${ended ? '남은 ' : ''}일정은 없어요.${past}`;
+  return `🗓 실장님, 아침에 못 보낸 오늘 일정 ${ended ? '중 남은 ' : ''}${items.length}건이에요.${past}\n• 일정\n${items.map((i) => `    ◦ ${esc(i)}`).join('\n')}`;
 }

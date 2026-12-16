@@ -12,6 +12,7 @@
  *   ③ 세 번 이어 실패해도 폴링이 영영 멈추지 않는다 · 안내는 까닭마다 한 번
  *   ④ 브리핑 — 없는 도구를 허락 목록에 안 적고, 모델이 안쪽 사정을 적어도 봇이 걷고 정한 한 줄을 넣는다
  *   ⑤ 달력이 돌아오면 일정만 한 번 보낸다 · 재시작과 설정 다시 읽기를 지나도 남는다
+ *   ⑥ 늦게 보낼 때 이미 끝난 일정은 건수만 · 진행 중과 종일은 남긴다
  *
  * **외부를 안 부른다** — `fetch` 를 갈아 끼우고, 토큰 · 캐시 · 자국 파일은 임시 폴더에 둔다.
  */
@@ -60,6 +61,8 @@ const raw = (id, hh, title) => ({
   id, summary: title, status: 'confirmed',
   start: { dateTime: `${DAY}T${hh}:00:00+09:00` }, end: { dateTime: `${DAY}T${hh}:50:00+09:00` },
 });
+/** 오늘 그 시각 — 늦은 일정 글이 실제 시각에 따라 달라지지 않게 넘긴다. */
+const at = (hm) => new Date(`${DAY}T${hm}:00+09:00`);
 const CALS = {
   work: { name: '업무', items: [raw('w1', '23', '주간 회의 <R&D>'), raw('w2', '22', '고객 대응 회의')] },
   team: { name: '팀', items: [raw('t1', '21', '데일리 미팅')] },
@@ -258,7 +261,7 @@ try {
     next.s.armCalendarFollowUp();
     eq('⑤ 재시작해도 이어 받는다', followLive(), 1);
     down = {};
-    await next.s.sendOwedCalendar();
+    await next.s.sendOwedCalendar(at('09:00'));
     eq('⑤ 돌아오면 한 통', next.sent, ['🗓 실장님, 아침에 못 보낸 오늘 일정 3건이에요.\n'
       + '• 일정\n    ◦ 21:00 데일리 미팅\n    ◦ 22:00 고객 대응 회의\n    ◦ 23:00 주간 회의 &lt;R&amp;D&gt;']);
     eq('⑤ 자국과 타이머를 걷는다', [mark()?.calendar, mark()?.how, followLive()], [undefined, 'scheduled', 0]);
@@ -280,6 +283,42 @@ try {
     fs.writeFileSync(MARK, JSON.stringify({ date: '2026-01-01', how: 'scheduled', calendar: 'owed' }));
     s.armCalendarFollowUp();
     eq('⑤ 어제 빚은 안 이어 받는다', followLive(), 0);
+  });
+
+  // ── ⑥ 늦게 보낼 때 이미 끝난 일정 ────────────────────────────────────────
+  const HEAD = '🗓 실장님, 아침에 못 보낸 오늘 일정';
+  const NONE = '🗓 실장님, 아침에 못 읽은 구글 달력을 확인했어요.';
+  const DAYOFF = { id: 'd1', summary: '창립기념일', status: 'confirmed', start: { date: DAY }, end: { date: DAY } };
+  /** 그 시각에 달력이 돌아왔을 때 나가는 글. `items` 를 주면 달력에 그것만 있다. */
+  const late = async (hm, items) => {
+    const saved = Object.values(CALS).map((c) => c.items);
+    if (items) Object.values(CALS).forEach((c, i) => { c.items = i ? [] : items; });
+    try {
+      fs.writeFileSync(MARK, JSON.stringify({ date: DAY, how: 'scheduled', calendar: 'owed' }));
+      const { s, sent } = brief(INCIDENT, poller().p);
+      await s.sendOwedCalendar(at(hm));
+      eq(`⑥ ${hm} — 한 통이고 빚을 지운다`, [sent.length, mark()?.calendar], [1, undefined]);
+      return sent[0];
+    } finally {
+      Object.values(CALS).forEach((c, i) => { c.items = saved[i]; });
+    }
+  };
+  await part('끝난 일정', async () => {
+    const [t, g, w] = ['    ◦ 21:00 데일리 미팅', '    ◦ 22:00 고객 대응 회의', '    ◦ 23:00 주간 회의 &lt;R&amp;D&gt;'];
+    const text = (...lines) => lines.join('\n');
+    eq('⑥ 모두 남음 — 건수만, 끝났다는 말 없음', await late('20:59'), text(`${HEAD} 3건이에요.`, '• 일정', t, g, w));
+    eq('⑥ 일부 지남 — 끝난 것은 건수만', await late('21:55'), text(`${HEAD} 중 남은 2건이에요. 1건은 이미 끝났어요.`, '• 일정', g, w));
+    eq('⑥ 시작 시각 정각부터 진행 중', await late('21:00'), text(`${HEAD} 3건이에요.`, '• 일정', `${t} — 진행 중, 21:50까지`, g, w));
+    eq('⑥ 끝 시각 정각이면 끝난 것', await late('21:50'), text(`${HEAD} 중 남은 2건이에요. 1건은 이미 끝났어요.`, '• 일정', g, w));
+    eq('⑥ 진행 중과 지난 것이 함께', await late('22:10'),
+      text(`${HEAD} 중 남은 2건이에요. 1건은 이미 끝났어요.`, '• 일정', `${g} — 진행 중, 22:50까지`, w));
+    eq('⑥ 모두 지남', await late('23:55'), `${NONE} 오늘 남은 일정은 없어요. 3건은 이미 끝났어요.`);
+    eq('⑥ 처음부터 없음', await late('13:00', []), `${NONE} 오늘 일정은 없어요.`);
+    eq('⑥ 종일은 늦은 시각에도 남는다', await late('23:55', [DAYOFF, raw('m', '10', '오전 회의')]),
+      text(`${HEAD} 중 남은 1건이에요. 1건은 이미 끝났어요.`, '• 일정', '    ◦ 종일 창립기념일'));
+    const utc = { ...raw('u', '10', '해외 통화'), start: { dateTime: `${DAY}T05:00:00Z` }, end: { dateTime: `${DAY}T06:00:00Z` } };
+    eq('⑥ 시간대 표기가 달라도 시각으로 견준다', await late('14:30', [utc]),
+      text(`${HEAD} 1건이에요.`, '• 일정', '    ◦ 14:00 해외 통화 — 진행 중, 15:00까지'));
   });
 
   await part('일정 불릿이 마지막', async () => {
@@ -318,7 +357,7 @@ try {
     const { s, spawns } = brief(text, p);
     const r = await s.executeBriefing();
     eq('④ 읽은 일정은 그대로 · 빠진 달력은 한 줄', r.text,
-      text.replace('\n• 날씨', '\n• 일정 일부 — 「업무」 달력이 잠시 응답하지 않음, 확인되는 대로 전체를 다시 보냄\n• 날씨'));
+      text.replace('\n• 날씨', '\n• 일정 일부 — 「업무」 달력이 잠시 응답하지 않음, 확인되는 대로 남은 일정을 다시 보냄\n• 날씨'));
     ok('④ 읽은 일정이 모델에게 간다', spawns[0].prompt.includes('데일리 미팅'));
     eq('④ 빚으로 센다', r.calendarOwed, true);
   });
@@ -352,5 +391,5 @@ if (fails.length) {
   process.exit(1);
 }
 console.log('통과 — 아침 브리핑과 구글 달력 (잠깐 넘어진 답은 다시 부름 · 못 읽음을 「일정 없음」으로 안 적음 · 폴링이 영영 안 멈춤 · '
-  + '안쪽 사정 대신 정한 한 줄 · 돌아오면 일정만 한 번, 재시작을 지나도)');
+  + '안쪽 사정 대신 정한 한 줄 · 돌아오면 일정만 한 번, 재시작을 지나도 · 늦게 보낼 때 끝난 일정은 건수만)');
 process.exit(0);

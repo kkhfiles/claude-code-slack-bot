@@ -3182,7 +3182,7 @@ export class AssistantScheduler {
    * 달력이 돌아왔으면 오늘 일정만 한 통 보내고 빚을 지운다. 아직이면 조용히 다음 차례로, 날이 바뀌면 그만둔다.
    * 빚을 **먼저** 지우고 보내다 실패하면 되돌린다 — 보낸 뒤에 지우면, 지우기가 실패한 날 2분마다 같은 글이 나간다.
    */
-  async sendOwedCalendar(): Promise<void> {
+  async sendOwedCalendar(now: Date = new Date()): Promise<void> {
     if (this.owedCalendarBusy) return;
     this.owedCalendarBusy = true;
     try {
@@ -3190,15 +3190,16 @@ export class AssistantScheduler {
       if (mark) {
         const cache = await this.calendarPoller?.today();
         if (!cache || cache.missing?.length) return;
+        const { items, ended } = this.owedItems(cache, now);
         const { calendar: _owed, ...paid } = mark;
         fs.writeFileSync(briefingMarkFile(), JSON.stringify(paid), 'utf-8');
         try {
-          await this.sendMessage(owedCalendarText(this.calendarItems(cache)));
+          await this.sendMessage(owedCalendarText(items, ended));
         } catch (err) {
           fs.writeFileSync(briefingMarkFile(), JSON.stringify(mark), 'utf-8');
           throw err;
         }
-        this.logger.info('브리핑에 못 실은 일정을 보냈습니다', { count: cache.events.length });
+        this.logger.info('브리핑에 못 실은 일정을 보냈습니다', { count: items.length, ended });
       }
       this.armCalendarFollowUp();
     } finally {
@@ -3206,10 +3207,25 @@ export class AssistantScheduler {
     }
   }
 
-  /** 「HH:MM 제목」 — 종일은 「종일 제목」. 내 종일 출장이나 휴가와 겹치면 「(출장과 겹침)」이 붙는다(12/09 ic-20261209-1). */
-  private calendarItems(cache: CalendarCache): string[] {
+  /**
+   * 늦게 보낼 일정 — 「HH:MM 제목」, 종일은 「종일 제목」, 하는 중이면 끝나는 시각을 붙인다. 이미 끝난 것은 빼고 센다.
+   * 내 종일 출장이나 휴가와 겹치면 「(출장과 겹침)」이 붙는다(12/09 ic-20261209-1).
+   */
+  private owedItems(cache: CalendarCache, now: Date): { items: string[]; ended: number } {
     const marks = awayMarks(cache.events, awayRule(workAssistantRoot()));
-    return cache.events.map((e, i) => `${e.isAllDay ? '종일' : this.formatTimeFromISO(e.startTime)} ${e.title}${marks[i]}`);
+    const items: string[] = [];
+    let ended = 0;
+    cache.events.forEach((e, i) => {
+      if (e.isAllDay) {
+        items.push(`종일 ${e.title}${marks[i]}`);
+      } else if (Date.parse(e.endTime) <= now.getTime()) {
+        ended++;
+      } else {
+        const live = Date.parse(e.startTime) <= now.getTime() ? ` — 진행 중, ${this.formatTimeFromISO(e.endTime)}까지` : '';
+        items.push(`${this.formatTimeFromISO(e.startTime)} ${e.title}${marks[i]}${live}`);
+      }
+    });
+    return { items, ended };
   }
 
   /**
