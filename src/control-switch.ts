@@ -1,5 +1,5 @@
 /**
- * 세나 관제판의 스위치(2026-12-16, 설명은 `control-note.ts` 머리말) — 일지(`episodes.ts`)가 파이썬을 띄우는 모듈까지 싣지 않게 따로 둔다.
+ * 세나 관제판의 스위치(2026-12-16, 설명은 `control-note.ts` 머리말) — 일지(`episodes.ts`)와 붙이기(`control-note.ts`)가 함께 읽는다.
  * `sena-switches.json` 의 값이 `true` 일 때만 켜짐(파이썬 `sena_results.switch` 와 같은 규칙).
  */
 import fs from 'node:fs';
