@@ -26,7 +26,8 @@
     "CODEX_TOOL_CALL_ID",
     "CODEX_VERSION",
     "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN"
+    "ANTHROPIC_AUTH_TOKEN",
+    "SENA_RUNNER"
   ],
   "prefixes": [
     "ANTIGRAVITY_"
