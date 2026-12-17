@@ -71,6 +71,15 @@ const fakePy = (name, body) => fs.writeFileSync(path.join(WA_ROOT, 'bin', name),
 ].join('\n'), 'utf-8');
 fakePy('sena_control.py', [`print(${JSON.stringify(BLOCK)})`]);
 fakePy('sena_overseer.py', []);
+const DAILY_ROWS = [
+  { id: 'TSK-90', title: '자료 공유와 포털 반영', kind: 'soft', draft: '공유 메일과 포털 반영 초벌' },
+  { id: 'TSK-91', title: '소개 영상 검토', kind: 'hard' },
+];
+fakePy('sena_today_due.py', [
+  "with open(os.environ['FAKE_CONTROL_LOG'], encoding='utf-8') as fh:",
+  '    reread = sum(1 for _ in fh) > 1',
+  `print('[]' if mode == 'moved' and reread else ${JSON.stringify(JSON.stringify(DAILY_ROWS))})`,
+]);
 
 const fails = [];
 const eq = (label, got, want) => {
@@ -115,14 +124,15 @@ const setSwitch = (v) => {
 
 // ---------------------------------------------------------------- Claude 가짜 — 받은 말과 옵션을 적어 둔다
 let n = 0;
+let claudeReply = '네, 실장님.';
 const claudeCalls = [];
 SdkHandler.queryFn = ({ prompt, options }) => {
   claudeCalls.push({ prompt: typeof prompt === 'string' ? prompt : '(흐름)', options });
   const sid = `sess-${++n}`;
   const events = [
     { type: 'system', subtype: 'init', session_id: sid, tools: [] },
-    { type: 'assistant', session_id: sid, message: { role: 'assistant', content: [{ type: 'text', text: '네, 실장님.' }] } },
-    { type: 'result', subtype: 'success', is_error: false, result: '네, 실장님.', session_id: sid, total_cost_usd: 0, duration_ms: 1,
+    { type: 'assistant', session_id: sid, message: { role: 'assistant', content: [{ type: 'text', text: claudeReply }] } },
+    { type: 'result', subtype: 'success', is_error: false, result: claudeReply, session_id: sid, total_cost_usd: 0, duration_ms: 1,
       permission_denials: [] },
   ];
   return (async function* () {
@@ -219,6 +229,44 @@ const callsSoon = async (want) => {
 };
 
 try {
+  // 당일 업무를 네 줄로 전달했고, 별도 초벌 완료 건은 모델 답에서 누락됐다.
+  {
+    setSwitch(undefined);
+    const list = ['오늘 내가 반드시 끝내야 하는 일은', '• 소개 영상 검토', '• 영문 백서 검토',
+      '• 대응 자료 검토와 피드백', '• 기준 매핑표 초안 공유'].join('\n');
+    const planned = await turn(list);
+    eq('당일 목록에서 답 작성 전과 최종 답 뒤에 볼트 조회', planned.calls, [['sena_today_due.py'], ['sena_today_due.py']]);
+    ok('모델 입력에 초벌 완료 근거', planned.prompt.includes('공유 메일과 포털 반영 초벌'));
+    const sent = planned.posts.filter((p) => p.text.includes('자료 공유와 포털 반영'));
+    eq('모델이 빼먹은 업무를 같은 스레드에 한 번 추가', sent.length, 1);
+    ok('목표일과 초벌 완료를 함께 표시', sent[0]?.text.includes('목표일') && sent[0]?.text.includes('초벌 준비 완료'));
+    ok('사용자가 말한 업무는 중복 추가하지 않음', !sent[0]?.text.includes('소개 영상 검토'));
+    ok('답과 같은 스레드', sent[0]?.thread_ts === planned.posts.find((p) => p.text.includes('네, 실장님.'))?.thread_ts);
+    const unrelated = await turn('오늘 소개 영상 파일 보내 줘');
+    eq('당일 전체 목록이 아닌 요청은 조회하지 않음', unrelated.calls, []);
+    const otherDm = await turn(list, { channel: 'D_OTHER' });
+    eq('지정된 실장 DM 밖에는 자료를 조회하지 않음', otherDm.calls, []);
+    const pushed = await turn(list, { pushed: true });
+    eq('봇이 넣은 차례는 조회하지 않음', pushed.calls, []);
+    claudeReply = '자료 공유와 포털 반영은 초벌 준비 완료예요.';
+    const covered = await turn(list);
+    ok('준비 완료까지 답한 업무는 보충하지 않음', !covered.posts.some((post) => post.text.includes('오늘 함께 확인하실 업무')));
+    claudeReply = '자료 공유와 포털 반영은 초벌 준비 완료 여부를 확인할게요.';
+    const unknown = await turn(list);
+    ok('준비 여부만 물은 답은 완료 정보로 보충', unknown.posts.some((post) => post.text.includes('오늘 함께 확인하실 업무')));
+    claudeReply = '네, 실장님.';
+    process.env.FAKE_CONTROL_MODE = 'fail';
+    const unavailable = await turn(list);
+    ok('조회 실패 때 기존 답을 보내고 마감 정보를 추정하지 않음',
+      unavailable.posts.some((post) => post.text.includes(claudeReply))
+      && !unavailable.posts.some((post) => post.text.includes('오늘 함께 확인하실 업무')));
+    process.env.FAKE_CONTROL_MODE = 'moved';
+    const moved = await turn(list);
+    ok('답변 중 목표일을 옮긴 업무는 보충하지 않음', moved.prompt.includes('공유 메일과 포털 반영 초벌')
+      && !moved.posts.some((post) => post.text.includes('오늘 함께 확인하실 업무')));
+    delete process.env.FAKE_CONTROL_MODE;
+  }
+
   // ================================================================ ① 모듈 — 스위치와 계약
   {
     setSwitch(undefined);

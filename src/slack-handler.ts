@@ -51,8 +51,9 @@ import { appendDrawerApproval, captureToInbox, checkinMap, checkinNow, closeDmCa
 import { alertRouteOn } from './alert-route';
 import { personaNote, humorReminder, humorValueLine } from './persona';
 import { identityNotice, recordSnapshot } from './identity-note';
-import { episodeForTurn, episodeAnswer, endEpisode } from './episodes';
+import { dayOf, episodeForTurn, episodeAnswer, endEpisode } from './episodes';
 import { controlNote, observeTurn } from './control-note';
+import { asksTodayPlan, missingTodayDue, todayDue, todayDueNote } from './today-due';
 import { readCard, refreshCard, prefetchNote, DRAWER_TURN } from './memory-card';
 import { lessonsNote } from './lessons-note';
 import { readLedgerDelta } from './ledger-delta';
@@ -227,7 +228,7 @@ interface ReactionEvent { user?: string; reaction?: string; item?: { type?: stri
 /** 대체 칸 한 차례(GPT · agy 두 칸)에 넘기는 것 — 대화 처리기가 모은 그대로. */
 interface FallbackArgs {
   event: MessageEvent; channel: string; sessionKey: string; replyTs?: string; ts: string; thread_ts?: string;
-  captureId: string; surfaceNote: string; slotMap: string; finalPrompt: string; files: ProcessedFile[];
+  captureId: string; surfaceNote: string; slotMap: string; dueNote?: string; finalPrompt: string; files: ProcessedFile[];
   /** 앞 칸들이 돌린 것(Claude 도구 · GPT 명령) — 넘겨줄 메모와 보류 칸이 된다. */
   claudeSteps: TurnStep[]; claudeModel: string; block: Block; sessionId?: string;
   locale: Locale; say: (msg: any) => Promise<{ ts?: string }>; status: (text: string) => void;
@@ -2149,6 +2150,10 @@ export class SlackHandler {
       const controlTurn = isDM && (!(event as any).pushed || DRAWER_TURN.test(text || '') || isMailTurn(text || ''));
       const controlPending: Promise<string> = controlTurn
         ? controlNote({ ep: episode, session: session.sessionId, isPrivate: containsPrivate }) : Promise.resolve('');
+      const checkToday = isDM && channel === config.assistant.dmChannel && !(event as any).pushed
+        && !event.drawer && !event.replay && asksTodayPlan(text || '');
+      const dueDay = dayOf();
+      const duePending = checkToday ? todayDue(containsPrivate) : Promise.resolve([]);
 
       const statusEmoji = isPlanMode ? '📝' : '🤔';
       // DM 은 세나 말투 한 줄(이모지 · 굵게 없음, Tension 구간마다 여러 말에서 고름, `dm-progress.ts`) — 채널은 그대로
@@ -2237,6 +2242,8 @@ export class SlackHandler {
       const prefetched = await prefetchPending;
       const lessons = await lessonsPending;
       const control = await controlPending;
+      const dueRows = await duePending;
+      const dueNote = todayDueNote(dueRows);
       // 봇이 넘긴 차례(서랍, 메일)는 첫 줄의 표시(「[서랍 차례 …]」, 「[메일]」)로 무슨 말인지 가르므로 앞을 비우고 말 끝에 싣는다
       const controlFront = !!control && !(event as any).pushed;
       const controlHead = controlFront ? `${control}\n` : '';
@@ -2246,6 +2253,7 @@ export class SlackHandler {
         isDM ? readCard() : '',
         prefetched,
         lessons,
+        dueNote,
         capture ? CAPTURE_NOTE : '',
         slotMap,
         isDM ? identityNotice(resumingId, resuming, stableNote) : '',
@@ -2255,7 +2263,7 @@ export class SlackHandler {
       const sessionPrompt = [event.replayNote, ledgerNote(served), controlHead, unseen, ledgerDelta, cutNote,
         finalPrompt + (turnNote ? `\n\n${turnNote}` : '') + remind].filter(Boolean).join('\n');
       // 대체 엔진(GPT, agy)은 차례마다 새로 부르므로 둘을 합친 전문을 시스템 쪽으로 받는다(말은 원래 말 `finalPrompt` 만)
-      const surfaceNote = [stableNote, isDM ? humorValueLine() : '', capture ? CAPTURE_NOTE : '', slotMap, control].filter(Boolean).join('\n');
+      const surfaceNote = [stableNote, isDM ? humorValueLine() : '', capture ? CAPTURE_NOTE : '', slotMap, control, dueNote].filter(Boolean).join('\n');
       // **캡처 id 를 세션에 넘긴다.** 닫는 규칙을 세션에 맡겼더니 안 닫혔다
       // (2026-08-06: 업무 등록·로그·상호 링크까지 다 해 놓고 닫기만 빠져 두 건이
       // 큐에 남았다). 이제 tasks.py 의 쓰기 명령이 성공하면 스스로 닫는다 —
@@ -2643,7 +2651,7 @@ export class SlackHandler {
             while (isFallbackRung(pick)) {
               const rung: Engine = pick;
               const common = {
-                event, channel, sessionKey, replyTs, ts, thread_ts, captureId, surfaceNote, slotMap, finalPrompt,
+                event, channel, sessionKey, replyTs, ts, thread_ts, captureId, surfaceNote, slotMap, dueNote, finalPrompt,
                 files: processedFiles, claudeSteps: prior, claudeModel: channelModel, block: claudeBlock,
                 sessionId: session?.sessionId, locale, say, nextAfter, claudeOpts: sdkOptsForWarm,
                 status: (s: string) => { if (statusMessageTs) this.queueStatus(sessionKey, channel, statusMessageTs, s); },
@@ -2698,6 +2706,20 @@ export class SlackHandler {
           appendLedger({ channel, engine: 'none', model: '', captureId, outcome: 'hold' });
         }
         // 맡는 엔진이 바뀌었으면 안내 한 줄 — 이 차례가 끝나 `releaseNotice` 가 놓을 때 한 번 본다(켜는 문 `ENGINE_NOTICE`).
+      }
+
+      // 최종 답에서 빠진 항목은 모델과 무관하게 한 번만 같은 스레드에 올린다.
+      if (checkToday && !cliError && !turnBlock && !claudeStopped && !supersededCut && !awaitingUser) {
+        const answer = fallbackDone ? fallbackAnswer : [...sentAnswers].join('\n');
+        if (answer && dueDay === dayOf()) {
+          const current = await todayDue(containsPrivate);
+          const extra = missingTodayDue(current, text || '', answer);
+          if (extra && dueDay === dayOf() && !this.stoppedTurns?.has(cliProcess) && !this.supersededTurns?.has(cliProcess)) {
+            await say({ text: extra, thread_ts: replyTs }).catch((error) => {
+              this.logger.warn('오늘 업무 대조 결과를 올리지 못했습니다', { error: error?.code });
+            });
+          }
+        }
       }
 
       // **다 막혀 모아 두는 차례**(아래 예전 한도 길) — ⏸ 안내가 말하면 ⏳ 대신 상태 줄 「⏸ 모아 둠」과 ✋ 만.
@@ -3612,7 +3634,7 @@ export class SlackHandler {
       const captureLine = captureId
         ? `[이 차례의 캡처 id: ${captureId} — 쓰기 없이 끝났으면 \`tasks.py inbox resolve --id ${captureId} --drop "사유"\` 로 닫는다]`
         : '';
-      const prompt = [handoverNote(a.claudeSteps), context, captureLine, a.finalPrompt].filter(Boolean).join('\n');
+      const prompt = [handoverNote(a.claudeSteps), context, captureLine, a.finalPrompt, a.dueNote].filter(Boolean).join('\n');
       this.logger.warn('DM 폴백 — Claude API 가 이어 받습니다', { claudeWrites, origin: event.replay ? 'replay' : 'dm' });
       let text = '';
       if (!a.claudeOpts) {
@@ -3822,7 +3844,7 @@ export class SlackHandler {
       const mailThreads = mailListed.length ? await mailBodies(root, mailListed) : null;
       if (mailListed.length && !mailThreads) this.logger.warn('DM 폴백 — 메일 본문을 못 읽음 · 본문 없이 넘깁니다');
       const prompt = agyDmPrompt({
-        list, slotMap: a.slotMap, handover, context, text: a.finalPrompt,
+        list, slotMap: a.slotMap, handover, context: [context, a.dueNote].filter(Boolean).join('\n\n'), text: a.finalPrompt,
         ...(mailThreads?.length ? { mail: mailBodiesBlock(mailThreads) } : {}),
       });
       this.logger.warn(`DM 폴백 — ${rung} 가 이어 받습니다`, { model: model.alias, priorWrites, origin: event.replay ? 'replay' : 'dm' });
