@@ -2253,11 +2253,11 @@ export class SlackHandler {
         isDM ? readCard() : '',
         prefetched,
         lessons,
-        dueNote,
         capture ? CAPTURE_NOTE : '',
         slotMap,
         isDM ? identityNotice(resumingId, resuming, stableNote) : '',
         controlFront ? '' : control,
+        dueNote,
       ].filter(Boolean).join('\n');
       if (ledgerDelta) this.logger.info('그 사이 장부에 들어온 것을 붙임', { lines: ledgerDelta.split('\n').filter((l) => l.startsWith('- ')).length });
       const sessionPrompt = [event.replayNote, ledgerNote(served), controlHead, unseen, ledgerDelta, cutNote,
