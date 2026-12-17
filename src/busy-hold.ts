@@ -9,8 +9,10 @@
  * `credit-route.ts` 와 같은 원칙).
  *
  * - **켜는 문 `BUSY_HOLD=on`**(기본 꺼짐) — 켜도 파이썬 스위치가 꺼져 있으면 hold 는 늘 거짓
- * - **기다리지 않는다** — 들고 있는 답을 주고 60초가 지났으면 뒤에서 다시 묻는다. 처음과 3분 넘은 답은 거짓(지금대로)
- * - **못 물으면 거짓** — 명령 실패, 시간 초과, 모양이 틀린 답
+ * - **띄우기 전에 답을 기다린다**(2026-12-17, 상한 `WAIT_MS`) — 전에는 들고 있는 답을 주고 뒤에서 다시 물었다. 묻는 때가 세션을 띄우는
+ *   순간뿐이라 혼자 뜨는 예약은 늘 「처음이라 거짓」을 받았다. 12/16 19:30:00 카드 요약이 Claude 로 떴고 「쉼」 판정은 19:30:04 에
+ *   나왔다(켠 뒤 실제로 쉰 것 0건, work-assistant TSK-141.72). 60초 안의 답은 다시 묻지 않고 그대로 쓴다
+ * - **못 물으면 거짓** — 상한을 넘김, 명령 실패, 시간 초과, 모양이 틀린 답. 예약 일은 멎지 않고 Claude 로 간다
  * - **DM 차례는 안 본다** — 실장님이 직접 보낸 말이라 답의 질을 바꾸는 선택이 남아 있다(결정 대기)
  */
 import { Logger } from './logger';
@@ -19,8 +21,9 @@ import { runTasks } from './work-assistant';
 const logger = new Logger('BusyHold');
 
 export const REFRESH_MS = 60_000;
-export const STALE_MS = 3 * REFRESH_MS;
 export const ASK_TIMEOUT_MS = 20_000;
+/** 세션을 띄우기 전에 답을 기다리는 상한 — 운영에서 답까지 3.5초와 3.8초 걸렸다(12/16 19:30, 22:00). */
+export const WAIT_MS = 10_000;
 
 /** 파이썬 판정을 부르는 손잡이 — **시험이 바꿔 끼운다**. 표준 출력 글(실패면 `null`). */
 export const runner = {
@@ -50,11 +53,19 @@ function refresh(): Promise<void> {
   return asking;
 }
 
-/** 지금 예약 세션의 Claude 1차를 쉬나. */
-export function busyHold(): boolean {
+/** 지금 예약 세션의 Claude 1차를 쉬나 — 60초 안의 답이 없으면 물어서 기다린다. `waitMs` 를 넘기면 거짓(던지지 않음). */
+export async function busyHold(waitMs = WAIT_MS): Promise<boolean> {
   if (process.env.BUSY_HOLD !== 'on') return false;
-  if (!have || Date.now() - have.at > REFRESH_MS) void refresh();
-  return !!have && have.hold && Date.now() - have.at <= STALE_MS;
+  if (have && Date.now() - have.at <= REFRESH_MS) return have.hold;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), waitMs); });
+  const got = await Promise.race([refresh(), late]);
+  clearTimeout(timer);
+  if (got === 'late') {
+    logger.warn(`판정이 ${waitMs}ms 안에 안 옴 — 예약 세션을 그대로 띄움`);
+    return false;
+  }
+  return have?.hold ?? false;
 }
 
 /** 시험용 — 뒤에서 묻는 중이면 끝을 기다린다. */

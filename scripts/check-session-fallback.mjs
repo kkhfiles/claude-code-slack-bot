@@ -348,6 +348,38 @@ try {
     bh.resetBusyHold(false);
     const free = await sched.spawnOrFallback('시험', '말', WRITE);
     eq('hold 가 풀리면 1차를 띄운다', [spawned, free.servedBy], [2, 'claude']);
+
+    // 사고 모양(12/16 19:30 카드 요약) — 들고 있는 답이 없고, 띄우는 순간 물은 판정이 조금 뒤 「쉼」으로 온다
+    const ask = bh.runner.ask;
+    bh.runner.ask = async () => { await new Promise((r) => setTimeout(r, 80)); return '{"hold": true}'; };
+    bh.resetBusyHold();
+    const first = await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('처음 뜨는 예약도 판정을 받고 나서 정한다 — codex 가 받는다', [spawned, first.servedBy], [2, 'codex']);
+    bh.runner.ask = async () => null;
+    bh.resetBusyHold();
+    const noAnswer = await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('판정을 못 받으면 1차를 띄운다', [spawned, noAnswer.servedBy], [3, 'claude']);
+    bh.runner.ask = ask;
+
+    // 넘길 곳이 없으면 안 쉰다 — 쉬면 돌지도 않고 「한도」로 끝난다
+    bh.resetBusyHold(true);
+    const resumed = await sched.spawnOrFallback('시험', 'continue', { ...OPTS, resumeSessionId: 'abc' });
+    eq('이어받는 회차는 hold 여도 1차', [spawned, resumed.servedBy, resumed.isError], [4, 'claude', false]);
+    const runnerType = await sched.spawnOrFallback('시험', '말', { ...WRITE, fallbackScope: null });
+    eq('폴백을 안 하는 일(러너 종)은 hold 여도 1차', [spawned, runnerType.servedBy, runnerType.isError], [5, 'claude', false]);
+    engineState.recordBlocked('codex', { kind: 'usage', until: Math.floor(Date.now() / 1000) + 3600 });
+    const noCodex = await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('GPT 가 막혔으면 hold 여도 1차', [spawned, noCodex.servedBy], [6, 'claude']);
+    resetEngine();
+    process.env.FAKE_CODEX_MODE = 'usage-event';
+    const lost = await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('넘긴 GPT 가 못 하면 1차로 돌아온다', [spawned, lost.servedBy, lost.isError], [7, 'claude', false]);
+    resetEngine();
+    process.env.FAKE_CODEX_MODE = 'usage-after-write';
+    await sched.spawnOrFallback('시험', '말', WRITE);
+    eq('GPT 가 쓰기를 돌린 뒤 끊겼으면 1차로 다시 안 돌린다(쓰기가 두 번 됨)', spawned, 7);
+    resetEngine();
+    process.env.FAKE_CODEX_MODE = 'ok';
     delete process.env.BUSY_HOLD;
     bh.resetBusyHold();
   }

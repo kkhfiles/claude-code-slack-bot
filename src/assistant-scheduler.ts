@@ -3677,15 +3677,18 @@ export class AssistantScheduler {
   }
 
   private async spawnOrFallback(
-    label: string, prompt: string, opts: SpawnOpts,
+    label: string, prompt: string, opts: SpawnOpts, noHold = false,
   ): Promise<SessionResult> {
     let result: SessionResult | null = null;
     let why = '';
     const subscriptionStop = claudeSubscriptionStop();
     // 실장님 작업 중이고 Claude 5시간이 실장님 몫 문턱 넘게 찼으면 막힘과 같게 다음 엔진으로(2026-12-10, `busy-hold.ts` · 켜는 문
-    // BUSY_HOLD). 판정이 이미 오늘 예산 안 크레딧 키를 보지만 아래 크레딧 조건도 그대로 둔다
+    // BUSY_HOLD). 판정이 이미 오늘 예산 안 크레딧 키를 보지만 아래 크레딧 조건도 그대로 둔다.
+    // **넘길 곳이 있을 때만 쉰다**(2026-12-17) — 이어받는 회차와 폴백을 안 하는 일(정오와 밤 동기화 같은 러너 종)은 쉬면 돌지도 않고
+    // 「한도」로 끝나 보고서가 밀린다. GPT 가 막혔을 때도 Claude 는 멀쩡하니 그대로 띄운다
     const blocked = !!subscriptionStop || engineState.isBlocked('claude');
-    const held = !blocked && busyHold();
+    const held = !blocked && !noHold && !opts.resumeSessionId && opts.fallbackScope !== null
+      && await busyHold() && await this.analysisFallbackOpen();
     // 이 세션이 크레딧 키로 뜨면(물길이 오늘 예산 안) 구독 막힘과 무관하니 1차를 띄운다(2026-12-07)
     if ((blocked || held) && !routeCreditOpen()) {
       why = subscriptionStop ? 'claude-subscription-stopped' : held ? 'busy-hold' : 'claude-blocked';
@@ -3862,6 +3865,8 @@ export class AssistantScheduler {
         recordEvent('session-fallback', { label, why, ok: false, via, codex: turn.kind,
           steps: turn.steps.length, writeRan: turn.writeRan });
         this.logger.warn(`${label} 1차·폴백 둘 다 못 했습니다(${why} · codex ${turn.kind}${turn.detail ? ` ${turn.detail}` : ''})`);
+        // 쉬려고 넘긴 것뿐이라 Claude 는 쓸 수 있다 — 쓰기 전에 못 했으면 1차를 띄워 예약 일을 잃지 않는다(2026-12-17)
+        if (why === 'busy-hold' && !turn.writeRan) return this.spawnOrFallback(label, prompt, opts, true);
         return result ?? { text: '', costUsd: 0, sessionId: '', subtype: why, isError: true };
       }
     }
@@ -3873,6 +3878,7 @@ export class AssistantScheduler {
                timing: { resultMs: Date.now() - fb0 } };
     }
     this.logger.warn(`${label} 1차·폴백 둘 다 못 했습니다(${why})`);
+    if (why === 'busy-hold') return this.spawnOrFallback(label, prompt, opts, true);
     return result ?? { text: '', costUsd: 0, sessionId: '', subtype: why, isError: true };
   }
 
@@ -4829,7 +4835,7 @@ export class AssistantScheduler {
     if (!peek) return false;
     // 러너 종이 든 계획은 Claude 를 쓸 수 있을 때만(`retryWaitsForClaude`) — 회복 때 `onEngineRecover` 가 다시 부른다
     if (retryWaitsForClaude(peek.queue, this.claudeUnavailable())) {
-      // 실장님 작업 중 보류가 풀릴 때는 회복 신호가 없어 30분 뒤에 다시 본다(타이머 없이 두면 재시작 때까지 묻힌다)
+      // 회복 신호를 놓쳐도 묻히지 않게 30분 뒤에 다시 본다(타이머 없이 두면 재시작 때까지 묻힌다)
       peek.due = nowMs + RUNNER_RETRY_RECHECK_MS;
       this.saveRetryPlans(plans);
       this.armRetryPlan(peek);
@@ -4930,10 +4936,11 @@ export class AssistantScheduler {
     return out;
   }
 
-  /** Claude 1차를 지금 못 띄우나 — `spawnOrFallback` 과 같은 기준(막힘, 구독 멈춤, 실장님 작업 중 보류, 크레딧 물길이 닫힘). */
+  /** 러너 종의 Claude 1차를 지금 못 띄우나 — `spawnOrFallback` 과 같은 기준(막힘, 구독 멈춤, 크레딧 물길이 닫힘). 실장님 작업 중
+   *  보류(`busy-hold.ts`)는 넘길 곳이 있는 일에만 걸려 러너 종에는 안 본다(2026-12-17). */
   private claudeUnavailable(): boolean {
     const blocked = engineState.isBlocked('claude') || !!claudeSubscriptionStop();
-    return (blocked || busyHold()) && !routeCreditOpen();
+    return blocked && !routeCreditOpen();
   }
 
   private async retryHeld(): Promise<boolean> {
