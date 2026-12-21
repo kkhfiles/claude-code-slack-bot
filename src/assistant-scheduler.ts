@@ -841,6 +841,27 @@ export function retryWaitsForClaude(queue: { type: string }[], claudeUnavailable
   return claudeUnavailable && queue.some((e) => !!RUNNER_PRELAUNCH_BY_TYPE[e.type]);
 }
 
+/**
+ * 재시도 큐를 러너 종(Claude 만)과 나머지(GPT, 크레딧이 받음)로 나눈다 — 순서는 그대로. 러너 종 하나 때문에 나머지까지 Claude 를
+ * 기다리지 않게(12/21 실장님 「claude에 너무 의존적인 것들 고쳐놓기」 — 12/19 러너 아닌 8종이 러너 종과 한 계획에 묶여 약 58시간 기다림).
+ */
+export function splitRunnerQueue<T extends { type: string }>(queue: T[]): { runners: T[]; rest: T[] } {
+  return {
+    runners: queue.filter((e) => !!RUNNER_PRELAUNCH_BY_TYPE[e.type]),
+    rest: queue.filter((e) => !RUNNER_PRELAUNCH_BY_TYPE[e.type]),
+  };
+}
+
+/**
+ * 재시도 도중 한도에 걸린 뒤 다음 칸을 어떻게 하나 — `run` 지금 돌림, `carry` 다음 재시도 계획으로 넘김. 러너 종이 한도면 Claude 만
+ * 막힌 것이라 다른 엔진이 받는 종은 계속 돌리고 러너 종만 넘긴다. 러너가 아닌 종까지 한도면 폴백도 막힌 것이라 남은 칸을 모두 넘긴다.
+ * 예전에는 어느 쪽이든 남은 칸을 시도 없이 열린 채 두어 6시간 뒤 정리 작업이 버렸다(12/21 11:40 kg-regression 한도 뒤 4종).
+ */
+export function retryStepAfterLimit(type: string, limited: 'none' | 'claude' | 'all'): 'run' | 'carry' {
+  if (limited === 'all') return 'carry';
+  return limited === 'claude' && RUNNER_PRELAUNCH_BY_TYPE[type] ? 'carry' : 'run';
+}
+
 /** 봇 재시작으로 끊긴 분석 회차 하나. */
 export interface InterruptedRun {
   type: string;
@@ -4547,7 +4568,8 @@ export class AssistantScheduler {
             // 기다렸다. codex 도 막혔으면 예전 그대로 미루고 끊는다 — 돌려 봐야 곧장 실패하고, 러너를
             // 미리 띄우는 종류는 재시도 때 러너를 한 번 더 띄운다.
             const fb0 = Date.now();
-            const fallbackOpen = shouldRetry ? await this.analysisFallbackOpen() : true;
+            // 크레딧 칸도 받으면 열린 것 — 재시도 문(`retryHeld`)과 같은 기준(12/21, GPT 만 보던 동안 기준이 둘로 갈렸다)
+            const fallbackOpen = shouldRetry ? (await this.analysisFallbackOpen()) || this.creditOpen() : true;
             if (shouldRetry) this.logger.info('분석 한도 — 폴백이 받을 수 있나 확인', { type, fallbackOpen, ms: Date.now() - fb0 });
             if (shouldRetry && !fallbackOpen) {
               stopGroup = true;
@@ -4835,6 +4857,9 @@ export class AssistantScheduler {
     if (!peek) return false;
     // 러너 종이 든 계획은 Claude 를 쓸 수 있을 때만(`retryWaitsForClaude`) — 회복 때 `onEngineRecover` 가 다시 부른다
     if (retryWaitsForClaude(peek.queue, this.claudeUnavailable())) {
+      // 러너 종만 남겨 기다리고 나머지는 새 계획으로 바로 — 그 계획은 이 함수를 다시 지나 GPT, 크레딧이 받는다(12/21)
+      const { runners, rest } = splitRunnerQueue(peek.queue);
+      peek.queue = runners;
       // 회복 신호를 놓쳐도 묻히지 않게 30분 뒤에 다시 본다(타이머 없이 두면 재시작 때까지 묻힌다)
       peek.due = nowMs + RUNNER_RETRY_RECHECK_MS;
       this.saveRetryPlans(plans);
@@ -4842,6 +4867,11 @@ export class AssistantScheduler {
       this.logger.info(`한도 재시도를 미룹니다 — 러너 종이라 Claude 를 기다림 (${why})`, {
         id, types: peek.queue.map((e) => e.type), due: new Date(peek.due).toISOString(),
       });
+      // 새 계획은 위에서 고친 계획을 파일에 적은 **뒤에** — 앞에 두면 위 저장이 옛 목록으로 덮어 새 계획이 파일에서 빠진다
+      if (rest.length > 0) {
+        this.logger.info('한도 재시도를 나눕니다 — 나머지는 지금(GPT, 크레딧이 받음)', { id, now: rest.map((e) => e.type) });
+        this.scheduleAnalysisRetry(peek.schedule, peek.origin, rest, new Date(nowMs));
+      }
       return false;
     }
     const clamped = clampDailyRetryTime(peek.schedule, new Date(nowMs));
@@ -4965,6 +4995,22 @@ export class AssistantScheduler {
   }
 
   /**
+   * 큐가 든 회차 중 이미 닫힌 것(정리 작업이 `abandoned` 로 닫았거나 저장된 것)의 번호. 재시도 계획이 Claude 를 며칠 기다리는 동안
+   * 6시간 정리 작업이 회차를 닫을 수 있다(12/21). 못 읽으면 빈 집합 — 예전처럼 든 회차를 그대로 쓴다.
+   */
+  private async closedRunIds(slot: string, queue: RetryEntry[]): Promise<Set<string>> {
+    const ids = new Set(queue.map((e) => e.run?.runId).filter((x): x is string => !!x));
+    if (ids.size === 0) return new Set();
+    try {
+      const runs = await this.reportLog('report_log', ['runs', '--since', slot]);
+      if (!Array.isArray(runs)) return new Set();
+      return new Set(runs.filter((r: any) => ids.has(r?.run_id) && r?.status && r.status !== 'open').map((r: any) => r.run_id));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /**
    * 재시도 큐를 돈다. **원래 회차 · 원래 예정일을 그대로 쓴다** — 재시도가 다른 날 돌아도
    * 그 보고서는 원래 예정일의 판이다.
    */
@@ -4977,11 +5023,16 @@ export class AssistantScheduler {
     const failed: string[] = [];
     /** 종류마다 저장 결과 — 재시도 완료 메시지에서 이름 옆에 붙인다. */
     const saveOf = new Map<string, string>();
-    let stoppedAt = -1;
+    /** 한도에 걸린 뒤 못 돌려 다음 재시도 계획으로 넘기는 칸(`retryStepAfterLimit`). */
+    const carry: RetryEntry[] = [];
+    let limited: 'none' | 'claude' | 'all' = 'none';
+    // 기다리는 동안 정리 작업이 닫은 회차는 새로 연다 — 닫힌 회차에 쓰면 저장이 거절된다(12/21)
+    const closed = await this.closedRunIds(origin.slot, queue);
     for (let i = 0; i < queue.length; i++) {
       const { type, sessionId } = queue[i];
+      if (retryStepAfterLimit(type, limited) === 'carry') { carry.push(queue[i]); continue; }
       // 원래 회차를 못 열었던 칸만 여기서 연다 — 그때만 시작 방식이 `retry` 다.
-      let run = queue[i].run ?? null;
+      let run = queue[i].run && !closed.has(queue[i].run!.runId) ? queue[i].run! : null;
       try {
         this.logger.info(`Retrying analysis: ${type}`, { sessionId, runId: run?.runId });
         run = run ?? await this.openReportRun(type, origin.slot, 'retry');
@@ -5009,11 +5060,9 @@ export class AssistantScheduler {
           errorCollector.add('AssistantScheduler',
             `분석 재시도 실패 (${type} ${origin.slot}): ${outcome}${r.failed ? ` ${r.failed}` : ''} · ${saveTag(run, saved, end)}`);
         }
-        // **또 막히면 거기서 멈춘다.** 큐에 잔여 타입까지 담게 되면서 큐 길이가
-        // 1 에서 최대 그룹 크기로 늘었는데, 한도가 아직 안 풀린 상태로 전부
-        // 돌리면 그만큼을 그대로 낭비한다. 한 번 막히면 그 시점의 한도는
-        // 나머지에도 똑같이 걸린다.
-        if (r.rateLimited) { stoppedAt = i; break; }
+        // **또 막히면 남은 칸을 돌리지 않고 다음 계획으로 넘긴다.** 한도가 안 풀린 채 전부 돌리면 그만큼
+        // 낭비다. 다만 러너 종(Claude 만)의 한도는 Claude 만 막힌 것이라 다른 엔진이 받는 종은 계속 돌린다(12/21).
+        if (r.rateLimited) limited = AssistantScheduler.RUNNER_PRELAUNCH_BY_TYPE[type] ? 'claude' : 'all';
       } catch (error) {
         failed.push(type);
         this.logger.error(`Retry failed for: ${type}`, error);
@@ -5026,18 +5075,24 @@ export class AssistantScheduler {
           `분석 재시도 실패 (${type} ${origin.slot}): error — ${((error as Error).message || '').slice(0, 160)} · ${saveOf.get(type)}`);
       }
     }
-    // 한도로 멈춘 뒤 손도 안 댄 칸의 회차는 저장하지 않는다(열린 채 → 정리 작업이 `abandoned` 로).
-    // 멈춘 뒤로 아예 손도 안 댄 것 — 저널에 남기지 않는다(무기록이 곧
-    // M12 의 「그룹 중단」 신호다). 다만 사람에게는 적는다.
-    const notTried = stoppedAt >= 0
-      ? queue.slice(stoppedAt + 1).map(f => f.type) : [];
+    // 한도로 못 돌린 칸은 회차를 든 채 다음 재시도 계획으로 — 예전에는 열린 채 두어 6시간 뒤 정리 작업이 `abandoned` 로
+    // 닫았다(12/21 4종). 아직 시도 전이라 「한 회차는 재시도 한 번」에 어긋나지 않는다. 러너 종이 든 계획은 Claude 가 풀릴 때까지
+    // 기다리고(`retryWaitsForClaude`), 나머지는 GPT, 크레딧이 받는다. 저널에는 `requeue` 로 남겨 재시작 다시 잇기가 겹쳐 넣지 않게 한다.
+    if (carry.length > 0) {
+      for (const e of carry) {
+        this.appendAnalysisJournal(schedule, {
+          kind: 'requeue', slot: origin.slot, trigger: origin.trigger, type: e.type, runId: e.run?.runId, why: 'limit',
+        });
+      }
+      this.scheduleAnalysisRetry(schedule, origin, carry, clampDailyRetryTime(schedule, this.getNextHourPlus5Min()));
+    }
     // **성공한 것만 완료라고 적는다.** 예전에는 무엇이 어찌 됐든 「재시도 완료」
     // 한 줄이라, 아무 일도 안 한 회차가 성공으로 읽혔다(2026-08-22).
     const tagged = (ts: string[]) => ts.map((t) => (saveOf.get(t) ? `${t}(${saveOf.get(t)})` : t)).join(', ');
     const lines = [`📊 재시도 완료: ${tagged(done) || '(없음)'}`];
     if (failed.length > 0) lines.push(`⚠️ 재시도 실패: ${tagged(failed)}`);
-    if (notTried.length > 0) {
-      lines.push(`🚧 한도가 안 풀려 미시도: ${notTried.join(', ')}`);
+    if (carry.length > 0) {
+      lines.push(`🚧 한도로 다음 재시도에 넘김: ${carry.map((e) => e.type).join(', ')}`);
     }
     await this.sendMessage(lines.join('\n')).catch(() => {});
   }

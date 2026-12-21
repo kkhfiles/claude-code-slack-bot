@@ -31,6 +31,15 @@ ok('② 러너 종 + Claude 못 씀 → 미룸', S.retryWaitsForClaude([{ type: 
 ok('② 러너 종 + Claude 씀 → 돌림', S.retryWaitsForClaude([{ type: 'data-sync-noon' }], false) === false);
 ok('② 러너 없는 종만 → 돌림(GPT 가 받음)', S.retryWaitsForClaude([{ type: 'mycelium-issues' }], true) === false);
 
+// ②-1 계획 나누기와 한도 뒤 다음 칸(12/21 「claude에 너무 의존적인 것들 고쳐놓기」)
+const split = S.splitRunnerQueue([{ type: 'mycelium-issues' }, { type: 'kg-regression' }, { type: 'weekly-digest' }, { type: 'data-sync' }]);
+ok('②-1 러너 종만 기다림', split.runners.map((e) => e.type).join() === 'kg-regression,data-sync');
+ok('②-1 나머지는 순서 그대로 지금', split.rest.map((e) => e.type).join() === 'mycelium-issues,weekly-digest');
+ok('②-1 한도 전에는 돈다', S.retryStepAfterLimit('kg-regression', 'none') === 'run');
+ok('②-1 러너 종 한도 뒤 러너 종은 넘김', S.retryStepAfterLimit('data-sync', 'claude') === 'carry');
+ok('②-1 러너 종 한도 뒤 나머지는 돈다', S.retryStepAfterLimit('weekly-digest', 'claude') === 'run');
+ok('②-1 모두 막히면 다 넘김', S.retryStepAfterLimit('weekly-digest', 'all') === 'carry');
+
 // ③ 끊긴 회차 고르기
 const NOW = Date.parse('2026-11-30T12:50:00+09:00');
 const H = 3_600_000;
