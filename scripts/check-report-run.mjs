@@ -1336,6 +1336,8 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
 }
 {
   // 러너 종이 든 계획을 Claude 막힘에 돌리면 — 러너 종만 남겨 기다리고 나머지는 새 계획으로 지금(12/21, 12/19 8종이 58시간 묶임)
+  // 러너 종 폴백을 끈 때(`RUNNER_FALLBACK=off`)의 동작 — 켜져 있으면 러너 종도 기다리지 않는다(아래 절)
+  process.env.RUNNER_FALLBACK = 'off';
   process.env.ANALYSIS_RETRY_FILE = path.join(TMP, 'analysis-retry.json');
   const { sched } = harness({ results: [] });
   sched.retryHeld = async () => false;
@@ -1348,6 +1350,26 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   eq('나눔 — 안 돌리고 기다림', await sched.runRetryPlanIfClear('p1', '시험'), false);
   eq('나눔 — 나머지는 새 계획으로', planned, [['probe', 'second']]);
   eq('나눔 — 기다리는 계획에는 러너 종만', sched.loadRetryPlans().map((p) => [p.id, p.queue.map((e) => e.type)]), [['p1', ['kg-regression']]]);
+  sched.saveRetryPlans([]);
+  delete process.env.ANALYSIS_RETRY_FILE;
+  delete process.env.RUNNER_FALLBACK;
+}
+{
+  // 러너폴백 「해설만넘김」(12/21) — 켜져 있으면 러너 종이 든 계획도 Claude 를 기다리지 않고 지금 돈다(나누지 않음)
+  process.env.ANALYSIS_RETRY_FILE = path.join(TMP, 'analysis-retry.json');
+  const { sched } = harness({ results: [] });
+  sched.retryHeld = async () => false;
+  sched.claudeUnavailable = () => true;
+  sched.armRetryPlan = () => {};
+  const planned = [];
+  const ran = [];
+  sched.scheduleAnalysisRetry = (schedule, origin, queue) => planned.push(queue.map((e) => e.type));
+  sched.runAnalysisRetry = async (schedule, origin, queue) => { ran.push(queue.map((e) => e.type)); };
+  sched.saveRetryPlans([{ id: 'p2', schedule: 'saturday-00:00', origin: { slot: '2026-12-19', trigger: 'scheduled' },
+    queue: [{ type: 'probe', run: null }, { type: 'kg-regression', run: null }], due: Date.now() - 1 }]);
+  await sched.runRetryPlanIfClear('p2', '시험');
+  eq('해설만넘김 — 새 계획으로 안 나눔', planned, []);
+  eq('해설만넘김 — 러너 종까지 한 계획으로 지금 돔', ran, [['probe', 'kg-regression']]);
   sched.saveRetryPlans([]);
   delete process.env.ANALYSIS_RETRY_FILE;
 }
