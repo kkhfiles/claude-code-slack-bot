@@ -813,12 +813,94 @@ export const RUNNER_PRELAUNCH_BY_TYPE: Record<string, { argv: string[]; cwdSub?:
 };
 
 /**
- * 분석 세션의 폴백 범위 — **러너를 기다리는 종은 다른 엔진으로 넘기지 않는다**(`null`, 2026-12-12 실장님 결정
- * 정오해설고침 「둘다」). 12/11 정오 동기화를 받은 Codex 가 러너 완주를 기다리지 않고 6분 만에 「진행 중이라 확인 못 함」으로
- * 끝나 해설이 빠졌다(전날 Claude 는 1시간 기다려 마침). 한도면 결과가 그대로 한도로 돌아와 재시도 대기열이 Claude 회복 뒤에 잇는다.
+ * 러너 종의 해설을 Claude 가 막혔을 때 GPT 가 받나 — 2026-12-21 실장님 결정 러너폴백 「해설만넘김」(12/12 정오해설고침 「둘다」를
+ * 뒤집음). 러너는 그대로 돌리고, **러너가 끝난 표시가 생긴 뒤에만** GPT 가 해설을 쓴다. 끄는 문 `.env` 의 `RUNNER_FALLBACK=off`
+ * — 끄면 예전처럼 러너 종은 Claude 회복을 기다린다.
  */
-export function analysisFallbackScope(type: string, cwd: string, writable: string[]): { cwd: string; writable: string[] } | null {
-  return RUNNER_PRELAUNCH_BY_TYPE[type] ? null : { cwd, writable };
+export function runnerFallbackOn(): boolean {
+  return process.env.RUNNER_FALLBACK !== 'off';
+}
+
+/** 주간 러너(`_detached_runner`)의 기록 이름(`kind`) — `reports/pipeline-runs/<예정일>-<kind>(.running).json`. 데일리 둘은 `--cycle` 로 찾는다. */
+const DETACHED_RUNNER_KIND: Record<string, string> = {
+  'product-docs-sync': 'product-docs',
+  'archive-sync': 'archive-sync',
+  'kg-regression': 'kg-regression',
+  'discovery-improvement': 'discovery-improvement',
+};
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: any) {
+    return e?.code === 'EPERM';
+  }
+}
+
+/**
+ * 러너 종의 그 예정일 러너가 끝났나 — `done` 끝남, `running` 아직 도는 중, `absent` 기록 없음(안 떴거나 못 읽음).
+ * 판정은 러너가 스스로 쓰는 파일로 한다(러너의 `--status` 와 같은 규칙).
+ * - 데일리(`daily_pipeline_run`) — `<예정일>-<cycle>.json` 의 `status` 가 `complete` 면 끝남(러너는 기계본을 먼저 쓰고 `complete` 를 나중에 적는다)
+ * - 주간(`_detached_runner`) — 살아 있는 시작 표식(`.running.json`, pid 가 살아 있음)이 먼저, 없으면 완주 기록이 있으면 끝남
+ */
+export function runnerState(
+  type: string, workingDir: string, slot: string, alive: (pid: number) => boolean = pidAlive,
+): 'done' | 'running' | 'absent' {
+  const spec = RUNNER_PRELAUNCH_BY_TYPE[type];
+  if (!spec) return 'absent';
+  const dir = path.join(workingDir, 'reports', 'pipeline-runs');
+  const readJson = (p: string): any => {
+    try { return JSON.parse(fs.readFileSync(p, 'utf-8')); } catch { return undefined; }
+  };
+  if (spec.argv.includes('mycelium.batch.daily_pipeline_run')) {
+    const cycle = spec.argv[spec.argv.indexOf('--cycle') + 1];
+    const d = readJson(path.join(dir, `${slot}-${cycle}.json`));
+    if (d === undefined) return 'absent';
+    return d?.status === 'complete' ? 'done' : 'running';
+  }
+  const kind = DETACHED_RUNNER_KIND[type];
+  if (!kind) return 'absent';
+  const run = readJson(path.join(dir, `${slot}-${kind}.running.json`));
+  const pid = Number(run?.pid);
+  if (Number.isInteger(pid) && pid > 0 && alive(pid)) return 'running';
+  return fs.existsSync(path.join(dir, `${slot}-${kind}.json`)) ? 'done' : 'absent';
+}
+
+/**
+ * 러너가 끝날 때까지 기다린다 — 끝나면 `true`, 기한을 넘기거나 기록이 없으면 `false`. GPT 해설은 이 값이 `true` 일 때만 받는다
+ * (12/11 GPT 가 러너를 안 기다리고 6분 만에 끝낸 일을 막는 자리). 기다리는 것은 봇이 한다 — 세션에 맡기면 그 세션이 안 기다린다.
+ */
+export async function waitRunnerDone(
+  type: string, workingDir: string, slot: string, timeoutMs: number,
+  opts: { pollMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number; alive?: (pid: number) => boolean } = {},
+): Promise<boolean> {
+  const pollMs = opts.pollMs ?? 30_000;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  const end = now() + Math.max(0, timeoutMs);
+  // 막 띄운 러너는 기록을 쓰기 전일 수 있다 — 처음 2분은 「기록 없음」도 기다린다
+  const graceEnd = now() + 2 * 60_000;
+  for (;;) {
+    const s = runnerState(type, workingDir, slot, opts.alive);
+    if (s === 'done') return true;
+    if (s === 'absent' && now() >= graceEnd) return false;
+    if (now() >= end) return false;
+    await sleep(Math.min(pollMs, Math.max(1, end - now())));
+  }
+}
+
+/**
+ * 분석 세션의 폴백 범위. 러너 종은 **러너가 끝난 것을 확인했을 때만**(`runnerDone`) 다른 엔진으로 넘긴다(12/21 러너폴백
+ * 「해설만넘김」). 그전에는 넘기지 않았다(2026-12-12 정오해설고침 「둘다」) — 12/11 정오 동기화를 받은 Codex 가 러너 완주를
+ * 기다리지 않고 6분 만에 「진행 중이라 확인 못 함」으로 끝나 해설이 빠졌다(전날 Claude 는 1시간 기다려 마침). 넘기지 않으면 한도
+ * 결과가 그대로 돌아와 재시도 대기열이 잇는다.
+ */
+export function analysisFallbackScope(
+  type: string, cwd: string, writable: string[], runnerDone = false,
+): { cwd: string; writable: string[] } | null {
+  if (!RUNNER_PRELAUNCH_BY_TYPE[type]) return { cwd, writable };
+  return runnerFallbackOn() && runnerDone ? { cwd, writable } : null;
 }
 
 /**
@@ -834,11 +916,14 @@ export function analysisFallbackNetwork(): boolean {
 export const RUNNER_RETRY_RECHECK_MS = 30 * 60_000;
 
 /**
- * 재시도 계획이 Claude 회복을 기다려야 하나 — 러너 종이 들었고 Claude 를 못 쓸 때. 러너 종은 다른 엔진으로 안 넘기므로 지금 돌리면
- * 곧장 한도로 끝나 한 번뿐인 재시도를 버린다(`retryHeld` 는 GPT 가 받을 수 있으면 돌리게 되어 있다).
+ * 재시도 계획이 Claude 회복을 기다려야 하나 — 러너 종이 들었고 Claude 를 못 쓸 때. 러너 종을 다른 엔진으로 안 넘기면(`RUNNER_FALLBACK=off`)
+ * 지금 돌릴 때 곧장 한도로 끝나 한 번뿐인 재시도를 버린다(`retryHeld` 는 GPT 가 받을 수 있으면 돌리게 되어 있다). 켜져 있으면(12/21
+ * 러너폴백 「해설만넘김」) 러너 종도 러너가 끝난 뒤 GPT 가 받으므로 기다리지 않는다.
  */
-export function retryWaitsForClaude(queue: { type: string }[], claudeUnavailable: boolean): boolean {
-  return claudeUnavailable && queue.some((e) => !!RUNNER_PRELAUNCH_BY_TYPE[e.type]);
+export function retryWaitsForClaude(
+  queue: { type: string }[], claudeUnavailable: boolean, runnerFallback: boolean = runnerFallbackOn(),
+): boolean {
+  return !runnerFallback && claudeUnavailable && queue.some((e) => !!RUNNER_PRELAUNCH_BY_TYPE[e.type]);
 }
 
 /**
@@ -5267,6 +5352,15 @@ export class AssistantScheduler {
       await this.launchPipelineRunner(type, spec, ctx);
       phases.prelaunchMs = Date.now() - p0;
     }
+    // **Claude 가 막혔으면 러너가 끝날 때까지 봇이 기다렸다가 GPT 에 해설을 넘긴다**(12/21 러너폴백 「해설만넘김」). 끝난 표시를
+    // 못 보면(기한 넘김, 기록 없음) 넘기지 않는다 — 한도로 돌아와 재시도 대기열이 잇는다. Claude 가 받을 수 있으면 지금처럼 세션이 기다린다.
+    let runnerDone = false;
+    if (prelaunch && runnerFallbackOn() && this.claudeUnavailable()) {
+      const w0 = Date.now();
+      runnerDone = await waitRunnerDone(type, this.workingDir, ctx.slot, maxDurationMinutes * 60_000);
+      phases.runnerWaitMs = Date.now() - w0;
+      this.logger.info('러너 종 — Claude 가 막혀 러너 끝을 기다림', { type, slot: ctx.slot, runnerDone, waitMs: phases.runnerWaitMs });
+    }
 
     // **프롬프트 자리를 채운다** — 이어받는 회차는 `'continue'` 한 낱말이라 채울 것이 없다.
     // 못 채운 자리(`{{`)가 남으면 **세션을 안 띄운다.** 모르는 경로 · 빈 날짜로 돈 세션은
@@ -5321,8 +5415,8 @@ export class AssistantScheduler {
         allowedTools,
         appendSystemPrompt: system,
         additionalDirectories: tmpOpen,
-        // 러너를 기다리는 종은 폴백 없음(`analysisFallbackScope` — 한도면 재시도 대기열이 Claude 회복 뒤에 잇는다)
-        fallbackScope: analysisFallbackScope(type, this.workingDir, [...codexWritableDirs(), ...tmpOpen]),
+        // 러너 종은 러너 끝을 확인했을 때만 폴백(`analysisFallbackScope` — 아니면 한도로 돌아와 재시도 대기열이 잇는다)
+        fallbackScope: analysisFallbackScope(type, this.workingDir, [...codexWritableDirs(), ...tmpOpen], runnerDone),
         fallbackNetwork: analysisFallbackNetwork(),
         env,
         resumeSessionId,
