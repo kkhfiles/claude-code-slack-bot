@@ -90,7 +90,7 @@ const NOTICE = (id, kind, state, buttons = []) => ({
  * 부른 명령은 `calls` 에 남는다.
  */
 function world({ nexts = {}, completes = [], pending = {}, digest = null, decide = null,
-                 session = null, afterResume = undefined, sync = null, thread = undefined } = {}) {
+                 session = null, afterResume = undefined, sync = null, thread = undefined, morningHold = undefined } = {}) {
   const calls = [];
   const posts = [];
   const sessions = [];
@@ -113,6 +113,7 @@ function world({ nexts = {}, completes = [], pending = {}, digest = null, decide
     post: async (text, blocks) => { posts.push({ text, blocks }); },
     afterResume,
     thread,
+    morningHold,
   };
   return { calls, posts, sessions, pipe: new ActionPipeline(deps) };
 }
@@ -984,6 +985,46 @@ const completes = (calls) => calls.filter((c) => c[1] === 'complete').map((c) =>
     eq('카드를 못 달아도 보냄', await world({ thread: half.api, digest: dg }).pipe.postDigest(), 'sent');
     ok('카드를 못 달면 요약에 버튼(결정할 길 유지)', half.updates.some((u) => u.blocks.some((b) => b.type === 'actions')));
   }
+}
+
+// ── ⑩ 아침 묶기 — 단추 없는 소식은 08:55 한 통에(2026-12-21 실장님 결정 아침더줄이기 「소식만묶기」, TSK-186.1) ──
+{
+  try { fs.unlinkSync(THREADS_FILE); } catch { /* 처음 */ }
+  const msgs = [];
+  const updates = [];
+  let n = 0;
+  const api = {
+    post: async (text, blocks, threadTs) => { n += 1; msgs.push({ ts: `m${n}`, text, blocks, threadTs }); return `m${n}`; },
+    update: async (ts, text, blocks) => { updates.push({ ts, text, blocks }); return true; },
+    permalink: async (ts) => `https://slack.example/p/${ts}`,
+    mention: 'U0TEST',
+  };
+  const flat = (x) => JSON.stringify(x);
+  const lines = [];
+  const open = { v: false };
+  const mk = () => world({ thread: api, morningHold: async (line) => { if (!open.v) return false; lines.push(line); return true; } });
+  const ASK = ['approve', 'hold', 'reject'];
+  const A = 'a-20261221-01';
+  await mk().pipe.tell([NOTICE(A, 'second-approval', 'awaiting-second-approval', ASK)]);   // 창 밖 — 카드와 결정 요청
+  const before = msgs.length;
+  open.v = true;
+  await mk().pipe.tell([NOTICE(A, 'result', 'achieved')]);
+  eq('창 안의 단추 없는 소식 — 슬랙에 새 글 없음', msgs.length - before, 0);
+  eq('그 소식은 묶음에 한 줄(제목 링크)', lines, [`✅ 달성 — <https://desk.example/actions/${A}/|제안 ${A}>`]);
+  ok('바깥 메시지의 지금 상태는 조용히 고침', updates.some((u) => u.ts === 'm1' && flat(u.blocks).includes('달성')));
+  ok('지나간 결정 요청의 버튼은 뺌', updates.some((u) => u.ts === 'm2' && !u.blocks.some((b) => b.type === 'actions')));
+  await mk().pipe.tell([NOTICE(A, 'second-approval', 'awaiting-second-approval', ASK)]);
+  eq('창 안이어도 결정(단추)은 그대로 답글', msgs.length - before, 1);
+  eq('결정은 묶음에 안 실음', lines.length, 1);
+  const B = 'a-20261221-02';
+  await mk().pipe.tell([NOTICE(B, 'result', 'achieved')]);
+  eq('스레드가 없는 제안의 소식 — 카드도 안 만듦', msgs.length - before, 1);
+  ok('…그래도 묶음에는 실림', lines.length === 2 && lines[1].includes(B));
+  open.v = false;
+  await mk().pipe.tell([NOTICE(B, 'result', 'achieved')]);
+  eq('창 밖이면 평소대로 카드와 답글', msgs.length - before, 3);
+  await world({ thread: api, morningHold: async () => { throw new Error('관문 넘어짐'); } }).pipe.tell([NOTICE(B, 'result', 'achieved')]);
+  eq('관문이 넘어지면 평소대로 보냄(알림을 잃지 않게)', msgs.length - before, 4);
 }
 
 // ── ② Codex 폴백의 쓰기 범위 · SDK 추가 폴더 ─────────────────────────────

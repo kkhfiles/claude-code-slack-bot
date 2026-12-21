@@ -17,7 +17,8 @@ import { isWorkAssistantEnabled, briefNudge, quickUpdate,
   offsitePush, commitHarvest, remindDue, remindDone, deliverHeld, finishDrawerTurn, closeDrawerCapture, captureToInbox,
   workAssistantRoot, mailCandidates, mailMark, mailQuiet, mailQuietMark, digestMorning, digestMorningAck, shortMorning, boardOutputToTell, dropCapture,
   offDays, ymd, narrowTask, narrowCard, narrowApply, narrowCodex, codexTurn, codexWritableDirs, commitVaultLeftovers,
-  improveGather, improveAccept, improveShow, improvePosted, improveDecide, runTasks, sessionDmClosed } from './work-assistant';
+  improveGather, improveAccept, improveShow, improvePosted, improveDecide, runTasks, sessionDmClosed,
+  morningHold, morningNewsFoldOn, morningOpen } from './work-assistant';
 import * as sessionDm from './session-dm';
 import { agyRungsOn, agyText } from './agy-turn';
 import { AGY_BRIEF_NOTE, AGY_FOCUS_NOTE, parseTaskList, parseFocusReply, runActions, validateActions } from './agy-actions';
@@ -1235,6 +1236,10 @@ export class AssistantScheduler {
         return d.getHours() < 8 || d.getHours() >= 20 || this.isNonWorkingDay(d).skip;
       },
       nightQueue: process.env.ACTION_NIGHT_QUEUE || path.join(os.homedir(), '.claude', 'state', 'stanley', 'action-night.jsonl'),
+      // 업무일 08:00~08:55 의 단추 없는 소식(밤 몫 포함)은 08:55 아침 묶음 한 통에(2026-12-21 아침더줄이기 「소식만묶기」).
+      // 창 판정은 파이썬(스위치 morning_fold) — 8시대에만 묻는다. 이 몫만 끄는 문은 MORNING_NEWS_FOLD=off
+      morningHold: (line) => (morningNewsFoldOn() && new Date().getHours() === 8
+        ? morningHold(line, 'action-pipeline.ts:tell') : Promise.resolve(false)),
     });
   }
 
@@ -2533,6 +2538,9 @@ export class AssistantScheduler {
     const nonWorking = this.isNonWorkingDay();
     if (nonWorking.skip) return;
     if (this.mailPollBusy) return;
+    // **아침 묶기 창(업무일 08:00~08:55)에는 읽지 않는다**(2026-12-21 아침더줄이기 「소식만묶기」, TSK-186.1) — 메일 후보는
+    // 단추가 있어 08:55 한 통에 못 싣는다. 표시를 안 옮기므로 08:55 뒤 첫 회차가 그사이 온 메일을 한 번에 읽는다
+    if (h === 8 && morningNewsFoldOn() && (await morningOpen())) return;
     // **맡을 엔진이 하나도 없으면 읽지도 않는다**(2026-10-14) — 넘겨 봐야 막힐 차례를 10분마다 띄운다. 표시를 안
     // 옮기므로 풀린 뒤 첫 회차가 다시 읽는다 — 단 **거슬러 읽는 것은 이레까지**다(`mail.py` 의 `LOOKBACK_MAX`).
     // 쉬는 날까지 합쳐 이레 넘게 막히면 그 앞 메일은 후보로 안 나온다(메일함에는 남는다). 로그는 막힘마다 한 줄.

@@ -113,6 +113,12 @@ export interface PipelineDeps {
    */
   night?: () => boolean;
   nightQueue?: string;
+  /**
+   * 아침 묶기(2026-12-21 실장님 결정 아침더줄이기 「소식만묶기」, TSK-186.1) — 단추 없는 알림(달성, 병합 대기, 미달 등) 한 줄을
+   * 업무일 08:00~08:55 이면 08:55 한 통에 싣게 넘긴다. 실었으면 true — 그 알림은 스레드 답글을 안 달고, 스레드가 있으면
+   * 바깥 메시지의 「지금」만 조용히 고친다. 단추 있는 결정(두 번째 승인, 판단 필요)은 늘 그대로 보낸다.
+   */
+  morningHold?: (line: string) => Promise<boolean>;
 }
 
 /**
@@ -972,6 +978,7 @@ export class ActionPipeline {
     });
     if (job && keep.length && this.queueNight(keep)) return;
     for (const n of keep) {
+      if (await this.foldMorning(n)) continue;
       try {
         let done = false;
         if (this.deps.thread) {
@@ -986,6 +993,46 @@ export class ActionPipeline {
         this.logger.warn('처리 제안 알림을 못 보냄', err);
       }
     }
+  }
+
+  /** 단추 없는 알림을 아침 묶음에 실었으면 true(`morningHold`). 결정(단추)이거나 창 밖이거나 못 넘기면 false — 평소대로 보낸다. */
+  private async foldMorning(n: FlowNotice): Promise<boolean> {
+    if (!this.deps.morningHold || buttonsBlock(n) !== null) return false;
+    const head = noticeHead(n);
+    const url = n.url || readThreads()[n.id]?.url || '';
+    const title = (n.title || n.id).replace(/[<>]/g, '').replace(/\|/g, '/');
+    let held = false;
+    try {
+      held = await this.deps.morningHold(`${head} — ${url ? `<${url}|${title}>` : title}`);
+    } catch {
+      held = false;
+    }
+    if (!held) return false;
+    this.logger.info(`${n.id} ${n.kind} 알림은 08:55 아침 묶음에`);
+    if (this.deps.thread && readThreads()[n.id]) {
+      try {
+        await this.inTurn(n.id, () => this.quietStep(n, head));
+      } catch (err) {
+        this.logger.warn(`${n.id} 바깥 메시지를 못 고침 — 묶음에는 실림`, err);
+      }
+    }
+    return true;
+  }
+
+  /** 있는 스레드의 바깥 메시지 「지금」만 고치고 지나간 결정 요청의 버튼을 뺀다 — 새 글을 안 올린다(알림이 안 감). */
+  private async quietStep(n: FlowNotice, now: string): Promise<void> {
+    const old = readThreads()[n.id];
+    if (!old) return;
+    const e: ThreadEntry = { ...old, trail: [...(old.trail || [])] };
+    ActionPipeline.step(e, now);
+    if (!(await this.deps.thread!.update(cardTs(e), `🗂 ${e.title}`, buildThreadRoot(n.id, e)))) return;
+    if (e.ask) await this.closeAsk(n.id, e.ask, `지나간 요청 — 지금 「${n.state_label || n.state}」`);
+    ActionPipeline.patchThread(n.id, (x) => {
+      x.now = e.now;
+      x.trail = e.trail;
+      x.at = e.at;
+      delete x.ask;
+    });
   }
 
   /** 밤이면 알림을 아침 몫 파일에 쌓는다 — 쌓았으면 true. 못 쌓으면 false 로 바로 보낸다(알림을 잃지 않게). */

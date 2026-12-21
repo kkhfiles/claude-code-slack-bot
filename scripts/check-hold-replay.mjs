@@ -602,6 +602,52 @@ try {
     }
   }
 
+  // ================================================================ ⑩-2 메일 폴러 — 아침 묶기 창에는 쉰다
+  // (2026-12-21 실장님 결정 아침더줄이기 「소식만묶기」, TSK-186.1 — 메일 후보는 단추가 있어 08:55 한 통에 못 실음)
+  {
+    const RealDate = Date;
+    let fixed = new RealDate(2026, 11, 21, 8, 30, 0).getTime();   // 지역 08:30 — 묶는 창 안
+    globalThis.Date = class extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(fixed); }
+      static now() { return fixed; }
+    };
+    const saved = { open: wa.morningOpen, cand: wa.mailCandidates, mark: wa.mailMark };
+    try {
+      const cfgDir = path.join(TMP, 'assistant-morning');
+      fs.mkdirSync(path.join(cfgDir, 'prompts'), { recursive: true });
+      const asked = [];
+      const reads = [];
+      let open = true;
+      wa.morningOpen = async () => open;
+      wa.mailCandidates = async () => { reads.push(1); return { ok: true, threads: [{}], text: '본문', lead: '📬 1건', newest: 'x' }; };
+      wa.mailMark = async () => true;
+      const sched = new AssistantScheduler(async () => {}, async () => ({}), cfgDir,
+        async (text) => { asked.push(text); return OKO; });
+      sched.isNonWorkingDay = () => ({ skip: false });
+      sched.logger = silent;
+      clearEngine();
+      await sched.runMailPoll();
+      eq('메일 — 묶는 창이면 읽지도 넘기지도 않음(표시도 그대로)', [reads.length, asked.length], [0, 0]);
+      open = false;
+      await sched.runMailPoll();
+      eq('메일 — 창이 닫혔다고 하면 평소대로', [reads.length, asked.length], [1, 1]);
+      process.env.MORNING_NEWS_FOLD = 'off';
+      open = true;
+      await sched.runMailPoll();
+      eq('메일 — MORNING_NEWS_FOLD=off 면 창이어도 평소대로', [reads.length, asked.length], [2, 2]);
+      delete process.env.MORNING_NEWS_FOLD;
+      fixed = new RealDate(2026, 11, 21, 9, 5, 0).getTime();
+      await sched.runMailPoll();
+      eq('메일 — 9시대는 창을 묻지도 않고 평소대로', [reads.length, asked.length], [3, 3]);
+    } finally {
+      globalThis.Date = RealDate;
+      wa.morningOpen = saved.open;
+      wa.mailCandidates = saved.cand;
+      wa.mailMark = saved.mark;
+      delete process.env.MORNING_NEWS_FOLD;
+    }
+  }
+
   // ================================================================ ⑪ 배선 — 기동 · 쓸어 보기 · 버튼
   {
     const src = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
