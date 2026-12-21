@@ -1277,6 +1277,81 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   eq('깨진 파일은 null(안 던짐)', S.dailyRunnerSpan(daily, W, '2026-12-10'), null);
 }
 
+{
+  // 12/21 — 재시도 도중 러너 종이 한도에 걸려도 다른 엔진이 받는 종은 계속 돌고, 남은 러너 종은 다음 계획으로 넘어간다
+  // (예전에는 break 로 남은 칸이 시도 없이 열린 채 남아 6시간 뒤 정리 작업이 abandoned 로 닫았다)
+  resetJournal();
+  const rl = fakeReportLog();
+  const LIMITED = { ...WORKED, sessionId: 'sK', rateLimited: true };
+  const { sched, spawns, sent } = harness({ rl, results: [LIMITED, WORKED] });
+  let captured = null;
+  sched.scheduleAnalysisRetry = (schedule, origin, queue) => { captured = { schedule, origin, queue }; };
+  const run = (type, n) => ({ runId: `2026-12-19-${type}-${n}`, out: path.join(STATE, 'tmp', `c-${n}.md`), type, slot: '2026-12-19' });
+  await sched.runAnalysisRetry('saturday-00:00', { slot: '2026-12-19', trigger: 'scheduled' }, [
+    { type: 'kg-regression', run: run('kg-regression', 'a') },
+    { type: 'probe', run: run('probe', 'b') },
+    { type: 'kg-regression', run: run('kg-regression', 'c') },
+  ]);
+  eq('러너 종 한도 뒤 — 다른 엔진이 받는 종은 돈다', spawns.length, 2);
+  eq('러너 종 한도 뒤 — 남은 러너 종은 회차를 든 채 다음 계획으로',
+    captured && captured.queue.map((q) => [q.type, q.run && q.run.runId]), [['kg-regression', '2026-12-19-kg-regression-c']]);
+  eq('넘긴 칸은 requeue 줄', journal().filter((r) => r.kind === 'requeue').map((r) => [r.type, r.why]), [['kg-regression', 'limit']]);
+  ok('메시지가 넘긴 종을 적는다', sent.some((t) => t.includes('한도로 다음 재시도에 넘김: kg-regression')));
+}
+{
+  // 러너가 아닌 종까지 한도 — 폴백도 막힌 것이라 남은 칸을 모두 넘긴다(시도하지 않음)
+  resetJournal();
+  const rl = fakeReportLog();
+  const { sched, spawns } = harness({ rl, results: [{ ...WORKED, rateLimited: true }] });
+  let captured = null;
+  sched.scheduleAnalysisRetry = (schedule, origin, queue) => { captured = { queue }; };
+  await sched.runAnalysisRetry('saturday-00:00', { slot: '2026-12-19', trigger: 'scheduled' },
+    [{ type: 'probe', run: null }, { type: 'second', run: null }, { type: 'kg-regression', run: null }]);
+  eq('모두 막힘 — 첫 칸 뒤로 안 돈다', spawns.length, 1);
+  eq('모두 막힘 — 남은 둘을 넘긴다', captured && captured.queue.map((q) => q.type), ['second', 'kg-regression']);
+}
+{
+  // 기다리는 동안 정리 작업이 닫은 회차는 새로 연다(닫힌 회차에 쓰면 저장이 거절된다)
+  resetJournal();
+  const rl = fakeReportLog();
+  const fn = rl.fn;
+  rl.fn = async (script, args) => (args[0] === 'runs'
+    ? [{ run_id: 'old-probe', status: 'abandoned' }, { run_id: 'live-second', status: 'open' }] : fn(script, args));
+  const { sched } = harness({ rl, results: [WORKED, WORKED] });
+  await sched.runAnalysisRetry('saturday-00:00', { slot: '2026-12-19', trigger: 'scheduled' }, [
+    { type: 'probe', run: { runId: 'old-probe', out: path.join(STATE, 'tmp', 'old-probe.md'), type: 'probe', slot: '2026-12-19' } },
+    { type: 'second', run: { runId: 'live-second', out: path.join(STATE, 'tmp', 'live-second.md'), type: 'second', slot: '2026-12-19' } },
+  ]);
+  eq('닫힌 회차만 retry 로 새로 연다', opensOf(rl), [['probe', '2026-12-19', 'retry']]);
+}
+
+{
+  // 정기 그룹 — GPT 가 막혀도 크레딧 칸이 받으면 그룹을 안 끊는다(재시도 문 `retryHeld` 와 같은 기준, 12/21)
+  resetJournal();
+  const h = harness({ results: [{ ...WORKED, sessionId: 'sW', writeToolCalls: 7, rateLimited: true }, WORKED, WORKED] });
+  h.sched.creditOpen = () => true;
+  h.sched.scheduleAnalysisRetry = () => {};
+  await h.sched.runAnalysisGroup('saturday-00:00', ['probe', 'second', 'third'], { slot: '2026-10-03', trigger: 'scheduled' });
+  eq('크레딧이 받으면 뒤쪽 종류는 지금 돈다', h.spawns.length, 3);
+}
+{
+  // 러너 종이 든 계획을 Claude 막힘에 돌리면 — 러너 종만 남겨 기다리고 나머지는 새 계획으로 지금(12/21, 12/19 8종이 58시간 묶임)
+  process.env.ANALYSIS_RETRY_FILE = path.join(TMP, 'analysis-retry.json');
+  const { sched } = harness({ results: [] });
+  sched.retryHeld = async () => false;
+  sched.claudeUnavailable = () => true;
+  sched.armRetryPlan = () => {};
+  const planned = [];
+  sched.scheduleAnalysisRetry = (schedule, origin, queue) => planned.push(queue.map((e) => e.type));
+  sched.saveRetryPlans([{ id: 'p1', schedule: 'saturday-00:00', origin: { slot: '2026-12-19', trigger: 'scheduled' },
+    queue: [{ type: 'probe', run: null }, { type: 'kg-regression', run: null }, { type: 'second', run: null }], due: Date.now() - 1 }]);
+  eq('나눔 — 안 돌리고 기다림', await sched.runRetryPlanIfClear('p1', '시험'), false);
+  eq('나눔 — 나머지는 새 계획으로', planned, [['probe', 'second']]);
+  eq('나눔 — 기다리는 계획에는 러너 종만', sched.loadRetryPlans().map((p) => [p.id, p.queue.map((e) => e.type)]), [['p1', ['kg-regression']]]);
+  sched.saveRetryPlans([]);
+  delete process.env.ANALYSIS_RETRY_FILE;
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 
 if (fails.length) {

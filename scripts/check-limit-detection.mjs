@@ -200,11 +200,14 @@ if (!group.includes('중단으로 미실행'))
 if (!group.includes('this.scheduleAnalysisRetry('))
   fails.push('runAnalysisGroup() 이 재시도를 예약하지 않는다 — 중단만 하고 재개를 안 한다');
 const retry = body(sched, 'runAnalysisRetry');
-// 큐가 1건에서 그룹 크기로 늘었으므로, 재시도 때 또 막히면 거기서 멈춰야 한다.
-// 안 멈추면 한도가 안 풀린 창에서 그룹 전체를 그대로 낭비한다.
-if (!/if \(r\.rateLimited\) \{ stoppedAt = i; break; \}/.test(retry))
+// 큐가 1건에서 그룹 크기로 늘었으므로, 재시도 때 또 막히면 막힌 엔진을 쓰는 칸은 돌리지 않아야 한다.
+// 안 그러면 한도가 안 풀린 창에서 그룹 전체를 그대로 낭비한다. 돌리지 않은 칸은 버리지 않고 다음 계획으로
+// 넘긴다(12/21 — 예전 break 는 남은 칸을 열린 채 두어 정리 작업이 abandoned 로 닫았다). 동작 시험은 check:reportrun.
+if (!/if \(r\.rateLimited\) limited = /.test(retry) || !retry.includes("retryStepAfterLimit(type, limited) === 'carry'"))
   fails.push('재시도가 또 막혀도 안 멈춘다 — 한도 미해제 창에서 큐 전체를 낭비한다');
-if (!retry.includes('한도가 안 풀려 미시도'))
+if (!retry.includes('this.scheduleAnalysisRetry(schedule, origin, carry'))
+  fails.push('한도로 못 돌린 칸을 다음 재시도 계획으로 안 넘긴다 — 정리 작업이 버린다');
+if (!retry.includes('한도로 다음 재시도에 넘김'))
   fails.push('멈춘 뒤 손도 안 댄 타입을 사람에게 안 알린다');
 
 // ④ 산출물 백스톱 — 판정이 틀려도 일을 마친 세션은 완료로 둔다. 5단계부터 「썼나」 는
