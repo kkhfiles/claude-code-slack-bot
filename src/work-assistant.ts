@@ -1066,13 +1066,9 @@ export function boardOutputToTell(output: string): string {
  * 「소식만묶기」(TSK-186.1). 창은 업무일 08:00~08:55 이고 판정은 파이썬 한 곳(`fate`, `window`)이 한다.
  * - `morningHold` — 단추 없는 처리 제안 소식 한 줄을 08:55 한 통에 싣게 넘긴다. 실었으면 true
  * - `morningOpen` — 지금 묶는 창인가(메일 후보 폴러가 쉴지)
+ * 켜는 문은 세나 스위치 `morning_news`(꺼져 있으면 파이썬이 둘 다 false).
  * 못 부르거나 JSON 이 깨지면 둘 다 false — 부르는 쪽은 평소대로 보낸다(알림을 잃지 않게).
  */
-/** 봇 쪽 두 몫(처리 제안 소식 싣기, 메일 후보 쉬기)만 끄는 문 — `.env` 의 `MORNING_NEWS_FOLD=off`. 아침 묶기 전체는 파이썬 스위치. */
-export function morningNewsFoldOn(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.MORNING_NEWS_FOLD !== 'off';
-}
-
 export async function morningHold(text: string, source: string): Promise<boolean> {
   return morningFlag(['hold', '--text', text, '--source', source], 'held');
 }

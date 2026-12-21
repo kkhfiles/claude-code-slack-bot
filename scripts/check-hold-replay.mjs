@@ -631,20 +631,15 @@ try {
       open = false;
       await sched.runMailPoll();
       eq('메일 — 창이 닫혔다고 하면 평소대로', [reads.length, asked.length], [1, 1]);
-      process.env.MORNING_NEWS_FOLD = 'off';
       open = true;
-      await sched.runMailPoll();
-      eq('메일 — MORNING_NEWS_FOLD=off 면 창이어도 평소대로', [reads.length, asked.length], [2, 2]);
-      delete process.env.MORNING_NEWS_FOLD;
       fixed = new RealDate(2026, 11, 21, 9, 5, 0).getTime();
       await sched.runMailPoll();
-      eq('메일 — 9시대는 창을 묻지도 않고 평소대로', [reads.length, asked.length], [3, 3]);
+      eq('메일 — 9시대는 창을 묻지도 않고 평소대로', [reads.length, asked.length], [2, 2]);
     } finally {
       globalThis.Date = RealDate;
       wa.morningOpen = saved.open;
       wa.mailCandidates = saved.cand;
       wa.mailMark = saved.mark;
-      delete process.env.MORNING_NEWS_FOLD;
     }
   }
 
