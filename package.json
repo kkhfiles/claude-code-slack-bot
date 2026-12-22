@@ -127,7 +127,8 @@
     "check:interim": "node scripts/check-interim-text.mjs",
     "check:superseded": "node scripts/check-superseded-abort.mjs",
     "check:itemnotify": "node scripts/check-item-notify.mjs",
-    "check:busyhold": "node scripts/check-busy-hold.mjs"
+    "check:busyhold": "node scripts/check-busy-hold.mjs",
+    "check:waitguard": "node scripts/check-wait-guard.mjs"
   },
   "keywords": [],
   "author": "",

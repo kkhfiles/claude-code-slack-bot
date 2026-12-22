@@ -63,7 +63,8 @@ import { readUnseen } from './dm-context';
 import type { SlackMsg } from './dm-context';
 import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
-import { LABEL_HOOKS, claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
+import { claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
+import { DM_HOOKS } from './wait-guard';
 import { ReplyBuffer } from './interim-text';
 import { TurnErrorTally, supersededNote } from './superseded-turn';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
@@ -2294,7 +2295,7 @@ export class SlackHandler {
         ...runOpts, env: sessionEnv, skills: 'all', effort: INTERACTIVE_EFFORT,
         appendSystemPrompt: stableNote,
         settings: { autoCompactWindow: INTERACTIVE_COMPACT_WINDOW },
-        ...(isDM ? { hooks: LABEL_HOOKS } : {}),
+        ...(isDM ? { hooks: DM_HOOKS } : {}),
       };
       // 차례가 끝나면 이 옵션 그대로 하나 띄워 둔다 — 아래 `finally` 에서 쓴다.
       sdkOptsForWarm = sdkOpts;
