@@ -586,6 +586,17 @@ try {
         engineState.recordBlocked('codex', { kind: 'usage', until: nowSec() + 3600 });
         await sched.runMailPoll();
         eq('메일 — 사다리가 다 막혔으면 안 읽음', [asked.length - a0, marks.length - m0], [1, 1]);
+        // 구독 멈춤(사람이 적거나 스스로 적은 것)도 Claude 막힘이다 — 엔진 상태에는 안 적히므로 그것만 보면 다 막혔는데도 10분마다
+        // 후보를 읽어 넘기고, 막혀 끝난 차례를 버리기를 되풀이한다(2027-01-01 구독 공백 점검에서 찾음)
+        clearEngine();
+        engineState.recordBlocked('claude-api', { kind: 'usage', until: nowSec() + 3600 });
+        engineState.recordBlocked('codex', { kind: 'usage', until: nowSec() + 3600 });
+        const stopFile = path.join(process.env.WORK_ASSISTANT_STATE, 'stanley', 'sub-stops.json');
+        fs.mkdirSync(path.dirname(stopFile), { recursive: true });
+        fs.writeFileSync(stopFile, JSON.stringify({ claude: { at: nowSec(), until: nowSec() + 3600, why: '시험' } }));
+        await sched.runMailPoll();
+        eq('메일 — 구독 멈춤에 나머지 칸도 다 막혔으면 안 읽음', [asked.length - a0, marks.length - m0], [1, 1]);
+        fs.rmSync(stopFile, { force: true });
         clearEngine();
         block();
         // agy 칸이 답하고 「Claude·GPT 몫」을 남김 — 표시를 옮기고 그 캡처는 둔다(10분마다 같은 답이 거듭 나가지 않게).

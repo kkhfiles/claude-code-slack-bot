@@ -16,7 +16,7 @@
  */
 import { Logger } from './logger';
 import { engineState, type Block, type Engine, type EngineState } from './engine-state';
-import { classifyClaudeErrorText, classifyClaudeEvent, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
+import { classifyClaudeErrorText, classifyClaudeEvent, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
 import { localSubscriptionBlock, recordAutoSubscriptionStop } from './dm-fallback';
 
 const logger = new Logger('EngineTap');
@@ -49,6 +49,12 @@ export class ClaudeTap {
           this.blockedHere = true;
           this.store.recordBlocked(this.engine, { ...v.block, why: `rate_limit_event ${JSON.stringify(ev.rate_limit_info ?? {})}` });
         }
+        return;
+      }
+      // 구독 접근 막힘을 SDK 오류 칸이 말함 — 문구를 몰라도 멈춤 파일에(`isSubscriptionOffCode`)
+      if (ev?.type === 'assistant' && this.engine === 'claude' && !this.blockedHere && isSubscriptionOffCode(ev.error)) {
+        this.blockedHere = true;
+        recordAutoSubscriptionStop(`SDK 오류 ${ev.error}`);
         return;
       }
       if (ev?.type !== 'result') return;

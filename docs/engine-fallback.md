@@ -176,6 +176,8 @@ Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop �
 
 **12/01 결제 실패 때 Claude 가 낸 「Your organization has disabled Claude subscription access …」를 보통 오류로 봐서 메일 후보 DM 다섯 통이 그 글을 그대로 냈다.** 사람이 「구독 끊겼어」라고 해야(`stanley_send.py --sub-stop`) 넘어갔다.
 
+- **문구 둘과 오류 칸** — Claude Code 2.1.352 부터 문구가 「Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due …」로 바뀌었다(2026-12-22 실행 파일에서 확인, 그전에는 새 문구를 몰라 오류 글이 그대로 나가고 넘기지 않았음). 옛 문구와 새 문구를 다 알아보고, 문구가 또 바뀌어도 SDK 오류 칸 `oauth_org_not_allowed` 로 알아본다(`isSubscriptionOffCode`). 실제 구독 종료 때 그 칸이 붙는지는 아직 못 봄
+- **메일 폴러** — 구독 멈춤도 Claude 막힘으로 본다. 나머지 칸도 다 막혔으면 메일을 읽지 않고 표시를 그대로 둔다
 - **알아보는 곳** — 오류 결과의 글(`result` 와 `errors[]`, `resultErrorText`), API 오류 표시가 붙은 어시스턴트 글, 던진 오류(`thrownClaudeBlock`). 보통 답은 안 훑음 — 이 사고를 설명하는 답에 같은 문구가 들어갈 수 있다
 - **적는 곳** — 구독 멈춤 파일(`~/.claude/state/stanley/sub-stops.json`)의 `claude` 칸에 `auto: true`, 한 시간(`recordAutoSubscriptionStop`). **공유 엔진 상태에는 안 적는다** — 크레딧으로 된 차례가 「됐다」로 지우고 크레딧 길까지 멈춘다(11/30). 못 적으면 이 차례만 쓰는 막힘(`localSubscriptionBlock`)
 - **그 차례** — 한도처럼 다음 칸으로 넘기고, 쥐고 있던 같은 오류 글은 버린다(`ReplyBuffer.discard`)

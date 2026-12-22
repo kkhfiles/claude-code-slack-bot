@@ -55,6 +55,11 @@ onAutoSubscriptionStop((b) => { notes.push(b); if (deliver) markAutoSubscription
 
 // 글 판정 — 좁게
 ok('구독 접근 막힘 글을 앎', isSubscriptionOffText(OFF));
+// Claude Code 2.1.352 부터의 문구 — 개인 플랜과 Team(2026-12-22 실행 파일에서 뽑음)
+const ENDED = "Claude Code returned an error result: Claude Code can't use your Claude subscription, usually because your plan has ended or "
+  + 'a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly) (exit code: 1)';
+ok('구독 종료 글을 앎 — 새 문구', isSubscriptionOffText(ENDED));
+ok('구독 종료 글을 앎 — 굽은 따옴표', isSubscriptionOffText(ENDED.replace("'", '\u2019')));
 for (const t of ['Invalid API key · Please run /login', "You've hit your weekly limit · resets 10am", 'Credit balance is too low',
   'Overloaded', '']) {
   ok(`다른 글은 아님 — ${t || '(빈 글)'}`, !isSubscriptionOffText(t));
@@ -143,6 +148,14 @@ fs.rmSync(real, { force: true });
 new ClaudeTap(store, 'claude').see({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [OFF] });
 ok('탭 — errors[] 에 담긴 글도', !store.isBlocked('claude') && fs.existsSync(real));
 fs.rmSync(real, { force: true });
+new ClaudeTap(store, 'claude').see({ type: 'result', is_error: true, result: ENDED });
+ok('탭 — 새 구독 종료 문구도 멈춤 파일에', !store.isBlocked('claude') && fs.existsSync(real));
+fs.rmSync(real, { force: true });
+new ClaudeTap(store, 'claude').see({ type: 'assistant', error: 'oauth_org_not_allowed', message: { content: [{ type: 'text', text: '모르는 문구' }] } });
+ok('탭 — 문구를 몰라도 SDK 오류 칸으로 멈춤 파일에', !store.isBlocked('claude') && fs.existsSync(real));
+fs.rmSync(real, { force: true });
+new ClaudeTap(store, 'claude-api').see({ type: 'assistant', error: 'oauth_org_not_allowed', message: { content: [] } });
+ok('탭 — 크레딧 칸의 오류 칸은 구독 멈춤이 아님', !fs.existsSync(real));
 new ClaudeTap(store, 'claude').see({ type: 'result', is_error: true, result: "You've hit your weekly limit · resets 10am" });
 ok('탭 — 한도 글은 예전처럼 엔진 상태에', store.isBlocked('claude'));
 

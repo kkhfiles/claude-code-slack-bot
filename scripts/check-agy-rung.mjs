@@ -1016,6 +1016,47 @@ try {
     eq('회의 알림 판단 — 꺼지면 agy 칸 안 탐', agyCalls().length - a0, 0);
   }
 
+  // ================================================================ ⑯ 구독 공백 — 「구독 멈춤」과 「한도 막힘」이 네 길에서 같은 곳으로 간다(2026-12-22)
+  //   2027-01-01 ~ 01-04 에 Claude 구독이 끊긴다. 멈춤은 엔진 상태가 아니라 멈춤 파일에 적혀, 그것을 안 보는 길이 있으면 그 길만
+  //   Claude 를 띄워 오류로 끝난다. GPT 가 될 때 · GPT 도 막힐 때 · 다 막힐 때를 길마다 센다.
+  {
+    const stopFile = path.join(process.env.WORK_ASSISTANT_STATE, 'stanley', 'sub-stops.json');
+    const mailPlan = plan({ reply: '후보 1건 확인했습니다.', actions: [] });
+    const gap = (kind, all) => () => {
+      fs.rmSync(ENV.ENGINE_STATE_FILE, { force: true });
+      fs.rmSync(stopFile, { force: true });
+      if (kind === '한도') blockClaude();
+      else {
+        fs.mkdirSync(path.dirname(stopFile), { recursive: true });
+        fs.writeFileSync(stopFile, JSON.stringify({ claude: { at: nowSec(), until: nowSec() + 3600, why: '시험' } }));
+      }
+      if (all !== 'GPT 됨') blockCodex();
+      if (all === '다 막힘') for (const e of ['agy-gemini', 'agy-claude']) engineState.recordBlocked(e, { kind: 'usage', until: nowSec() + 7200 });
+    };
+    const WANT = { 'GPT 됨': 'codex', 'GPT 막힘': 'agy-gemini', '다 막힘': 'hold' };
+    for (const kind of ['구독 멈춤', '한도']) for (const [state, want] of Object.entries(WANT)) {
+      for (const [route, o] of [['DM', {}], ['판', { event: { pushed: true } }], ['메일 후보', { text: MAIL_TEXT, event: { pushed: true, mail: true } }]]) {
+        const s = await scenario({ ...o, replies: { 'flash-high': mailPlan }, before: gap(kind, state) });
+        eq(`${kind} · ${state} · ${route}`, [claudeCalls.length, s.sink.outcome === 'ok' ? s.sink.engine : 'hold'], [0, want]);
+      }
+      let first = 0;
+      const sched = new AssistantScheduler(async () => {}, async () => { first += 1; throw new Error('1차는 안 불려야 함'); }, config.assistant.configDir);
+      sched.logger = silent;
+      sched.creditOpen = () => false;
+      setModes({});
+      setReplies({ 'flash-high': '☀️ 1월 4일 브리핑' });
+      gap(kind, state)();
+      const a0 = agyCalls().length;
+      const c0 = fakeCodex.calls().length;
+      const r = await sched.spawnOrFallback('아침 브리핑', '브리핑', { workingDirectory: os.tmpdir(), model: 'sonnet', effort: 'low',
+        allowedTools: ['Read', 'Glob', 'Grep'], agyRung: 'briefing' });
+      eq(`${kind} · ${state} · 아침 브리핑`, [first, fakeCodex.calls().length - c0, agyCalls().length - a0, r.isError, !!r.rateLimited],
+        want === 'codex' ? [0, 1, 0, false, false] : want === 'hold' ? [0, 0, 0, true, true] : [0, 0, 1, false, false]);
+    }
+    fs.rmSync(stopFile, { force: true });
+    reset();
+  }
+
   // ================================================================ ⑰ 서비스 폴백 대응표 · 깊이 한 단계 위(luna)
   {
     const ml = require(path.join(ROOT, 'dist', 'model-ladder.js'));

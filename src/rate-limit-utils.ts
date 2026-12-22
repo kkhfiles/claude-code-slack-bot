@@ -14,10 +14,21 @@ export function isRateLimitText(text: string): boolean {
 // **구독 접근 막힘**(결제 실패 · 해지 · 2026-11-30 과 12/01 실측 글) — 한도가 아니라 엔진 상태에는 안 적고 구독 멈춤
 // 파일에 적는다(`dm-fallback.ts` `recordAutoSubscriptionStop`). 시료는 llm-playbook `tests/limit_samples.json` 의 credit_cases.
 // 좁게 둔다 — 「API key」 · 「subscription」 낱말만으로는 크레딧 키 오류와 섞인다.
-const SUBSCRIPTION_OFF_PATTERN = /disabled Claude subscription access/i;
+// Claude Code 2.1.352 가 문구를 바꿨다 — 「Claude Code can't use your Claude subscription, usually because your plan has ended or a
+// payment is past due · …」(개인)과 「… because your organization's payment is past due, its plan has ended, …」(Team). 2026-12-22 실행
+// 파일에서 뽑음. 옛 문구는 지난 판을 쓰는 길 때문에 남긴다.
+const SUBSCRIPTION_OFF_PATTERN = /disabled Claude subscription access|can.t use your Claude subscription/i;
 
 export function isSubscriptionOffText(text: string): boolean {
   return SUBSCRIPTION_OFF_PATTERN.test(text);
+}
+
+/**
+ * 어시스턴트 메시지의 SDK 오류 칸(`error`)이 구독 접근 막힘인가 — 문구가 판마다 바뀌어(2.1.352) 글만으로는 놓친다.
+ * `billing_error` · `authentication_failed` 는 안 넣는다 — 크레딧 키 오류와 잠깐의 로그인 오류가 섞인다.
+ */
+export function isSubscriptionOffCode(error: unknown): boolean {
+  return error === 'oauth_org_not_allowed';
 }
 
 /** 오류 결과의 글 — `result` 와 `errors[]`(SDK 의 오류 결과형은 글을 여기 담기도 한다 · 2026-12-04 독립 검토)를 함께. */

@@ -20,7 +20,7 @@ import { CalendarPoller } from './calendar-poller';
 import { config } from './config';
 import { Locale, t, formatTime, formatDateTime, getHelpText as getHelpTextI18n } from './messages';
 import { getVersionInfo, checkForUpdates } from './version';
-import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
+import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
 import { stillBlocked } from './rate-limit-until';
 import { engineState, type Block, type Engine } from './engine-state';
 import { currentClaudeBlock, thrownClaudeBlock } from './engine-tap';
@@ -2419,9 +2419,9 @@ export class SlackHandler {
           // 표시(`error` 칸)가 붙은 메시지에서만 본다 — 보통 답이 이 사고를 설명하며 같은 문구를 쓸 수 있다.
           if (apiError) {
             const errText = this.extractTextFromContent(assistantEvent.message?.content || []);
-            if (errText && isSubscriptionOffText(errText)) {
+            if (isSubscriptionOffCode(apiError) || (errText && isSubscriptionOffText(errText))) {
               limitSeen = true;
-              autoSubStop = autoSubStop ?? recordAutoSubscriptionStop(errText) ?? localSubscriptionBlock();
+              autoSubStop = autoSubStop ?? recordAutoSubscriptionStop(errText || `SDK 오류 ${apiError}`) ?? localSubscriptionBlock();
             }
           }
 

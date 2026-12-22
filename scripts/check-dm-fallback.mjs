@@ -126,6 +126,15 @@ const ev = {
 };
 const CMD1 = 'python -X utf8 bin/tasks.py log --id TSK-1 --text 시작';
 const CMD2 = 'python -X utf8 bin/tasks.py update --id TSK-1 --set 상태=진행';
+const ENDED_TEXT = "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · "
+  + 'Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)';
+const ENDED_ORG_TEXT = "Claude Code can't use your Claude subscription, usually because your organization's payment is past due, its plan has "
+  + "ended, or you don't have a seat that includes Claude Code · Ask an owner of your organization to check the plan";
+/** 연습의 구독 막힘 흐름에서 글만(원하면 오류 칸도) 바꾼 것. */
+const subOff = (text, error) => {
+  const [init, , res] = drill.claudeDrillEvents('subscription', SID);
+  return [init, { ...ev.text(text), ...(error ? { error } : {}) }, { ...res, result: text }];
+};
 const SCRIPTS = {
   ok: () => [ev.init, ev.text('Claude 답'), ev.ok()],
   limited: () => [ev.init, ev.text('확인해 보겠습니다'), ...drill.limitTail(SID)],
@@ -137,6 +146,11 @@ const SCRIPTS = {
     const [init, msg, res] = drill.claudeDrillEvents('subscription', SID);
     return [init, { ...msg, error: 'billing_error' }, res];
   },
+  // 구독 종료 문구가 Claude Code 2.1.352 에서 바뀌었다(2026-12-22 실행 파일에서 뽑음) — 옛 문구만 알면 1/1 구독 종료 때 오류 글이 그대로 나간다
+  'subscription-ended': () => subOff(ENDED_TEXT),
+  'subscription-ended-org': () => subOff(ENDED_ORG_TEXT),
+  // 문구가 또 바뀌어도 SDK 오류 칸(`oauth_org_not_allowed`)으로 알아본다
+  'subscription-code-only': () => subOff('처음 보는 구독 문구', 'oauth_org_not_allowed'),
   error: () => [ev.init, { type: 'result', subtype: 'error_during_execution', is_error: true, result: '도구가 넘어졌습니다',
     session_id: SID, total_cost_usd: 0, duration_ms: 1, permission_denials: [] }],
   // 연습 `usage-after-tool` 이 끼우는 자리 — 도구 결과 뒤에 오는 것은 안 나가야 한다.
@@ -365,11 +379,11 @@ try {
   }
 
   // ================================================================ ②-2 구독 접근 막힘 글 — 스스로 구독 멈춤을 적고 넘김(2026-12-04)
-  for (const kind of ['subscription', 'subscription-flagged']) {
+  for (const kind of ['subscription', 'subscription-flagged', 'subscription-ended', 'subscription-ended-org', 'subscription-code-only']) {
     try { fs.rmSync(subStops); } catch { /* 없음 */ }
     const s = await scenario({ claude: kind });
     eq(`${kind} — GPT 가 이어 받는다`, s.codex.length, 1);
-    ok(`${kind} — 막힘 글은 안 올린다`, !allText(s.posts).includes('disabled Claude subscription'));
+    ok(`${kind} — 막힘 글은 안 올린다`, !/Claude subscription|처음 보는 구독 문구/.test(allText(s.posts)));
     eq(`${kind} — 공유 엔진 상태에는 안 적음`, engineState.blocked('claude'), null);
     let stop = null;
     try { stop = JSON.parse(fs.readFileSync(subStops, 'utf8')).claude; } catch { /* 없음 */ }

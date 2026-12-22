@@ -2652,9 +2652,12 @@ export class AssistantScheduler {
     // 쉬는 날까지 합쳐 이레 넘게 막히면 그 앞 메일은 후보로 안 나온다(메일함에는 남는다). 로그는 막힘마다 한 줄.
     // DM 폴백이 켜져 있으면 사다리로 본다(2026-10-15 검토) — Claude 하나가 막혀도 GPT · agy 가 넘긴 차례를 받는다.
     if (dmFallbackOn()) await codexQuota.refresh();
+    // 구독 멈춤은 엔진 상태에 안 적히므로 따로 본다 — 드레인(`drainBlocked`)과 같은 기준. 안 보면 구독이 끊기고 나머지 칸도 막힌
+    // 동안 10분마다 후보를 넘겼다가 막혀 버리기를 되풀이한다(2026-12-22)
+    const claudeBlocked = engineState.isBlocked('claude') || !!claudeSubscriptionStop();
     const blocked = dmFallbackOn()
-      ? dmLadder().every((e) => engineState.isBlocked(e))
-      : engineState.isBlocked('claude');
+      ? dmLadder().every((e) => (e === 'claude' ? claudeBlocked : engineState.isBlocked(e)))
+      : claudeBlocked;
     if (blocked) {
       const since = engineState.blocked('claude')?.since ?? 0;
       if (this.mailBlockedLogged !== since) {
