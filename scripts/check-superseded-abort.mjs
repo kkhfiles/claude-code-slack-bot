@@ -59,14 +59,14 @@ function replay(results, superseded) {
     { id: 'b', name: 'Bash', input: 'python -X utf8 bin/tasks.py add --title "2027-SW-02 정부과제 제안 대응 계획"', done: true, write: true },
     { id: 'c', name: 'Bash', input: 'python -X utf8 bin/tasks.py log --id TSK-191 --text "[일정 조사] …"', done: false, write: true },
   ];
-  const note = supersededNote({ text: '구체적인 일정 찾아보고 대응 계획 마련해야하니까 업무로 등록해둘 것.', steps });
+  const note = supersededNote([{ captureId: 'c', text: '구체적인 일정 찾아보고 대응 계획 마련해야하니까 업무로 등록해둘 것.', steps }]);
   ok('넘김 메모에 앞 말씀 원문', note.includes('「구체적인 일정 찾아보고 대응 계획 마련해야하니까 업무로 등록해둘 것.」'));
   ok('넘김 메모에 끝난 쓰기는 「완료」', note.includes('- 완료 · Bash · python -X utf8 bin/tasks.py add'));
   ok('넘김 메모에 결과 못 받은 쓰기는 「결과 모름」', note.includes('- 결과 모름 · Bash · python -X utf8 bin/tasks.py log'));
   ok('넘김 메모에 읽기는 안 실음', !note.includes('tasks.py find'));
   ok('넘김 메모가 두 말씀에 함께 답하라고 함', note.includes('어디까지 했는지 한 줄로 함께 알린다'));
-  ok('빈 앞 말씀은 메모 없음', supersededNote({ text: '  ', steps }) === '');
-  ok('쓰기 없이 끊긴 차례도 앞 말씀은 넘김', supersededNote({ text: '보통 몇 명이 필요할까?', steps: [steps[0]] }).includes('앞 차례가 한 쓰기 — 없음'));
+  ok('이어받은 말씀이 없으면 메모 없음', supersededNote([]) === '');
+  ok('쓰기 없이 끊긴 차례도 앞 말씀은 넘김', supersededNote([{ captureId: 'c', text: '보통 몇 명이 필요할까?', steps: [steps[0]] }]).includes('그 차례가 한 쓰기 — 없음'));
 }
 {
   const r = replay([SUCCESS, ABORTED], false);
@@ -92,7 +92,8 @@ ok('배선: 새 DM 이 앞 차례를 끊을 때 표시', /supersededTurns \?\?= 
 ok('배선: 끊은 사유를 로그에 남김', /새 DM 으로 앞 차례를 끊음/.test(src));
 ok('배선: 결과 처리가 판정을 거침', /errorTally\.see\(resultEvent, this\.supersededTurns\?\.has\(cliProcess\)/.test(src));
 ok('배선: 오류 블록이 판정 결과로만 열림', /if \(verdict === 'error'\) \{\s*cliError = true;/.test(src));
-ok('배선: 끊을 때 앞 말씀을 넘김 메모로', src.includes('cutNote = supersededNote({ text: cut.text, steps: cut.stepLog.steps })'));
+ok('배선: 끊을 때 앞 말씀을 넘김 메모로', src.includes('const cutNote = supersededNote(carried);'));
+ok('배선: 넘김 메모가 대체 엔진 셋(Claude API, GPT, agy)의 말에도 실림', (src.match(/a\.cutNote/g) ?? []).length === 4);
 ok('배선: 넘김 메모가 세션 프롬프트에 실림', src.includes('const sessionPrompt = [event.replayNote, ledgerNote(served), controlHead, unseen, ledgerDelta, cutNote,'));
 // 차례 안의 반응은 자기 메시지(`myMsg`)에만 — 대화 자리로 달면 새 DM 이 끊은 뒤 새 메시지에 붙는다(12/15 already_reacted)
 const turnBody = src.slice(src.indexOf('const myMsg: MsgRef'), src.indexOf('private getToolReactionEmoji'));

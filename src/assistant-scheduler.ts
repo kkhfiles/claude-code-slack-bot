@@ -2953,11 +2953,12 @@ export class AssistantScheduler {
     const marked = /^[0-9a-f]{32}$/.test(item.reply.tid) ? `[서랍 차례 ${item.reply.tid}]\n${item.text}` : item.text;
     // 캡처를 여기서 남긴다(2026-11-04) — 차례가 끝난 뒤 열려 있으면 닫으려면 id 를 알아야 한다(`closeDrawerCapture`)
     const capture = captureToInbox(marked, 'slack');
-    let last = '', ok = true;
+    let last = '', ok = true, cut = false;
     try {
       const out = await this.askFromBoard(marked, `🗂 서랍에서 · ${preview}`, '', { drawer: true, captureId: capture?.id });
       last = (out && out.lastText) || '';
       ok = !out || out.outcome === 'ok';
+      cut = out?.outcome === 'cut';
     } catch (err) {
       await finishDrawerTurn(item.reply.tid, { error: '세나 세션 넘기기 실패 — 잠시 뒤 다시 보냄' });
       throw err;
@@ -2965,6 +2966,8 @@ export class AssistantScheduler {
     // **빈 답은 오류로 쓴다**(2026-11-19) — 빈 답을 쓰면 서랍은 빈 말풍선을 그린다(오류 칸이 아니라). 세나 세션이 오류로
     // 끝나 글이 없을 때다. 세나가 `sena_drawer.py reply` 로 이미 썼으면 이 쓰기는 비켜 간다(차례가 이미 끝남). 문구는
     // 서랍이 오류 칸에 쓰는 기본 문구 그대로
+    // 슬랙에 새로 하신 말씀이 끊은 차례는 오류가 아니다 — 그 말씀의 답이 슬랙 DM 에서 함께 나간다(2026-12-23)
+    if (cut) last = '슬랙에 새 말씀을 주셔서, 이 답은 슬랙 DM에서 함께 드려요';
     const r = last.trim()
       ? await finishDrawerTurn(item.reply.tid, { answer: last })
       : await finishDrawerTurn(item.reply.tid, { error: '답을 받지 못했어요' });

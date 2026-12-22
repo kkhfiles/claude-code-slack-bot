@@ -134,7 +134,8 @@ reset();
 {
   const src = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
   ok('7 차례 끝에서 대화 열쇠와 결과로 부름',
-    /turnFailAlert\?\.record\(sessionKey, outcomeFrom\(turnBlock, cliError \|\| turnThrew\)/.test(src));
+    /turnFailAlert\?\.record\(sessionKey, outcome, where/.test(src)
+    && /const outcome = cutShort \? 'cut' : outcomeFrom\(turnBlock, cliError \|\| turnThrew\);/.test(src));
   ok('7 사람이 끊은 차례는 안 셈', /if \(!turnStopped\) \{[\s\S]{0,300}turnFailAlert\?\.record/.test(src));
   ok('7 오류 결과의 글을 받음', /cliError = true;\s*\n\s*if \(!turnErrorText\) turnErrorText =/.test(src));
   ok('7 던진 오류의 글을 받음', /turnErrorText = turnErrorText \|\| String\(error\?\.message/.test(src));

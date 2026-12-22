@@ -121,7 +121,7 @@ try {
   const call = h.match(/if \(closesTurnCapture\(\{[\s\S]{0,300}?\}\)\) \{\s*await closeDmCapture\(captureId\);/);
   eq('차례 끝에서 조건을 보고 닫는다', Boolean(call), true);
   if (call) {
-    for (const k of ['isDM', 'drawer: event.drawer', 'mail: event.mail', 'outcome: outcomeFrom(turnBlock, cliError || turnThrew)',
+    for (const k of ['isDM', 'drawer: event.drawer', 'mail: event.mail', 'outcome, stopped: turnStopped',
       'stopped: turnStopped', 'failMarked: !!markDone']) {
       eq(`닫는 조건에 ${k} 를 넘긴다`, call[0].includes(k), true);
     }

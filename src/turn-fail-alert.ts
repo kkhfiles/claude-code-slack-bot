@@ -4,7 +4,7 @@
  * 그날 08:47~11:09 같은 대화의 차례 여섯이 같은 오류(「No message found with message.uuid」)로 끝났는데, 그 오류는
  * 봇 로그와 다음 날 아침 브리핑 「시스템 이슈」(`error-collector.ts`)에만 있어 서랍을 보고서야 알았다.
  * - **대화마다 센다** — 다른 대화가 성공했다고 망가진 대화의 줄이 끊기면 안 된다(그날 사이사이 다른 차례가 성공했다)
- * - **성공하면 0, 한도와 과부하는 세지도 끊지도 않음** — 한도는 엔진 안내가 따로 말한다
+ * - **성공하면 0, 한도와 과부하, 새 말씀에 끊긴 것은 세지도 끊지도 않음** — 한도는 엔진 안내가 따로 말한다
  * - **같은 오류는 하루 한 번** — 오류 글의 번호(uuid, 숫자)를 지운 모양으로 가른다. 알린 날은 파일에 남겨 재시작에도 유지
  * - **기본은 꺼짐**(`TURN_FAIL_ALERT=on` 일 때만 보냄) — 꺼져 있으면 보낼 줄을 로그에만 남긴다
  */
@@ -15,7 +15,7 @@ import * as path from 'path';
 /** 몇 차례 연달아 실패하면 알리나. */
 export const FAIL_STREAK = 3;
 
-export type TurnEnd = 'ok' | 'error' | 'limited' | 'overload';
+export type TurnEnd = 'ok' | 'error' | 'limited' | 'overload' | 'cut';
 
 /** 알린 날을 적는 파일 — 시험은 `TURN_FAIL_ALERT_FILE` 로 돌린다. */
 export function alertFile(): string {
@@ -78,7 +78,7 @@ export class TurnFailAlert {
    */
   async record(key: string, end: TurnEnd, where: string, error = ''): Promise<string | null> {
     try {
-      if (end === 'limited' || end === 'overload') return null;
+      if (end === 'limited' || end === 'overload' || end === 'cut') return null;
       if (end === 'ok') { this.streaks.delete(key); return null; }
       const n = (this.streaks.get(key) ?? 0) + 1;
       this.streaks.set(key, n);

@@ -65,7 +65,7 @@ import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
 import { LABEL_HOOKS, claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { ReplyBuffer } from './interim-text';
-import { TurnErrorTally, supersededNote } from './superseded-turn';
+import { CutAnswers, TurnErrorTally, supersededNote, withoutDrawerTag, type CutTurn } from './superseded-turn';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
   leadText, markChoice, needsCanary, oldListMessage, receivedSec, replayNote, replayTarget,
   type HeldFile, type HeldItem } from './hold-replay';
@@ -188,6 +188,8 @@ interface InflightRecord { channel: string; threadTs?: string; text: string;
   heldSteps?: string[];
   /** 첨부(임시 파일) — 끊기면 보관 폴더로 옮긴다. */
   files?: HeldFile[];
+  /** 이 차례가 이어받은 앞 말씀 — 재시작에 끊기면 이것도 실패로 적어 드레인이 줍는다(`markInterrupted`). */
+  carried?: { captureId: string; steps: TurnStep[] }[];
   /** 지금 맡은 엔진 — GPT 가 이어 받는 중이면 `codex`(DM 폴백) · agy 칸이면 그 칸(6단계). */
   engine?: Engine;
   /**
@@ -220,7 +222,19 @@ interface TurnHandle { interrupt(): void; readonly pid?: number }
 /** 차례가 반응을 다는 사람 메시지 */
 interface MsgRef { channel: string; ts: string }
 /** 지금 도는 차례 — 새 DM 이 끊으면 사람이 친 말과 돈 도구를 다음 차례에 넘긴다(`supersededNote`) */
-interface LiveTurn { human: boolean; text: string; stepLog: StepLog; tally: TurnErrorTally }
+interface LiveTurn {
+  /** 다음 차례가 답에 섞어도 되는 말인가 — 실장님 말씀(슬랙, 서랍)이고 첨부가 없음 */
+  carryable: boolean;
+  text: string; captureId: string; stepLog: StepLog; tally: TurnErrorTally;
+  /** 이 차례가 이어받은 앞 말씀들 — 이 차례도 답 전에 끊기면 이것까지 함께 넘긴다(사고 ic-20261223-4) */
+  carried: readonly CutTurn[];
+  /** 이 차례의 프로세스 — 끊는 쪽이 지금 끊는 것이 이 차례인지 맞춰 본다(아직 안 떴으면 없음) */
+  handle?: TurnHandle;
+  /** 끊은 차례가 가져간 것 — 이어받은 말씀들, 이 차례의 말. 안 가져간 것은 이 차례가 끝날 때 다시 돌리게 적는다 */
+  passedCarried?: boolean; passedSelf?: boolean;
+  /** Claude 가 막혀 이 차례가 스스로 끝을 맺는 중(대체 엔진이 답하거나 모아 둠) — 넘기면 같은 말을 둘이 처리한다 */
+  ownEnd?: boolean;
+}
 
 /** 슬랙 reaction_added 이벤트에서 쓰는 칸만. */
 interface ReactionEvent { user?: string; reaction?: string; item?: { type?: string; channel?: string; ts?: string } }
@@ -229,6 +243,8 @@ interface ReactionEvent { user?: string; reaction?: string; item?: { type?: stri
 interface FallbackArgs {
   event: MessageEvent; channel: string; sessionKey: string; replyTs?: string; ts: string; thread_ts?: string;
   captureId: string; surfaceNote: string; slotMap: string; dueNote?: string; finalPrompt: string; files: ProcessedFile[];
+  /** 이 차례가 이어받은 앞 말씀 메모(`supersededNote`) — 없으면 빈 글 */
+  cutNote: string;
   /** 앞 칸들이 돌린 것(Claude 도구 · GPT 명령) — 넘겨줄 메모와 보류 칸이 된다. */
   claudeSteps: TurnStep[]; claudeModel: string; block: Block; sessionId?: string;
   locale: Locale; say: (msg: any) => Promise<{ ts?: string }>; status: (text: string) => void;
@@ -290,6 +306,21 @@ function patchInflight(key: string, patch: Partial<InflightRecord>): void {
   if (!m[key]) return;
   m[key] = { ...m[key], ...patch };
   writeInflight(m);
+}
+
+/** 이어받은 앞 말씀의 기록용 모양. */
+function carriedForRecord(carried: readonly CutTurn[]): { captureId: string; steps: TurnStep[] }[] {
+  return carried.map((c) => ({ captureId: c.captureId, steps: [...c.steps] }));
+}
+
+/**
+ * 끊긴 차례가 이어받고 있던 앞 말씀들 — 말씀마다 기록 하나로 편다(답을 못 받은 것은 그 차례의 말과 같다). 그 뒤 차례들이
+ * 한 쓰기도 싣는다 — 앞 말씀의 몫일 수 있다. 세션은 안 싣는다(`requeueCut`).
+ */
+function carriedRecords(r: InflightRecord): InflightRecord[] {
+  const carried = r.carried ?? [];
+  return carried.map((c, i) => ({ channel: r.channel, threadTs: r.threadTs, text: '', startedAt: r.startedAt,
+    captureId: c.captureId, steps: [...carried.slice(i).flatMap((x) => x.steps), ...(r.steps ?? [])] }));
 }
 
 const SLACK_SURFACE_NOTE = [
@@ -480,6 +511,8 @@ export class SlackHandler {
   private stoppedTurns?: WeakSet<TurnHandle>;
   /** 같은 대화의 새 DM 이 끊은 손잡이 — 이미 성공한 차례면 뒤따르는 중단 결과를 오류로 안 센다(`superseded-turn.ts`). */
   private supersededTurns?: WeakSet<TurnHandle>;
+  /** 끊긴 말씀을 실패로 적었나 — 도는 차례가 다 끝나면 30분 쓸어보기를 안 기다리고 드레인을 돌린다(`handleMessage`). */
+  private cutRequeued?: boolean;
   // 보류 v2 — 밀린 것을 다시 돌리는 동안 같은 방의 새 차례는 기다린다(`hold-replay.ts`). 대화 처리기는
   // 같은 대화의 새 차례가 오면 앞 차례를 끊는데, 다시 돌리는 차례가 끊기면 반쯤 쓴 채로 남는다.
   private holdGate = new ChannelGate();
@@ -1351,6 +1384,12 @@ export class SlackHandler {
       running.delete(completion);
       if (!running.size) runs.delete(key);
       complete();
+      // 답을 못 받은 끊긴 말씀을 지금 다시 돌린다 — 도는 차례가 있으면 그 차례가 끝날 때(드레인이 방을 잡으면 그 차례의
+      // 대체 엔진이 문에서 서로 기다린다)
+      if (this.cutRequeued && !runs.size && !this.draining) {
+        this.cutRequeued = false;
+        void this.drainStuck('끊긴 말씀');
+      }
     }
     // 약속잡기는 이 차례가 대화 목록에서 빠진 뒤에 건다 — 기다리지 않는다(원래 답은 이미 나갔다)
     if (follow?.deferAnswer) {
@@ -1939,19 +1978,33 @@ export class SlackHandler {
     }
     this.originalMessages.set(sessionKey, { channel, ts: originalMessageTs });
     // **답 전에 끊긴 사람 말은 이 차례가 이어 받는다**(2026-12-15 13:15) — 끊긴 차례는 이어 갈 지점을 안 옮겨 이 차례는
-    // 앞 말씀을 모른다. 앞 말씀과 이미 돈 쓰기를 프롬프트 앞에 붙인다(`supersededNote`). 앞 차례가 이미 답했거나 봇이
-    // 넣은 차례면 안 붙인다.
-    let cutNote = '';
+    // 앞 말씀을 모른다. 앞 말씀과 이미 돈 쓰기를 프롬프트 앞에 붙인다(`supersededNote`). 앞 차례가 이미 답했으면 안 붙인다.
+    // **앞 차례가 이어받은 말씀도 함께** — 바로 앞 말씀만 넘겨, 연달아 두 번 끊긴 첫 물음이 사라졌다(ic-20261223-4).
+    // 못 넘기는 것(메일이나 판의 말, 첨부가 든 말, 봇이 넣은 차례가 끊은 말)은 끊긴 차례가 스스로 실패로 적는다.
+    let carried: CutTurn[] = [];
     if (existingProcess) {
       this.logger.info('새 DM 으로 앞 차례를 끊음', { sessionKey });
       const cut = this.liveTurns?.get(sessionKey);
-      if (cut?.human && !cut.tally.succeeded && !(event as any).pushed) {
-        cutNote = supersededNote({ text: cut.text, steps: cut.stepLog.steps });
-        if (cutNote) this.logger.info('끊긴 앞 말씀을 이 차례에 넘김', { writes: cut.stepLog.steps.filter((s) => s.write).length });
+      if (cut && cut.handle === existingProcess && !cut.tally.succeeded && !cut.ownEnd && !(event as any).pushed) {
+        cut.passedCarried = true;
+        cut.passedSelf = cut.carryable;
+        carried = [...cut.carried,
+          ...(cut.carryable ? [{ text: cut.text, steps: cut.stepLog.steps, captureId: cut.captureId }] : [])];
+        if (carried.length) {
+          this.logger.info('끊긴 앞 말씀을 이 차례에 넘김', { turns: carried.length,
+            writes: cut.stepLog.steps.filter((s) => s.write).length });
+          // 이 차례가 뜨기 전에 봇이 다시 떠도 기동이 줍게 — 뜨면 도는 차례의 기록으로 옮겨 적는다
+          if (waitRec) patchInflight(waitRec, { carried: carriedForRecord(carried) });
+        }
       }
       (this.supersededTurns ??= new WeakSet()).add(existingProcess);
       existingProcess.interrupt();
     }
+    const cutNote = supersededNote(carried);
+    // 앞 말씀마다 답했다는 표시를 답에서 읽고 뗀다 — 표시가 없는 말씀은 이 차례가 끝날 때 다시 돌리게 적는다(`settleCut`)
+    // 이어받은 말씀이 없어도 뗀다 — 도구 허락을 받고 이어 가는 차례처럼, 같은 세션의 앞 메모를 보고 표시를 붙일 수 있다
+    const cutAnswers = new CutAnswers();
+    say = cutAnswers.guard(say);
 
     let session = this.cliHandler.getSession(user, channel, replyTs);
     const isNewSession = !session;
@@ -2064,7 +2117,10 @@ export class SlackHandler {
     const stepLog = new StepLog();
     // 이 차례의 메시지와 도는 차례 — 반응은 자기 메시지에만 단다(새 DM 이 끊으면 대화의 메시지 자리가 바뀐다)
     const myMsg: MsgRef = { channel, ts: originalMessageTs };
-    const liveTurn: LiveTurn = { human: !(event as any).pushed && !event.replay, text: text || '', stepLog, tally: errorTally };
+    const liveTurn: LiveTurn = {
+      carryable: (!(event as any).pushed || !!event.drawer) && !event.replay && !!text?.trim() && !processedFiles.length,
+      text: text || '', captureId, stepLog, tally: errorTally, carried,
+    };
     (this.liveTurns ??= new Map()).set(sessionKey, liveTurn);
     /** 새 DM 이 답 전에 끊었나 — 오류로 안 세고 다음 차례가 이어 받는다(`supersededNote`) */
     let supersededCut = false;
@@ -2323,9 +2379,11 @@ export class SlackHandler {
       await statusSent;
       this.activeProcesses.set(sessionKey, cliProcess);
       turnHandle = cliProcess;
+      liveTurn.handle = cliProcess;
       { const m = readInflight(); m[sessionKey] = { channel, threadTs: replyTs, text: (text || '').slice(0, 160), startedAt: new Date().toISOString(), captureId,
         ...(event.heldSteps?.length ? { heldSteps: event.heldSteps } : {}),
-        ...(processedFiles.length ? { files: processedFiles.map(heldFileOf) } : {}) };
+        ...(processedFiles.length ? { files: processedFiles.map(heldFileOf) } : {}),
+        ...(carried.length ? { carried: carriedForRecord(carried) } : {}) };
         // 기다리던 기록은 이 차례의 기록으로 넘어간다(같은 캡처 · 같은 파일 쓰기 한 번).
         if (waitRec) delete m[waitRec];
         writeInflight(m); }
@@ -2631,6 +2689,9 @@ export class SlackHandler {
       // 다음 칸으로 넘긴다. 쓰기가 돌았어도 넘긴다 — 「이미 한 것」을 같이 준다. 다 막혔으면(`hold`)
       // 아래 예전 한도 길이 실패 표시와 안내를 맡는다. Claude 의 보통 오류는 안 넘긴다(예전 오류 길).
       const claudeLimited = !!(rateLimitInfo || rateLimitMessageText || limitSeen);
+      if (claudeSkipped || claudeLimited) liveTurn.ownEnd = true;
+      // 중단이 결과도 예외도 없이 스트림만 닫은 경우 — `ok` 로 읽히면 끊긴 말이 「정상 끝」으로 닫힌다
+      else if (!cliError && !errorTally.succeeded && this.supersededTurns?.has(cliProcess)) supersededCut = true;
       if ((claudeSkipped || claudeLimited) && fbBase && !claudeStopped) {
         const claudeBlock = subscriptionStop ?? autoSubStop ?? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
         if (!claudeSkipped) {
@@ -2651,7 +2712,7 @@ export class SlackHandler {
             while (isFallbackRung(pick)) {
               const rung: Engine = pick;
               const common = {
-                event, channel, sessionKey, replyTs, ts, thread_ts, captureId, surfaceNote, slotMap, dueNote, finalPrompt,
+                event, channel, sessionKey, replyTs, ts, thread_ts, captureId, surfaceNote, slotMap, dueNote, finalPrompt, cutNote,
                 files: processedFiles, claudeSteps: prior, claudeModel: channelModel, block: claudeBlock,
                 sessionId: session?.sessionId, locale, say, nextAfter, claudeOpts: sdkOptsForWarm,
                 status: (s: string) => { if (statusMessageTs) this.queueStatus(sessionKey, channel, statusMessageTs, s); },
@@ -2681,6 +2742,7 @@ export class SlackHandler {
                 }
               } else {
                 cliError = true;
+                if (fb.result === 'stopped') turnStopped = true;   // 이어받은 앞 말씀도 다시 안 돌린다(`settleCut`)
                 if (fb.result === 'failed') {
                   turnBlock = claudeBlock;
                   markDone = fb.markDone ?? null;
@@ -2856,6 +2918,8 @@ export class SlackHandler {
         // 남아 아무도 다시 안 돌렸다 — 메일은 확인 지점이 이미 지나 그 후보가 사라졌다(10:04 · 10:14 · 10:43 메일 차례).
         // 사람이 친 DM 은 ❌ 를 보고 다시 보내고, 서랍 차례는 서랍에 오류로 남는다(`askFromDrawer`).
         markDone = this.markTurnFailed(captureId, 'error', stepLog, session?.sessionId, event, processedFiles);
+      } else if (supersededCut && !cliError && !liveTurn.passedSelf) {
+        markDone = this.requeueCut(captureId, stepLog.steps, event.heldSteps, processedFiles);
       }
 
       // Clean up temp files
@@ -2901,6 +2965,7 @@ export class SlackHandler {
       // 가르고, 「처리 못 했다」는 사실은 둘이 같다. 단 사람이 끊어 터진 다시 돌리기는 버린다(위 `claudeStopped`).
       if (cutThrown) {
         this.logger.info('새 DM 이 답 전에 끊어 터진 차례 — 오류로 안 세고 다음 차례가 이어 받음', { sessionKey });
+        if (!liveTurn.passedSelf) markDone = this.requeueCut(captureId, stepLog.steps, event.heldSteps, processedFiles);
       } else if (turnHandle && this.stoppedTurns?.has(turnHandle) && event.replay && captureId) {
         await dropCapture(captureId, '다시 돌리던 것을 사람이 끊음');
         dropHeldFiles(captureId);
@@ -2911,7 +2976,7 @@ export class SlackHandler {
 
       if (block) {
         if (!quiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId);
-      } else {
+      } else if (!cutThrown) {
         await say({ text: t('error.generic', locale), thread_ts: thread_ts || ts });
       }
 
@@ -2928,7 +2993,15 @@ export class SlackHandler {
       const cutByNewDm = !!turnHandle && (this.supersededTurns?.has(turnHandle) ?? false);
       if (!turnHandle || this.activeProcesses.get(sessionKey) === turnHandle) this.activeProcesses.delete(sessionKey);
       if (this.liveTurns?.get(sessionKey) === liveTurn) this.liveTurns.delete(sessionKey);
-      { const m = readInflight(); if (!cutByNewDm) delete m[sessionKey]; if (waitRec) delete m[waitRec]; writeInflight(m); }
+      // 이어받은 앞 말씀은 아래 `settleCut` 이 끝맺을 때까지 따로 적어 둔다 — 그 사이(파이썬 몇 번) 다시 뜨면 기동이 줍는다
+      const settling = carried.length && !liveTurn.passedCarried && !turnStopped ? `cut:${carried[0].captureId}` : '';
+      { const m = readInflight(); if (!cutByNewDm) delete m[sessionKey]; if (waitRec) delete m[waitRec];
+        if (settling) {
+          m[settling] = { channel, threadTs: replyTs, text: carried[0].text.slice(0, 160), startedAt: new Date().toISOString(),
+            captureId: carried[0].captureId, steps: [...carried.flatMap((c) => [...c.steps]), ...stepLog.steps],
+            carried: carriedForRecord(carried.slice(1)) };
+        }
+        writeInflight(m); }
       // **차례가 끝나면 캡처 가리킴을 비운다.** 안 비우면 다음 쓰기가 앞 차례의
       // 캡처를 닫는다 — 파이썬의 30분 시한은 봇이 죽었을 때의 안전망이지
       // 평소에 기대는 길이 아니다. **이 차례의 값일 때만 지운다** — 이 차례를 끊고 들어온
@@ -2942,33 +3015,41 @@ export class SlackHandler {
         this.cliHandler.saveNow();
       }
 
+      // 새 말씀에 답 전에 끊긴 차례는 「정상 끝」이 아니다 — `ok` 로 적으면 캡처가 닫히고 부른 쪽이 다 한 줄 안다(ic-20261223-4)
+      const cutShort = supersededCut && !cliError && !turnThrew && !turnStopped;
+      const outcome = cutShort ? 'cut' : outcomeFrom(turnBlock, cliError || turnThrew);
       // **결과를 부른 쪽에 돌려준다**(보류 v2 · `turn-outcome.ts`). 실패 표시가 끝나기를 기다린 뒤에
       // 돌려준다 — 부른 쪽이 곧바로 그 캡처를 버리거나 다시 집을 수 있다.
       if (event.outcomeSink) {
         Object.assign(event.outcomeSink, {
-          outcome: outcomeFrom(turnBlock, cliError || turnThrew),
+          outcome,
           engine: turnEngine,
           steps: [...stepLog.steps, ...fallbackSteps],
           writeRan: stepLog.writeRan || fallbackWrote || (event.heldSteps?.length ?? 0) > 0,
           sessionId: session?.sessionId,
           captureId,
         } satisfies TurnOutcome);
-        if (markDone) await markDone.catch(() => { });
       }
+      // 부른 쪽이 없어도 기다린다 — 이 차례가 끝나면 끊긴 말씀의 드레인이 그 표시를 읽는다(`cutRequeued`)
+      if (markDone) await markDone.catch(() => { });
       // **정상으로 끝난 DM 차례의 캡처는 봇이 닫는다**(2026-12-03 실장님 결정 「캡처줄 — 둘다」) — 세션 지시, 말씀 장부,
       // 답 장부만 쓴 차례는 `tasks.py` 쓰기가 없어 캡처가 열린 채 남았다. 서랍 차례와 같은 길(`--if-open`)이고, 닫는
       // 조건은 `closesTurnCapture` 한 곳(오류, 한도, 보류, 끊음, 실패 표시, 서랍, 메일은 안 닫음)
       if (closesTurnCapture({ captureId, isDM, drawer: event.drawer, mail: event.mail,
-        outcome: outcomeFrom(turnBlock, cliError || turnThrew), stopped: turnStopped, failMarked: !!markDone,
+        outcome, stopped: turnStopped, failMarked: !!markDone,
         awaitingUser: awaitingUser || isPlanMode })) {
         await closeDmCapture(captureId);
+      }
+      if (carried.length && !liveTurn.passedCarried) {
+        await this.settleCut(carried, cutAnswers.seen, outcome === 'ok', turnStopped, [...stepLog.steps, ...fallbackSteps]);
+        if (settling) { const m = readInflight(); delete m[settling]; writeInflight(m); }
       }
       // 세나 일지 끝 줄 — 돈 도구, 쓰기, 답 첫 줄(봇이 본 그대로). 대체 엔진이 받았으면 그 몫도 함께
       if (episode) {
         refreshCard();   // 다음 차례가 읽을 카드를 다시 써 둔다(기다리지 않음)
         endEpisode(episode, {
           steps: [...stepLog.steps, ...fallbackSteps], writeRan: stepLog.writeRan || fallbackWrote,
-          engine: turnEngine, outcome: outcomeFrom(turnBlock, cliError || turnThrew),
+          engine: turnEngine, outcome,
           answer: episodeAnswer(currentMessages[currentMessages.length - 1] ?? '', fallbackAnswer), session: session?.sessionId,
         });
       }
@@ -2977,7 +3058,7 @@ export class SlackHandler {
       if (!turnStopped) {
         const where = event.drawer ? '서랍 대화'
           : channel === config.assistant.dmChannel ? 'DM 대화' : `<#${channel}>`;
-        void this.turnFailAlert?.record(sessionKey, outcomeFrom(turnBlock, cliError || turnThrew), where, turnErrorText);
+        void this.turnFailAlert?.record(sessionKey, outcome, where, turnErrorText);
       }
 
       // **다음 차례를 미리 띄워 둔다** — 방금 쓴 것과 **한 글자도 안 고친** 옵션으로.
@@ -3466,7 +3547,9 @@ export class SlackHandler {
     // 디렉터리 없음 등)이 아래 기본값 `ok` 로 읽혀, 돌지도 않은 건이 「다시 돌림」으로 닫힌다.
     const outcomeSink: Partial<TurnOutcome> = { outcome: 'error' };
     await this.handleMessage({
-      type: 'message', channel: target.channel, user, text: item.text, ts,
+      // 서랍 차례 번호는 뗀다(그 서랍 차례는 이미 끝남). 메일 차례는 처음처럼 웹 도구를 막는다 — 바깥에서 온 글을 읽는다
+      type: 'message', channel: target.channel, user, text: withoutDrawerTag(item.text), ts,
+      ...(isMailTurn(item.text) ? { noWeb: true, mail: true } : {}),
       ...(target.thread ? { thread_ts: target.thread } : {}),
       pushed: true, replay: true, replayOriginalTs: item.msg_ts, captureId: item.id, outcomeSink,
       replayNote: replayNote(item, unseen),
@@ -3548,6 +3631,34 @@ export class SlackHandler {
     // agy 칸이 「Claude·GPT 몫」으로 남긴 것 — agy 만 남은 동안에는 드레인이 안 집는다(6단계).
     if (needs || event.needsFull) extra.needs = 'full';
     return markCaptureFailed(captureId, why === 'limit' && writeRan ? 'partial' : why, extra);
+  }
+
+  /**
+   * 새 말씀에 끊겨 아무도 이어받지 않는 말을 실패로 적는다 — 드레인이 받은 자리에서 그 말만 다시 돌린다.
+   * 세션은 안 적는다 — 끊긴 차례는 이어 갈 지점을 안 옮겨, 이 대화의 지금 세션에서 새 차례로 도는 것이 맞다.
+   */
+  private requeueCut(captureId: string, steps: readonly TurnStep[], held: string[] = [], files: ProcessedFile[] = []): Promise<void> {
+    if (!captureId) return Promise.resolve();
+    this.logger.warn('끊긴 말씀이 답을 못 받아 다시 돌리게 적습니다', { captureId });
+    recordEvent('cut_requeued', { captureId });
+    this.cutRequeued = true;
+    return this.markInterrupted({ channel: '', text: '', startedAt: '', captureId, steps: [...steps], heldSteps: held,
+      files: files.map(heldFileOf) }, holdV2On());
+  }
+
+  /**
+   * 이어받은 앞 말씀을 말씀마다 끝맺는다(2026-12-23 · 사고 ic-20261223-4).
+   * - 차례가 성공했고 답에 그 말씀의 표시가 있음 — 그 캡처를 닫는다
+   * - 그 밖(표시 없음, 오류, 한도) — 실패로 적어 그 말씀만 다시 돌린다. 그 뒤 차례들이 한 쓰기도 싣는다(앞 말씀의 몫일 수 있다)
+   * - 사람이 `-stop` 으로 끊음 — 그대로 둔다. 캡처는 열린 채 남아 브리핑이 말한다
+   */
+  private async settleCut(carried: readonly CutTurn[], answered: ReadonlySet<number>, ok: boolean, stopped: boolean,
+                          mySteps: readonly TurnStep[]): Promise<void> {
+    if (stopped) return;
+    for (const [i, c] of carried.entries()) {
+      if (ok && answered.has(i + 1)) await closeDmCapture(c.captureId);
+      else await this.requeueCut(c.captureId, [...carried.slice(i).flatMap((x) => [...x.steps]), ...mySteps]);
+    }
   }
 
   // --- DM 폴백 (엔진 폴백 5단계 · `DM_FALLBACK=on` · 6단계 agy 칸 `DM_FALLBACK_AGY=on`) ---
@@ -3634,7 +3745,7 @@ export class SlackHandler {
       const captureLine = captureId
         ? `[이 차례의 캡처 id: ${captureId} — 쓰기 없이 끝났으면 \`tasks.py inbox resolve --id ${captureId} --drop "사유"\` 로 닫는다]`
         : '';
-      const prompt = [handoverNote(a.claudeSteps), context, captureLine, a.finalPrompt, a.dueNote].filter(Boolean).join('\n');
+      const prompt = [handoverNote(a.claudeSteps), context, captureLine, a.cutNote, a.finalPrompt, a.dueNote].filter(Boolean).join('\n');
       this.logger.warn('DM 폴백 — Claude API 가 이어 받습니다', { claudeWrites, origin: event.replay ? 'replay' : 'dm' });
       let text = '';
       if (!a.claudeOpts) {
@@ -3729,7 +3840,7 @@ export class SlackHandler {
       const waRoot = workAssistantRoot();
       const mailThreads = mailListed.length && waRoot ? await mailBodies(waRoot, mailListed) : null;
       if (mailListed.length && !mailThreads) this.logger.warn('DM 폴백(GPT) — 메일 본문을 못 읽음 · 물음으로 돌리라고 적습니다');
-      const prompt = [handoverNote(a.claudeSteps), context, a.finalPrompt + filesNote(a.files),
+      const prompt = [handoverNote(a.claudeSteps), context, a.cutNote, a.finalPrompt + filesNote(a.files),
         codexMailBlock(mailListed, mailThreads)].filter(Boolean).join('\n');
       // 모델은 서비스 폴백 대응표(`service_fallback` · 한 급 낮게) — 표가 없으면 예전처럼 같은 등급 · 기본 모델.
       const svc = serviceCodex(a.claudeModel, INTERACTIVE_EFFORT);
@@ -3844,7 +3955,8 @@ export class SlackHandler {
       const mailThreads = mailListed.length ? await mailBodies(root, mailListed) : null;
       if (mailListed.length && !mailThreads) this.logger.warn('DM 폴백 — 메일 본문을 못 읽음 · 본문 없이 넘깁니다');
       const prompt = agyDmPrompt({
-        list, slotMap: a.slotMap, handover, context: [context, a.dueNote].filter(Boolean).join('\n\n'), text: a.finalPrompt,
+        list, slotMap: a.slotMap, handover, context: [context, a.dueNote].filter(Boolean).join('\n\n'),
+        text: a.cutNote ? `${a.cutNote}\n${a.finalPrompt}` : a.finalPrompt,
         ...(mailThreads?.length ? { mail: mailBodiesBlock(mailThreads) } : {}),
       });
       this.logger.warn(`DM 폴백 — ${rung} 가 이어 받습니다`, { model: model.alias, priorWrites, origin: event.replay ? 'replay' : 'dm' });
@@ -5032,6 +5144,7 @@ export class SlackHandler {
     // **표시를 다 남긴 뒤에 돌아간다**(2026-10-14 · 켜는 문과 무관한 고침) — 바로 뒤에 기동
     // 드레인이 돈다. 기다리지 않으면 끊긴 차례의 자국이 아직 안 찍혀 그 건이 목록에서 빠진다.
     await Promise.all(keys.map((key) => this.markInterrupted(pending[key], v2)));
+    await Promise.all(keys.flatMap((key) => carriedRecords(pending[key])).map((r) => this.markInterrupted(r, v2)));
 
     // 보류 v2 — 실제로 자동으로 이어질 것(드레인 목록에 든 것)만 「다시 보내지 않으셔도 됩니다」로
     // 묶는다. 목록에 안 든 것(닫힌 채 끊김 · 첨부를 못 보관함 등)은 예전처럼 다시 보내 달라고 한다.

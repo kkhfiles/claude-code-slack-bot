@@ -12,7 +12,8 @@
  */
 import type { Block } from './engine-state';
 
-export type TurnResult = 'ok' | 'limited' | 'overload' | 'error';
+/** `cut` — 새 말씀이 답 전에 끊음. 오류는 아니지만 **끝난 것도 아니다**(2026-12-23) — `ok` 로 적어 캡처가 「정상 끝」으로 닫혔다. */
+export type TurnResult = 'ok' | 'limited' | 'overload' | 'error' | 'cut';
 
 export interface TurnStep {
   /** `tool_use` 의 id — 결과(`tool_result`)와 짝을 맞춘다. */
@@ -191,6 +192,7 @@ export function isHeldOutcome(o: { outcome?: TurnResult } | undefined | void): b
  * 닫는 것은 **정상으로 끝난 DM 차례**뿐이다(대체 엔진이 답한 것 포함 — 결과가 `ok` 면 됨). 아래는 닫지 않는다.
  * - 오류, 한도 막힘, 과부하, 모아 둔 요청(보류) — 결과가 `ok` 가 아니다. 다시 돌릴 것이 사라지면 안 된다
  * - 사람이 끊은 차례(`-stop`) — 끝까지 안 갔다
+ * - 새 말씀에 끊긴 차례(`cut`) — 이어받은 차례가 답하면 그 차례가 닫는다(`settleCut`)
  * - 실패 표시를 남긴 차례 — 드레인이 그 표시로 다시 돌린다
  * - 서랍 차례 — 서랍 쪽이 제 사유로 닫는다(`askFromDrawer` 의 `closeDrawerCapture`)
  * - 메일 후보 차례 — 판정이 다 쌓이면 파이썬이 닫는다(`mail.py close_capture_if_done`). 물음이 남은 캡처는
