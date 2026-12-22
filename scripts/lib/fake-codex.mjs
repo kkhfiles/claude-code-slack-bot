@@ -13,6 +13,7 @@
  * 따로 남긴다(`fake.ends()`) — 같은 방의 두 차례가 겹치는지 잰다.
  * **한도 글의 모양은 지어낸 것이다** — codex 가 실제로 한도에 걸린 글은 아직 봇 로그에 없다.
  */
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -103,8 +104,21 @@ ev({ type: 'turn.failed', error: { message: 'stream disconnected before completi
 process.exit(1);
 `;
 
+/**
+ * 자식 프로세스를 못 띄우는 곳(Codex 모래상자)이면 여기서 멈춘다 — 그대로 돌리면 가짜 codex 가 한 번도 안 떠서 「GPT 가 받음」 장면이
+ * 모두(2026-12-22 재현 76건) 실패하고, 봇 결함이나 GPT 한도 탓으로 읽힌다.
+ */
+function requireSpawn() {
+  const r = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true });
+  if (r.error?.code !== 'EPERM' && r.error?.code !== 'EACCES') return;
+  console.error(`판정 불가 — 이 환경은 자식 프로세스를 못 띄웁니다(${r.error.code}). Codex 모래상자 밖에서 다시 도세요.`
+    + ' 이 검사는 가짜 codex 만 부르고 진짜 모델과 슬랙은 안 부릅니다.');
+  process.exit(1);
+}
+
 /** 임시 폴더에 가짜 codex 를 짓는다. `bin` 을 `BOARD_NARROW_CODEX_BIN` 에 넣는다. */
 export function makeFakeCodex(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-codex-'))) {
+  requireSpawn();
   const js = path.join(dir, 'fake-codex.mjs');
   const log = path.join(dir, 'calls.jsonl');
   fs.writeFileSync(js, SCRIPT, 'utf-8');

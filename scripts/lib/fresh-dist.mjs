@@ -53,6 +53,10 @@ if (src > dist + 1000) {
   process.exit(1);
 }
 
+// **봇이 자식 세션에 주는 변수는 뺀다** — `npm test` 는 이미 뺀다(check-all.mjs `BOT_CHILD_ENV`, 2026-12-10). 검사를 하나만 돌려도
+// 같아야 한다 — 봇이나 세나가 띄운 세션에서 `check:dmfallback` 을 돌리면 빈 `WORK_ASSISTANT_CAPTURE_FILE` 때문에 한 건 실패했다(2026-12-22).
+for (const k of ['WORK_ASSISTANT_CAPTURE', 'WORK_ASSISTANT_CAPTURE_FILE', 'CLAUDE_BOT_SESSION', 'SENA_RUNNER']) delete process.env[k];
+
 // **검사는 운영 엔진 상태에 안 쓴다**(2026-10-23) — SDK 처리기를 지나는 검사(`check:noaccounts` 등)는 전송 탭이 막힘과
 // 성공을 기본 자리(저장소 루트 `.engine-state.json`)에 적었다. 구독이 멀쩡한데 「Claude 사용량 소진」 안내가 나간 원인이다
 // (같은 초에 성공과 막힘 · 검사를 돌린 시각마다). 엔진 상태 자리를 직접 정하는 검사는 이 값을 덮어쓴다 — 옛 검사처럼
