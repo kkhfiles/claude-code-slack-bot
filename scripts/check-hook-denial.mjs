@@ -63,6 +63,7 @@ const { ChannelGate } = require(path.join(ROOT, 'dist', 'hold-replay.js'));
 const { SdkHandler } = require(path.join(ROOT, 'dist', 'sdk-handler.js'));
 const { FileHandler } = require(path.join(ROOT, 'dist', 'file-handler.js'));
 const { SlackHandler } = require(path.join(ROOT, 'dist', 'slack-handler.js'));
+const { waitGuardHook } = require(path.join(ROOT, 'dist', 'wait-guard.js'));
 
 const bridge = { captures: 0, closed: [] };
 wa.isWorkAssistantEnabled = () => true;
@@ -207,7 +208,12 @@ try {
   // ---- 훅만 막은 차례 — 단추 없이 정상으로 끝난다
   eq('★ 겹 역슬래시 훅(12/23 07:31)', await turn([{ tool: 'Bash', result: HOOK_EXIT2 }]), quiet);
   eq('★ wezterm 훅(12/23 12:05)', await turn([{ tool: 'Bash', result: HOOK_WEZTERM }]), quiet);
-  eq('훅이 JSON 으로 막음(봇의 긴 기다림 막기, 문서 문체, 공개 push)', await turn([{ tool: 'Bash', result: HOOK_JSON }]), quiet);
+  eq('훅이 JSON 으로 막음(문서 문체, 공개 push)', await turn([{ tool: 'Bash', result: HOOK_JSON }]), quiet);
+  // 재발(12/23 12:13) — 봇 스스로 거는 긴 기다림 점검. 글은 진짜 점검이 만들고 SDK 가 붙이는 첫머리만 더한다
+  const wait = await waitGuardHook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'sleep 40; tail -3 a.log' } }, () => true);
+  const why = wait.hookSpecificOutput?.permissionDecisionReason ?? '';
+  eq('긴 기다림 점검이 실제로 막음', [wait.hookSpecificOutput?.permissionDecision, why.startsWith('[봇 점검]')], ['deny', true]);
+  eq('★ 봇의 긴 기다림 점검(12/23 12:13 재발)', await turn([{ tool: 'Bash', result: `PreToolUse:Bash hook error: ${why}` }]), quiet);
   eq('훅이 막은 MCP 도구', await turn([{ tool: 'mcp__google-calendar__create-event', result: HOOK_MCP }]), quiet);
   eq('도구 결과가 조각 배열이어도 같음', await turn([{ tool: 'Bash', result: HOOK_JSON, parts: true }]), quiet);
   eq('하위 에이전트 안에서 훅이 막음', await turn([{ tool: 'Bash', result: HOOK_JSON, parent: 'toolu_agent' }]), quiet);
@@ -238,5 +244,5 @@ if (fails.length) {
   console.error(`실패 ${fails.length}건\n- ${fails.join('\n- ')}`);
   process.exitCode = 1;
 } else {
-  console.log('훅이 막은 명령에는 단추가 없고 진짜 거절에만 단추가 뜹니다 (16건)');
+  console.log('훅이 막은 명령에는 단추가 없고 진짜 거절에만 단추가 뜹니다 (18건)');
 }
