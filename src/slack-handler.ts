@@ -25,7 +25,7 @@ import { stillBlocked } from './rate-limit-until';
 import { engineState, type Block, type Engine } from './engine-state';
 import { currentClaudeBlock, thrownClaudeBlock } from './engine-tap';
 import { EngineRecovery } from './engine-recovery';
-import { EngineNotice, loadModelLabels, type ModelLabels } from './engine-notice';
+import { EngineNotice, isNight, loadModelLabels, type ModelLabels } from './engine-notice';
 import { TurnFailAlert } from './turn-fail-alert';
 import { ProcessMemoryWatchdog } from './process-memory-watchdog';
 import { SdkUpdate, RUN_ACTION as SDK_UPDATE_RUN, SKIP_ACTION as SDK_UPDATE_SKIP } from './sdk-update';
@@ -494,6 +494,7 @@ export class SlackHandler {
     ladder: () => dmLadder(),
     // GPT 이름은 실제로 부르는 모델(`engineNoticeLabels`) — 기본 모델이 아니라 DM 방의 모델과 차례가 고른 모델.
     labels: () => this.engineNoticeLabels(),
+    quiet: () => isNight(),
     post: async (text) => {
       if (!config.assistant.dmChannel) return;
       await this.app.client.chat.postMessage({ channel: config.assistant.dmChannel, text });
@@ -604,8 +605,7 @@ export class SlackHandler {
       );
 
       // Loopback trigger endpoint for manual analysis (Phase 1.7 / 1.8 / 1.9).
-      // 결과 한 줄(처리한 백엔드 · 저장 상태)을 DM 으로 낸다 — 호출한 쪽은 202 만 받으므로
-      // 여기서 안 내면 그 회차가 Codex 로 처리됐는지 아무 데도 안 보인다.
+      // 결과 한 줄(처리한 백엔드 · 저장 상태)은 로그에 남기고, 안 된 것만 DM 으로 낸다 — 호출한 쪽은 202 만 받는다.
       if (this.reportServer) {
         const scheduler = this.assistantScheduler;
         // `?type=@group` 이면 기본 스케줄 그룹(`-analyze` 와 같음) — `runAnalysisTrigger` 주석.
@@ -618,6 +618,12 @@ export class SlackHandler {
             return done;
           }
           const text = await scheduler.runAnalysisTrigger(type);
+          // 이 길로 부르는 것은 세나 세션이다(실장은 `-analyze`) — 잘 된 것은 로그와 보고서 저장에만 남기고, 안 된 것만
+          // DM 으로 낸다. 12/21~12/22 밤에 「✅ 분석 완료」 네 통이 나갔다(손댈 것 없음).
+          if (text.startsWith('✅')) {
+            this.logger.info(`수동 실행(로컬 트리거) — ${text}`);
+            return text;
+          }
           await this.app.client.chat.postMessage({
             channel: config.assistant.dmChannel,
             text: `🔧 수동 실행(로컬 트리거) — ${text}`,

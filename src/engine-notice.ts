@@ -199,6 +199,11 @@ export interface EngineNoticeOptions {
   labels?: () => ModelLabels;
   /** DM 을 맡는 칸 — 기본은 네 엔진 전부. 봇은 실제로 붙은 칸만 넘긴다(`dm-fallback.ts` `dmLadder`). */
   ladder?: () => readonly Engine[];
+  /**
+   * 조용히 할 때(봇: 밤 22~08시) — 이때는 **DM 차례가 실제로 그 엔진으로 간 것만** 알린다(`hold` 를 놓을 때). 차례 밖의
+   * 변화(예약 작업이 막힘을 적음, 저절로 풀림)는 안 보내고 차례도 안 적어, 아침까지 바뀐 채면 다음에 볼 때 한 번 나간다.
+   */
+  quiet?: () => boolean;
   log?: { info: (msg: string, data?: any) => void; warn: (msg: string, data?: any) => void };
 }
 
@@ -207,6 +212,12 @@ export interface EngineNoticeOptions {
  * 넘어져 안 놓아도 이 시각에 스스로 풀리고 그때 지금 모양을 알린다.
  */
 export const NOTICE_HOLD_MAX_MS = 15 * 60_000;
+
+/** 밤(한국 시각 22~08시) — 봇이 `quiet` 로 넘긴다. */
+export function isNight(ms: number = Date.now()): boolean {
+  const h = new Date(ms + 9 * 3600_000).getUTCHours();
+  return h >= 22 || h < 8;
+}
 
 export class EngineNotice {
   private store: EngineState;
@@ -255,7 +266,7 @@ export class EngineNotice {
       done = true;
       clearTimeout(timer);
       this.holds.delete(id);
-      if (this.holds.size === 0) void this.check();
+      if (this.holds.size === 0) void this.check(true);
     };
     const timer = setTimeout(release, maxMs);
     timer.unref?.();
@@ -273,8 +284,9 @@ export class EngineNotice {
   /**
    * 차례가 바뀌었으면 한 줄을 짓고 알린다(꺼져 있으면 로그만). 지은 줄을 돌려준다.
    * **알리기 전에 차례를 적는다** — 보내다 실패해도 같은 줄이 되풀이되지 않게.
+   * `turn` — DM 차례가 끝나 보는 것(`hold`). 조용히 할 때도 이것은 알린다(지금 누가 답했는지라 필요).
    */
-  async check(): Promise<string | null> {
+  async check(turn = false): Promise<string | null> {
     try {
       // 사다리를 내려가는 차례가 있으면 차례를 안 적고 기다린다 — 놓을 때 다시 본다(`hold`).
       if (this.holds.size > 0) {
@@ -292,6 +304,11 @@ export class EngineNotice {
       // 안 적고 기다린다 — 지워질 때 다시 불려(`subscribe`) 그때 한 번 낸다. 그사이 다시 막히면 아무 줄도 안 나간다.
       if (rung === 'claude' && rank(rung) < rank(last) && st.engines.claude.blocked) {
         this.log.info('Claude 막힘 시각이 지났지만 아직 된 차례가 없어 회복 안내를 미룹니다');
+        return null;
+      }
+      // 12/22 00:01, 00:06, 01:01 에 예약 작업 탓의 막힘과 회복이 한밤에 세 통 나갔다 — 아무도 말을 안 걸던 때
+      if (!turn && this.opts.quiet?.()) {
+        this.log.info('밤이라 차례 밖의 엔진 안내를 미룹니다', { from: last, to: rung });
         return null;
       }
       const line = composeTransition(last, rung, st, (this.opts.labels ?? loadModelLabels)(), now, ladder);

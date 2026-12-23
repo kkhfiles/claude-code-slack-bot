@@ -48,7 +48,7 @@ const { classifyClaudeEvent, classifyClaudeErrorText } = require(path.join(DIST,
 const { ClaudeTap, currentClaudeBlock, thrownClaudeBlock } = require(path.join(DIST, 'engine-tap.js'));
 const { EngineRecovery, RECOVERY_SLACK_MS } = require(path.join(DIST, 'engine-recovery.js'));
 const {
-  EngineNotice, composeTransition, dmRung, formatKst, loadModelLabels,
+  EngineNotice, isNight, composeTransition, dmRung, formatKst, loadModelLabels,
 } = require(path.join(DIST, 'engine-notice.js'));
 const { SdkProcess } = require(path.join(DIST, 'sdk-handler.js'));
 const { CliProcess } = require(path.join(DIST, 'cli-handler.js'));
@@ -564,6 +564,36 @@ try {
       eq('같은 회복은 다시 안 냄', await n4.check(), null);
       eq('보낸 것 — GPT 로 넘김 · 회복 하나', p4.length, 2);
       nowMs = T0;
+    }
+
+    // 밤에는 차례 밖의 변화를 안 알린다(12/22 00:01, 00:06, 01:01 세 통) — DM 차례가 끝나 볼 때는 알리고, 아침까지
+    // 바뀐 채면 다음에 볼 때 한 번.
+    {
+      const mk = (name) => new EngineState({ file: path.join(TMP, name), legacyFile: path.join(TMP, 'none-q.json'), now: clock });
+      const make = (store, sent, night) => new EngineNotice({ store, ladder: () => ['claude', 'codex'], enabled: () => true,
+        labels: () => ({ codex: 'gpt-q', agyClaude: '', gemini: '' }), quiet: () => night.on,
+        post: async (t) => { sent.push(t); }, log: { info() {}, warn() {} } });
+      const tick = () => new Promise((r) => setImmediate(r));
+      let sent = []; let night = { on: true };
+      let s = mk('notice-night-1.json'); let nn = make(s, sent, night); nn.init();
+      s.recordBlocked('claude', { kind: 'usage', until: nowSec() + 3600 }); await tick();
+      s.recordOk('claude'); await tick();
+      eq('밤 — 예약 작업 탓의 막힘과 회복은 안 보냄', sent, []);
+      nn.stop();
+      sent = []; s = mk('notice-night-2.json'); nn = make(s, sent, night); nn.init();
+      const rel = nn.hold();
+      s.recordBlocked('claude', { kind: 'usage', until: nowSec() + 3600 }); await tick();
+      rel(); await tick();
+      eq('밤 — DM 차례가 GPT 로 갔으면 알림', sent.length, 1);
+      nn.stop();
+      sent = []; night = { on: true }; s = mk('notice-night-3.json'); nn = make(s, sent, night); nn.init();
+      s.recordBlocked('claude', { kind: 'usage', until: nowSec() + 3600 }); await tick();
+      night.on = false;
+      await nn.check();
+      eq('아침까지 바뀐 채면 그때 한 번', sent.length, 1);
+      nn.stop();
+      eq('밤 판정 — 한국 시각 22~08시', ['2026-12-22T00:01:00+09:00', '2026-12-21T22:00:00+09:00', '2026-12-21T21:59:00+09:00', '2026-12-21T08:00:00+09:00']
+        .map((x) => isNight(Date.parse(x))), [true, true, false, false]);
     }
 
     // 한 차례가 사다리를 여러 칸 내려가면 실제로 답한 엔진 한 줄만(2026-10-16 · 사용자 결정) — `hold` 동안은 미루고
