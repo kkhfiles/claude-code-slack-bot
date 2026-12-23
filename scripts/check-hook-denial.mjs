@@ -10,7 +10,8 @@
  * 보는 것 — 훅만 막은 차례는 단추 없이 정상으로 끝남(캡처도 닫음) · 권한 규칙, 물을 곳 없음, 자동 모드 점검, 훅이 사람에게
  * 물으라고 한 것(`ask`)은 단추 · 섞이면 진짜 거절의 도구만 단추 · 도구 결과를 못 봤으면 단추(모르면 묻는다).
  *
- * 도구 결과 글은 지어낸 것이 아니다 — 세션 기록(자동 모드, 종료 코드 2 훅)과 SDK 0.3.354 를 직접 불러 받은 것(나머지)이다.
+ * 도구 결과 글의 출처 — 자동 모드 점검과 종료 코드 2 훅은 세션 기록, 나머지는 SDK 0.3.354 로 봇이 쓰는 실행 파일
+ * (Claude Code 2.1.357)을 불러 받은 것(명령 부분만 줄임). 조각 배열과 문구가 섞인 거절은 받은 적 없는 모양이라 지어서 넣었다.
  * 슬랙도 Claude 도 안 부른다. 대화 처리기는 `dist` 의 진짜 `handleMessage` 다(`check:cutchain` 과 같은 방식).
  */
 import './lib/fresh-dist.mjs';
@@ -82,7 +83,7 @@ const HOOK_WEZTERM = 'PreToolUse:Bash hook error: [f="$CLAUDE_PROJECT_DIR/.claud
   + '[ -z "$CLAUDE_BOT_SESSION$SENA_RUNNER" ] || [ ! -f "$f" ] || python -X utf8 "$f"]: BLOCKED [block-bare-wezterm]: '
   + '`wezterm cli` 에 `--no-auto-start` 가 없습니다.\r\n';
 const HOOK_JSON = 'PreToolUse:Bash hook error: REASON-TEXT wait too long';
-const HOOK_MCP = 'PreToolUse:mcp__google-calendar__create-event hook error: 막음';
+const HOOK_MCP = 'PreToolUse:mcp__google-calendar__create-event hook error: REASON-TEXT wait too long';
 const CLASSIFIER = 'Permission for this action was denied by the Claude Code auto mode classifier. '
   + 'Reason: [Destructive or Unwanted Actions]. If you have other tasks that don\'t depend on this action, continue working on those.';
 const RULE = 'Permission to use Bash with command node -e "x" has been denied.';
