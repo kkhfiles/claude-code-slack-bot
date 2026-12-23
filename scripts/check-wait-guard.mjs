@@ -40,6 +40,7 @@ const LONG = [
   ['C 꼴 반복', 'for ((i=0; i<20; i++)); do sleep 3; done', {}, 60],
   ['분 단위', 'make && sleep 1m', {}, 60],
   ['앞 반복이 끝난 뒤의 기다림은 안 곱함', 'for i in 1 2 3; do echo $i; done; sleep 40', {}, 40],
+  ['뒤로 띄운 묶음 다음의 기다림은 셈', '(nohup x > a 2>&1 &) && sleep 75', {}, 75],
   ['PowerShell', 'Start-Process x; Start-Sleep -Seconds 40; Get-Content a.log', {}, 40],
 ];
 for (const [name, c, more, want] of LONG) eq(name, wait(c, more), want);
@@ -52,6 +53,11 @@ const SHORT = [
   ['업무 기록 글 안', 'python -X utf8 bin/tasks.py log --id TSK-141 --text "답 차례; sleep 45 로 기다림"', {}, 0],
   ['찾는 낱말', "grep -rn 'x; sleep 60' src; rg sleep 60", {}, 0],
   ['뒤로 보낸 기다림', '(sleep 600; python x.py) & echo ok; sleep 300 & echo ok', {}, 0],
+  ['뒤로 보낸 반복', 'for i in $(seq 50); do sleep 10; done &\necho ok', {}, 0],
+  ['출력을 돌려 뒤로 보낸 반복', 'for i in $(seq 50); do sleep 10; done > a.log 2>&1 &', {}, 0],
+  ['묶음째 뒤로 보낸 반복', '(for i in $(seq 50); do sleep 10; done; x) > a 2>&1 &', {}, 0],
+  ['이어진 명령째 뒤로 보냄', 'sleep 60 && x $(y) > a 2>&1 &', {}, 0],
+  ['줄을 읽는 반복은 횟수를 몰라 한 번', 'while IFS= read -r f; do sleep 1; done < l; cat l | while read f; do sleep 1; done', {}, 2],
   ['뒤에서 도는 명령', 'sleep 600; cat a.log', { run_in_background: true }, 0],
   ['PowerShell 밀리초', 'Start-Sleep -Milliseconds 500', {}, 0.5],
   ['횟수를 모르는 목록은 한 번', 'for f in *.log; do sleep 1; done', {}, 1],

@@ -24,7 +24,25 @@ const DEFAULT_TIMEOUT_S = 120;
 
 const UNIT: Record<string, number> = { '': 1, s: 1, m: 60, h: 3600, ms: 0.001 };
 
-/** 히어독 본문, 따옴표 안, `( … ) &` 묶음을 걷어 낸 명령 — 실제로 앞에서 도는 것만 남긴다. */
+/** 뒤따르는 글이 이 명령을 뒤로 보내나 — 같은 줄 안에서 `;` 전에 `&` 로 끝남(`> a.log 2>&1 &`, `&& 다음 &`). */
+const TO_BACKGROUND = /^(?:[^;&|\n]|&&|\|+|>&|&>)*&(?![&>])/;
+
+/** `( … ) &` 묶음을 걷어 낸다 — 안에 `$( … )` 가 있어도 짝을 맞춘다. */
+function dropBackgroundGroups(s: string): string {
+  const open: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '(') open.push(i);
+    if (s[i] !== ')' || !open.length) continue;
+    const from = open.pop()!;
+    if (s[from - 1] !== '$' && TO_BACKGROUND.test(s.slice(i + 1))) {
+      s = `${s.slice(0, from)}:${s.slice(i + 1)}`;
+      i = from;
+    }
+  }
+  return s;
+}
+
+/** 히어독 본문, 따옴표 안, 뒤로 보낸 묶음을 걷어 낸 명령 — 실제로 앞에서 도는 것만 남긴다. */
 function bare(command: string): string {
   const lines = command.split(/\r?\n/);
   const kept: string[] = [];
@@ -34,9 +52,7 @@ function bare(command: string): string {
       while (++i < lines.length && lines[i].trim() !== m[2]);
     }
   }
-  return kept.join('\n')
-    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""')
-    .replace(/\([^()]*\)\s*&(?!&)/g, '&');
+  return dropBackgroundGroups(kept.join('\n').replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""'));
 }
 
 /** `for` 머리에서 도는 횟수 — 모르면 1. */
@@ -51,22 +67,27 @@ function times(head: string): number {
 
 const TOKEN = new RegExp(
   String.raw`(?<=(?:^|[;&|\n({])\s*|\b(?:do|then|else)\s+)`
-  + String.raw`(?:(for)\b(?:\s*\(\([^\n]*?\)\)|[^;\n]*)|(while|until)\b|(done)\b`
-  + String.raw`|sleep\s+(\d*\.?\d+)([smh]?)\b(?!\s*&(?!&))`
+  + String.raw`(?:(for)\b(?:\s*\(\([^\n]*?\)\)|[^;\n]*)|(while|until)\b(?:\s+IFS=\S*)?(\s+read\b)?|(done)\b`
+  + String.raw`|sleep\s+(\d*\.?\d+)([smh]?)\b`
   + String.raw`|Start-Sleep\s+(?:-(Seconds|s|Milliseconds|m)\s+)?(\d*\.?\d+))`, 'g');
 
 /** 이 도구 호출이 앞에서 가장 오래 기다릴 수 있는 시간(초). 기다림이 없으면 0. */
 export function waitSeconds(input: any): number {
   if (typeof input?.command !== 'string' || input.run_in_background) return 0;
-  const loops: number[] = [];
+  const command = bare(input.command);
+  const loops: { n: number; before: number }[] = [];   // 도는 횟수와, 그 반복 전까지의 합
   let total = 0;
-  for (const m of bare(input.command).matchAll(TOKEN)) {
-    if (m[1]) loops.push(times(m[0]));
-    else if (m[2]) loops.push(Infinity);
-    else if (m[3]) loops.pop();
-    else {
-      const s = m[4] ? Number(m[4]) * UNIT[m[5]] : Number(m[7]) * (/^m/i.test(m[6] ?? '') ? 0.001 : 1);
-      if (s > 0) total += loops.reduce((a, n) => a * n, s);
+  for (const m of command.matchAll(TOKEN)) {
+    const [text, isFor, loop, reads, done, sleep, unit, psUnit, psSleep] = m;
+    const background = () => TO_BACKGROUND.test(command.slice(m.index! + text.length));
+    if (isFor) loops.push({ n: times(text), before: total });
+    else if (loop) loops.push({ n: reads ? 1 : Infinity, before: total });   // `while read` 는 줄 수만큼 — 횟수를 모름
+    else if (done) {
+      const l = loops.pop();
+      if (l && background()) total = l.before;
+    } else {
+      const s = sleep ? Number(sleep) * UNIT[unit] : Number(psSleep) * (/^m/i.test(psUnit ?? '') ? 0.001 : 1);
+      if (s > 0 && !background()) total += loops.reduce((a, l) => a * l.n, s);
     }
   }
   const cap = Number(input.timeout) > 0 ? Number(input.timeout) / 1000 : DEFAULT_TIMEOUT_S;
