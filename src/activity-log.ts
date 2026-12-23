@@ -346,7 +346,9 @@ export function installActivityLog(): void {
     if (!SKIP.has(method)) {
       const bot = byToken.get(this?.token ?? '') ?? '?';
       const said = readable(options);
-      const where = from ? { 부른곳: from } : {};
+      // 댓글로 나간 글 표시 — 알림 계기판(work-assistant `sena_notify_census.py`)이 본문 알림과 가른다. 아침 한 장의 긴 글과 처리
+      // 제안의 이어지는 글이 댓글인데 표시가 없어 따로 온 알림으로 셌다(12/17~12/23 하루 3.6통, TSK-141.161)
+      const where = { ...(from ? { 부른곳: from } : {}), ...(options?.thread_ts ? { 스레드: String(options.thread_ts) } : {}) };
       const ch = String(options?.channel ?? options?.user ?? '');
       Promise.resolve(done).then(
         (res: any) => {

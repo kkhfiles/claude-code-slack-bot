@@ -97,5 +97,11 @@ await new Promise((r) => setTimeout(r, 30));
 check('들어오지 않은 다른 메서드는 부른곳을 안 적는다',
   !rows().some((r) => r.무엇 !== 'chat.postMessage' && r.부른곳), rows().map((r) => r.무엇));
 
+// 댓글로 나간 글은 표시가 남는다 — 알림 계기판이 본문 알림과 가른다(2026-12-23 TSK-141.161)
+await client2.chat.postMessage({ channel: 'D_ME', text: '댓글 글', thread_ts: '111.222' });
+await new Promise((r) => setTimeout(r, 30));
+check('댓글이면 스레드 칸이 남는다', sentText('댓글 글')?.스레드 === '111.222', sentText('댓글 글'));
+check('본문 글에는 스레드 칸이 없다', !('스레드' in (sentText('도우미 지남') ?? {})), sentText('도우미 지남'));
+
 console.log(`\n${pass} 통과 · ${fails.length} 실패`);
 if (fails.length) process.exit(1);

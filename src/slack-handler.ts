@@ -86,7 +86,7 @@ export function toolPlain(tool: string): string {
   if (tool.startsWith('mcp__')) return '연결된 서비스';
   return '다른 도구';
 }
-import { StepLog, closesTurnCapture, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
+import { StepLog, closesTurnCapture, isHeldOutcome, isWriteTool, mailReadsAgain, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
 import { HookBlocks } from './hook-denial';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
@@ -1229,6 +1229,12 @@ export class SlackHandler {
           return { outcome: 'ok', engine: 'claude', steps: [], writeRan: false, ...outcomeSink };
         }
         this.logger.info(`메일 차례 답을 보냄 — ${r.why}`);
+      }
+      const out: TurnOutcome = { outcome: 'ok', engine: 'claude', steps: [], writeRan: false, ...outcomeSink };
+      // 막혀서 답이 없는 메일 차례는 머리 줄도 안 올린다 — 폴러가 풀린 뒤 같은 메일을 다시 읽어 그때 한 통으로 올린다
+      if (opts.mailRoute && mailReadsAgain(out) && !lastText.trim()) {
+        this.logger.info('메일 차례가 막혀 답이 없음 — 머리 줄을 안 올림 · 풀린 뒤 다시 읽음');
+        return out;
       }
       await this.app.client.chat.postMessage(singleMessage(channel, head, lastText, lastMarker))
         .catch((err) => this.logger.warn('메일 차례의 한 통을 못 보냄', err));

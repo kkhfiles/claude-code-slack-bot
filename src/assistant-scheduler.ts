@@ -40,7 +40,7 @@ import { currentPick, routeCreditOpen } from './credit-route';
 import { busyHold } from './busy-hold';
 import { thrownClaudeBlock } from './engine-tap';
 import { runGptTools, type GptRunnerConfig } from './gpt-runner';
-import { isHeldOutcome, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
+import { mailReadsAgain, READ_ONLY_TOOLS, type TurnOutcome } from './turn-outcome';
 import { buildImproveBlocks, improveEnabled, improvePreviewText,
   IMPROVE_DECISIONS, IMPROVE_ID_RE } from './improve-message';
 import { boardLabel, boardPushAuthBroken, boardPushTarget, boardQueueEnabled, deskOrigin, drain, event as recordEvent } from './board-queue';
@@ -2696,7 +2696,7 @@ export class AssistantScheduler {
       // 이어 가게 둔다 — 다시 읽으면 이미 한 쓰기를 또 한다.
       // **다른 엔진이 답하고 「Claude·GPT 몫」을 남긴 것도 표시를 옮긴다**(agy 칸 · 2026-10-15) — 그 캡처가 남은 몫을
       // 들고 회복 때 다시 돈다. 안 옮기면 10분 뒤 같은 후보를 또 넘겨 같은 답이 거듭 나간다.
-      if (out && isHeldOutcome(out) && !out.writeRan && out.engine === 'claude') {
+      if (out && mailReadsAgain(out)) {
         if (out.captureId) await dropCapture(out.captureId, '메일 후보 — 회복 뒤 다음 회차가 다시 읽음');
         this.logger.warn('Mail poll: 막혀 끝나 표시를 안 옮깁니다 — 회복 뒤 다시 읽습니다');
         return;

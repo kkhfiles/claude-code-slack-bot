@@ -183,6 +183,15 @@ export function isHeldOutcome(o: { outcome?: TurnResult } | undefined | void): b
 }
 
 /**
+ * 메일 후보 차례가 막혀 아무것도 못 하고 끝났나 — 폴러는 표시를 안 옮기고 풀린 뒤 같은 메일을 다시 읽는다(`runMailPoll`).
+ * 그래서 머리 줄도 안 올린다(`askFromBoard`) — 12/21 08:06~09:35 에 모든 엔진이 막힌 동안 답 없는 「📬 새 메일 — …」 한 줄이
+ * 10분마다 열 번 나갔다(work-assistant TSK-141.161). 두 곳이 같은 자로 재야 한쪽만 하고 사라지는 메일이 안 생긴다.
+ */
+export function mailReadsAgain(out: TurnOutcome): boolean {
+  return isHeldOutcome(out) && !out.writeRan && out.engine === 'claude';
+}
+
+/**
  * DM 차례가 끝난 뒤 봇이 그 차례의 캡처를 닫는가(2026-12-03 실장님 결정 「캡처줄 — 둘다」 중 봇 몫).
  *
  * 캡처는 `tasks.py` 쓰기나 `inbox resolve` 가 있어야 닫히는데, 세션 지시나 말씀 장부, 답 장부만 쓴 차례는
