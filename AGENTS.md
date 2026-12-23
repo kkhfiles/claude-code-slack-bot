@@ -186,7 +186,7 @@ Claude 사용량이 바닥나도 스탠리가 멈추지 않게 하는 사다리(
   - `-safe`: `--permission-mode default` + `--allowedTools` (읽기 + 편집 도구)
   - `-trust`: `--dangerously-skip-permissions` → 모든 도구 자동 승인
   - `-default`: 기본 모드로 복귀
-- 권한 거부 처리: `result.permission_denials` 감지 → Slack 버튼 (Allow [tool] / Allow All & Resume)
+- 권한 거부 처리: `result.permission_denials` 감지 → Slack 버튼 (Allow [tool] / Allow All & Resume) · 훅이 막은 것은 승인해도 또 막히므로 뺌(`hook-denial.ts`, `check:hookdenial`)
   - 승인된 도구는 `channelAlwaysApproveTools`에 등록 → `--allowedTools`에 자동 포함
   - `-default` 또는 `-reset` 시 초기화
 - Resume 우선순위: 명시적 resumeSessionId > Slack 세션 > 새 대화

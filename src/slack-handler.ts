@@ -87,6 +87,7 @@ export function toolPlain(tool: string): string {
   return '다른 도구';
 }
 import { StepLog, closesTurnCapture, isHeldOutcome, isWriteTool, outcomeFrom, type TurnOutcome, type TurnStep } from './turn-outcome';
+import { HookBlocks } from './hook-denial';
 import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, type DmOrigin, type LadderPick, type PickInput } from './engine-ladder';
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
   appendLedger, claudeSubscriptionStop, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
@@ -2117,6 +2118,7 @@ export class SlackHandler {
     // 폴러)이 `outcomeSink` 로 받는다. 실패 표시도 여기서 기다릴 수 있게 들어 둔다 — 부른 쪽이
     // 그 캡처를 곧바로 버리면(메일 폴러) 늦게 온 표시가 버린 것을 다시 「끊긴 채 닫힘」으로 만든다.
     const stepLog = new StepLog();
+    const hookBlocks = new HookBlocks();
     // 이 차례의 메시지와 도는 차례 — 반응은 자기 메시지에만 단다(새 DM 이 끊으면 대화의 메시지 자리가 바뀐다)
     const myMsg: MsgRef = { channel, ts: originalMessageTs };
     const liveTurn: LiveTurn = {
@@ -2392,6 +2394,7 @@ export class SlackHandler {
 
       for await (const event of cliProcess) {
         turnTimer.see(event);
+        hookBlocks.see(event);
         // **돈 도구를 적는다**(보류 v2) — 새 도구가 시작할 때만 처리 중 기록을 고쳐 쓴다(도구 하나에
         // 한 번). 재시작으로 끊기면 기동이 이것으로 「쓰기가 돌았나」를 가른다.
         if (stepLog.see(event)) {
@@ -2589,7 +2592,8 @@ export class SlackHandler {
           }
 
           // Handle permission denials — show approval buttons (skip in plan mode)
-          const denials = resultEvent.permission_denials || [];
+          // 안전 훅이 막은 것은 뺀다 — 승인해도 훅이 또 막는다(`hook-denial.ts`)
+          const denials = hookBlocks.approvable(resultEvent.permission_denials || []);
           if (!isPlanMode && denials.length > 0 && (resultEvent.session_id || session?.sessionId)) {
             const sid = resultEvent.session_id || session?.sessionId || '';
             awaitingUser = true;
