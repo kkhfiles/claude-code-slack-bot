@@ -231,7 +231,7 @@ interface LiveTurn {
   carried: readonly CutTurn[];
   /** 이 차례의 프로세스 — 끊는 쪽이 지금 끊는 것이 이 차례인지 맞춰 본다(아직 안 떴으면 없음) */
   handle?: TurnHandle;
-  /** 끊은 차례가 가져간 것 — 이어받은 말씀들, 이 차례의 말. 안 가져간 것은 이 차례가 끝날 때 다시 돌리게 적는다 */
+  /** 끊은 차례가 가져간 것(한 번만 — 1초 안에 말씀 둘이 오면 둘 다 이 차례를 본다) — 이어받은 말씀들, 이 차례의 말. 안 가져간 것은 이 차례가 끝날 때 다시 돌리게 적는다 */
   passedCarried?: boolean; passedSelf?: boolean;
   /** Claude 가 막혀 이 차례가 스스로 끝을 맺는 중(대체 엔진이 답하거나 모아 둠) — 넘기면 같은 말을 둘이 처리한다 */
   ownEnd?: boolean;
@@ -1986,7 +1986,8 @@ export class SlackHandler {
     if (existingProcess) {
       this.logger.info('새 DM 으로 앞 차례를 끊음', { sessionKey });
       const cut = this.liveTurns?.get(sessionKey);
-      if (cut && cut.handle === existingProcess && !cut.tally.succeeded && !cut.ownEnd && !(event as any).pushed) {
+      if (cut && cut.handle === existingProcess && !cut.passedCarried && !cut.tally.succeeded && !cut.ownEnd
+        && !(event as any).pushed) {
         cut.passedCarried = true;
         cut.passedSelf = cut.carryable;
         carried = [...cut.carried,
@@ -2689,6 +2690,8 @@ export class SlackHandler {
       // **DM 폴백 — Claude 가 끝난 뒤**(엔진 폴백 5단계): 한도 · 과부하로 막혔거나 띄우기 전에 건너뛰었으면
       // 다음 칸으로 넘긴다. 쓰기가 돌았어도 넘긴다 — 「이미 한 것」을 같이 준다. 다 막혔으면(`hold`)
       // 아래 예전 한도 길이 실패 표시와 안내를 맡는다. Claude 의 보통 오류는 안 넘긴다(예전 오류 길).
+      // 한도 글을 받은 직후 끊겨 다음 차례가 이미 이 말을 가져갔으면 막힌 차례로 안 다룬다 — 대체 엔진이 같은 말을 또 처리한다
+      if (liveTurn.passedSelf) { rateLimitInfo = null; rateLimitMessageText = undefined; limitSeen = false; }
       const claudeLimited = !!(rateLimitInfo || rateLimitMessageText || limitSeen);
       if (claudeSkipped || claudeLimited) liveTurn.ownEnd = true;
       // 중단이 결과도 예외도 없이 스트림만 닫은 경우 — `ok` 로 읽히면 끊긴 말이 「정상 끝」으로 닫힌다

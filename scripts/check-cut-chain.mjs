@@ -375,7 +375,38 @@ try {
     eq('끝맺은 뒤 기록이 비었음', Object.keys(JSON.parse(fs.readFileSync(ENV.INFLIGHT_SESSIONS_FILE, 'utf-8'))), []);
   }
 
-  // ================================================================ ⑪ 끊김이 없으면 예전 그대로
+  // ================================================================ ⑪ 1초 안에 말씀 둘이 옴 — 앞 말씀은 한쪽에만 넘어감
+  {
+    reset({ queue: [working('recall b2a'), answer('답 하나\n[앞 말씀 1 답함]'), answer('답 둘\n[앞 말씀 1 답함]')] });
+    const t = withDrain(makeHandler());
+    const a = t.dm(Q1); await running(1);
+    await Promise.all([a, t.dm(Q2), t.dm(Q3)]);
+    eq('앞 말씀을 받은 차례는 하나', claudeCalls.slice(1).filter((c) => String(c.prompt).includes(Q1)).length, 1);
+  }
+
+  // ================================================================ ⑫ 한도 글을 받은 직후 끊김 — 앞 말씀을 두 차례가 함께 처리하지 않음
+  {
+    const cutAtLimit = [ev.init, { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour' } }, { sleep: 400 }];
+    reset({ queue: [cutAtLimit, answer('답이에요\n[앞 말씀 1 답함]')] });
+    fs.rmSync(ENV.ENGINE_STATE_FILE, { force: true });
+    process.env.DM_FALLBACK = 'on';
+    const t = withDrain(makeHandler());
+    const got = [];
+    t.h.runDmFallback = async (a) => {
+      got.push(`${a.cutNote}${a.finalPrompt}`);
+      await a.say({ text: '답이에요\n[앞 말씀 1 답함]' });
+      return { result: 'ok', steps: [], writeRan: false, answer: '답' };
+    };
+    const a = t.dm(Q1); await running(1);
+    await Promise.all([a, t.dm(Q2)]);
+    delete process.env.DM_FALLBACK;
+    fs.rmSync(ENV.ENGINE_STATE_FILE, { force: true });
+    const all = [...got, ...claudeCalls.slice(1).map((c) => String(c.prompt))];
+    eq('앞 말씀을 처리한 차례는 하나', all.filter((p) => p.includes(Q1)).length, 1);
+    eq('다시 돌릴 것도 없음', failedIds(), []);
+  }
+
+  // ================================================================ ⑬ 끊김이 없으면 예전 그대로
   {
     reset({ queue: [answer('했어요')] });
     const t = withDrain(makeHandler());
