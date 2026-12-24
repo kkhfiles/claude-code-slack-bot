@@ -169,8 +169,8 @@ const OKR = { text: '잘 됐다', costUsd: 0, sessionId: 's', subtype: 'success'
 // ── codex 한 차례 — 가짜 codex 로 실행해서 잰다 (2026-10-14) ─────────────
 const fake = makeFakeCodex();
 const wa = await import('../dist/work-assistant.js');
-const { engineState } = await import('../dist/engine-state.js');
-const { codexQuota, applyQuota } = await import('../dist/codex-quota.js');
+const { engineState, EngineState } = await import('../dist/engine-state.js');
+const { codexQuota, applyQuota, CodexQuota } = await import('../dist/codex-quota.js');
 const { primaryReadOnly } = await import('../dist/assistant-scheduler.js');
 const resetEngine = () => fs.rmSync(engineFile, { force: true });
 // 부르는 쪽이 얹은 값만 닿아야 한다 — 이 프로세스에 같은 이름이 있으면 「닿았다」를 못 가른다.
@@ -312,6 +312,61 @@ try {
     resetEngine();
     codexQuota.forget();
     codexQuota.fetch = async () => null;
+  }
+
+  // ⑥-2 조회가 고장 난 채 두 시간이 지나면 막힘만 믿지 않고 작은 호출로 한 번 떠 본다 (ic-20261224-3).
+  //   12/18 08:15 에 확인한 막힘이 codex 새 판의 조회 거부로 안 지워져, 사용량이 돌아온 12/21 08:31 의 DM 이 GPT 를 건너뛰었다.
+  {
+    const H = 3600_000;
+    const T0 = Date.parse('2026-12-18T08:15:27+09:00');
+    let t = T0;
+    const until = Date.parse('2026-12-23T06:01:44+09:00') / 1000;
+    const store = new EngineState({ file: path.join(path.dirname(engineFile), 'probe-state.json'),
+      legacyFile: path.join(path.dirname(engineFile), 'probe-none.json'), now: () => t });
+    const broken = async () => ({ error: 'unknown configuration field (시험)' });
+    const full = async () => ({ primary: { used_percent: 10 }, secondary: { used_percent: 100, resets_at: until }, reached: null });
+    const calls = async (fn) => { const n = fake.calls().length; await fn(); return fake.calls().slice(n); };
+    const q = new CodexQuota({ store, now: () => t, fetch: full });
+    await q.refresh();
+    let opened = 0;
+    const off = store.subscribe(() => { if (!store.isBlocked('codex')) opened += 1; });
+
+    q.fetch = broken;
+    t = T0 + 1.9 * H;
+    eq('두 시간이 안 됐으면 안 떠 본다', [(await calls(() => q.refresh())).length, store.isBlocked('codex')], [0, true]);
+
+    process.env.FAKE_CODEX_MODE = 'usage-event';
+    t = T0 + 3 * H;
+    eq('두 시간 넘게 못 읽으면 한 번 떠 본다 — 또 한도면 막힘과 풀리는 시각이 그대로',
+      [(await calls(() => q.refresh())).length, store.isBlocked('codex'), store.blocked('codex')?.until >= until], [1, true, true]);
+    eq('또 한도면 도중에도 막힘이 풀리지 않는다(엔진 안내가 안 나감)', opened, 0);
+    t += 1 * H;
+    eq('떠 본 지 두 시간 안에는 다시 안 떠 본다', (await calls(() => q.refresh())).length, 0);
+
+    process.env.FAKE_CODEX_MODE = 'fail';
+    t += 1.5 * H;
+    eq('한도가 아닌 실패면 막힘을 그대로 둔다', [(await calls(() => q.refresh())).length, store.isBlocked('codex')], [1, true]);
+
+    process.env.FAKE_CODEX_MODE = 'ok';
+    t = Date.parse('2026-12-21T08:31:48+09:00');
+    const c = await calls(() => q.refresh());
+    eq('12/21 08:31 모양 — 떠 본 것이 되면 막힘이 지워진다', [c.length, store.isBlocked('codex')], [1, false]);
+    const a = c[0]?.argv ?? [];
+    ok(`떠 보기는 읽기 전용 · 웹 검색 끔 (받음 ${a.join(' ')})`,
+      a[a.indexOf('-s') + 1] === 'read-only' && !a.includes('--add-dir') && a.includes('web_search=disabled'));
+    t += 3 * H;
+    eq('막혀 있지 않으면 조회가 고장이어도 안 떠 본다', (await calls(() => q.refresh())).length, 0);
+
+    store.recordBlocked('codex', { kind: 'overload' });
+    t += 0.1 * H;
+    eq('과부하 막힘은 안 떠 본다', (await calls(() => q.refresh())).length, 0);
+    store.recordOk('codex');
+    store.recordBlocked('codex', { kind: 'usage', until: t / 1000 + 100 * 3600 });
+    t += 3 * H;
+    q.fetch = async () => ({ primary: { used_percent: 10 }, secondary: { used_percent: 100, resets_at: t / 1000 + 9000 } });
+    eq('조회가 되면 안 떠 본다', [(await calls(() => q.refresh())).length, store.isBlocked('codex')], [0, true]);
+    off();
+    process.env.FAKE_CODEX_MODE = 'ok';
   }
 
   // ⑦ Claude 가 막혀 있다고 엔진 상태가 말하면 1차를 안 띄운다

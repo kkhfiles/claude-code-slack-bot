@@ -17,11 +17,17 @@
  * **못 읽으면 「모름」이다 — 막지 않는다.** 파이썬 · 패키지가 없거나 조회가 실패하면 폴백은 예전처럼
  * codex 를 불러 본다(모른다고 멈추면 조회 하나가 고장 나 폴백 전체가 선다). **절대 안 던진다.**
  * 못 읽었을 때는 막힘을 지우지도 않는다. 읽었고 남은 양이 있으면 사용량 소진 막힘만 지운다(`applyQuota`).
+ *
+ * **못 읽는 채로 두 시간이 넘으면 적힌 막힘만 믿지 않고 작은 호출로 한 번 떠 본다**(`probe`, 2026-12-24 실장님 결정
+ * 고침반영 「고침」, ic-20261224-3) — codex 새 판이 조회를 거부해 12/18 의 막힘이 안 지워졌고, 사용량이 일찍 돌아온
+ * 12/21 의 DM 이 GPT 를 건너뛰었다. **막힘을 먼저 지우지 않는다** — 지웠다가 또 막히면 엔진 안내가 DM 에 두 줄 나간다.
  */
 import { spawn, execSync } from 'child_process';
+import * as os from 'os';
 import { pythonCommand } from './python-command';
 import { Logger } from './logger';
 import { engineState, type EngineState } from './engine-state';
+import { codexTurn } from './work-assistant';
 
 const logger = new Logger('CodexQuota');
 
@@ -45,6 +51,10 @@ export type QuotaVerdict = 'exhausted' | 'ok' | 'unknown';
 export const QUOTA_TTL_MS = 5 * 60_000;
 /** 조회 한 번의 상한 — 넘으면 트리째 죽이고 「모름」. */
 export const QUOTA_TIMEOUT_MS = 20_000;
+/** 막힘을 이만큼 확인하지 못했으면 한 번 떠 본다 — 떠 보는 간격도 이것. */
+export const PROBE_AFTER_SEC = 2 * 60 * 60;
+/** 떠 보기 한 번의 상한 — 그 차례의 답이 이만큼 늦을 수 있다. */
+export const PROBE_TIMEOUT_MS = 60_000;
 
 /**
  * 조회 결과를 엔진 상태에 옮긴다. 창 하나라도 100% 이거나 `reached` 가 차 있으면 `exhausted` —
@@ -142,6 +152,8 @@ export interface CodexQuotaOptions {
 export class CodexQuota {
   private last: { at: number; verdict: QuotaVerdict } | null = null;
   private inflight: Promise<QuotaVerdict> | null = null;
+  /** 마지막으로 떠 본 시각(epoch 초). */
+  private probedAt = 0;
 
   /** 시험이 갈아 끼운다 — 운영은 `fetchCodexQuota`. */
   fetch: () => Promise<CodexQuotaData | null>;
@@ -153,6 +165,7 @@ export class CodexQuota {
   /** 앞 답을 잊는다 — 시험이 쓴다. */
   forget(): void {
     this.last = null;
+    this.probedAt = 0;
   }
 
   private now(): number {
@@ -165,6 +178,25 @@ export class CodexQuota {
   }
 
   /**
+   * 사용량 막힘을 두 시간 넘게 확인하지 못했으면 작은 호출로 떠 본다 — 됐으면 참. 막힘은 `codexTurn` 이 적는다
+   * (되면 지우고 · 또 한도면 풀리는 시각을 지킨 채 다시 적고 · 그 밖의 실패는 그대로).
+   */
+  private async probe(store: EngineState): Promise<boolean> {
+    const rec = store.load().engines.codex;
+    const now = Math.floor(this.now() / 1000);
+    const b = rec.blocked;
+    if (b?.kind !== 'usage' || b.until === null || b.until <= now) return false;
+    const seen = Math.max(b.since, rec.util?.five_hour_at ?? 0, rec.util?.seven_day_at ?? 0, this.probedAt);
+    if (now - seen < PROBE_AFTER_SEC) return false;
+    this.probedAt = now;
+    const r = await codexTurn('「확인」 한 낱말로만 답한다.', {
+      workingDirectory: os.tmpdir(), sandbox: 'read-only', effort: 'low', noWeb: true, timeoutMs: PROBE_TIMEOUT_MS, store,
+    });
+    logger.warn('codex 한도를 두 시간 넘게 못 읽어 한 번 떠 봤습니다', { kind: r.kind, ms: r.ms, detail: r.detail });
+    return r.kind === 'ok';
+  }
+
+  /**
    * 5분이 지났으면 다시 묻고 엔진 상태에 옮긴다 — 판정을 돌려준다. **절대 안 던진다.**
    * 실패도 5분 동안 기억한다(고장 난 조회를 차례마다 20초씩 기다리지 않게).
    */
@@ -174,10 +206,16 @@ export class CodexQuota {
     if (this.inflight) return this.inflight;
     this.inflight = (async () => {
       let verdict: QuotaVerdict = 'unknown';
+      const store = this.opts.store ?? engineState;
       try {
-        verdict = applyQuota(await this.fetch(), this.opts.store ?? engineState);
+        verdict = applyQuota(await this.fetch(), store);
       } catch (err: any) {
         logger.warn('codex 한도를 못 읽었습니다 — 모름으로 봅니다', { err: String(err?.message ?? err) });
+      }
+      try {
+        if (verdict === 'unknown' && await this.probe(store)) verdict = 'ok';
+      } catch (err: any) {
+        logger.warn('codex 떠 보기가 넘어졌습니다 — 막힘은 그대로 둡니다', { err: String(err?.message ?? err) });
       }
       this.last = { at: this.now(), verdict };
       if (verdict === 'exhausted') logger.warn('codex 한도 소진 — 풀릴 때까지 codex 폴백을 건너뜁니다');
