@@ -894,6 +894,8 @@ export class ProcessMemoryWatchdog {
    *   30분이 지나면 다시 본다
    */
   private async easedBeforeSend(decision: Decision, systemHigh: boolean): Promise<boolean> {
+    // 시스템 커밋이 기준을 넘은 고점이면 늘 보낸다 — 그 고점은 이미 판정한 것으로 쳐서, 여기서 빼면 내려올 때까지 아무도 안 알린다
+    if (systemHigh) return false;
     if (decision.kind === 'kill' && decision.target) {
       const { pid, name } = decision.target;
       const mb = await this.getProcessMB(pid);
@@ -902,7 +904,7 @@ export class ProcessMemoryWatchdog {
       this.logger.info(`폭주 알림 안 보냄 — ${name} (PID ${pid}) ${mb === null ? '끝남' : `${mb} MB 로 내려옴`}`);
       return true;
     }
-    if (decision.source !== 'rule' || systemHigh) return false;
+    if (decision.source !== 'rule') return false;
     const now = await this.getSystemCommitStatus();
     if (!now || now.usagePct >= this.thresholdPct) return false;
     this.record({ phase: 'watch-only', route: 'runaway', pct: now.usagePct });
@@ -1477,8 +1479,8 @@ export class ProcessMemoryWatchdog {
     try {
       process.kill(pid, 0); // Signal 0 = check existence
       return true;
-    } catch {
-      return false;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException)?.code === 'EPERM';   // 권한이 없을 뿐 살아 있음
     }
   }
 

@@ -234,6 +234,15 @@ const TOP = [
   wd.stop();
 }
 {
+  // ⑩-1 시스템 커밋이 기준을 넘은 고점이면 대상이 조금 내려와도 보낸다 — 빼면 87% 아래로 내려올 때까지 알릴 길이 없다
+  const RUN = [{ pid: 32, name: 'python', commitMB: 7300, startTicks: '1' }, ...TOP.slice(1)];
+  const { wd, sent } = await oneRound({ reviewer: async () => null, pctSeq: [94], top: RUN });
+  wd.getProcessMB = async () => 6900;
+  await wd.checkMemory();
+  eq('⑩-1 94% 고점에서는 내려왔어도 알린다', sent.length, 1);
+  wd.stop();
+}
+{
   // ⑪ 다시 커지면 다음 회차가 알린다 — 12/24 12:07 모양(7.2GB 에서 12GB 로)
   const RUN = [{ pid: 32, name: 'python', commitMB: 7224, startTicks: '1' }, ...TOP.slice(1)];
   const { wd, sent } = await oneRound({ reviewer: async () => null, pctSeq: [78.9], top: RUN });

@@ -4791,7 +4791,7 @@ export class AssistantScheduler {
     const quiet = isDaily && syncAllGood({
       failed: failedOf.size, timedOut: timedOutTypes.length, noOutput: noOutputTypes.length,
       // 한도로 미룬 것과 앞 종류를 기다리는 것은 모두 재시도 큐에 들어 저절로 다시 돈다 — 손대실 것이 없다(12/24 알림 가르기).
-      // 끝내 실패하면 `errorCollector` 가 「시스템 이슈」로 올린다
+      // 재시도까지 실패하면 그때 알린다(`runAnalysisRetry`)
       deferred: 0, waiting: 0, saves: completedTypes.map((t) => saveOf.get(t)),
     });
     const head = isDaily ? `📊 ${label}에서 확인하실 게 있어요\n완료` : `📊 ${label} 완료`;
@@ -5215,12 +5215,14 @@ export class AssistantScheduler {
     if (carry.length > 0) {
       lines.push(`🚧 한도로 다음 재시도에 넘김: ${carry.map((e) => e.type).join(', ')}`);
     }
-    this.quietNews(lines.join('\n'));
+    // 끝내 못 낸 종류가 있으면 알린다 — 시스템 이슈는 다음 날 브리핑 끝에야 보이고, 한도 글이면 종류 이름이 묻힌다(`issue-summary.ts`)
+    if (failed.length > 0) await this.sendMessage(lines.join('\n')).catch(() => {});
+    else this.quietNews(lines.join('\n'));
   }
 
   /**
-   * 저절로 이어지는 정기 분석의 소식 — DM 없이 로그에만(work-assistant TSK-141.161). 한도로 미룸, 재시도 끝남은 실장님이 손대실 것이
-   * 없고, 재시도까지 실패한 종류는 `errorCollector` 가 「시스템 이슈」로 올린다(위 두 자리).
+   * 저절로 이어지는 정기 분석의 소식 — DM 없이 로그에만(work-assistant TSK-141.161). 한도로 미룸, 재시도가 다 잘 됨.
+   * 재시도까지 실패한 종류가 있으면 DM 으로 가고, 계획이 밀려 안 돌면 PC 작업 점검이 잡는다(`pc-jobs.py` judge_retry_plans).
    */
   private quietNews(text: string): void {
     this.logger.info(`알림 없이 남김 — ${text.replace(/\n/g, ' / ')}`);
