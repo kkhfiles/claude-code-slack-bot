@@ -872,17 +872,42 @@ export class ProcessMemoryWatchdog {
     });
     this.logger.info(`판정 ${route} → ${decision.kind}(${decision.source}) ${decision.target ? `${decision.target.name} PID ${decision.target.pid}` : ''} — ${decision.reason}`);
 
-    if (decision.kind === 'kill' && decision.target) {
-      await this.sendKillConfirmation(decision.target, status, route, decision, extra);
-      return;
-    }
-    if (route === 'runaway') {
+    if (route === 'runaway' && decision.kind !== 'kill') {
       // 기다리기로 한 폭주 — 1GB 넘게 더 커지기 전엔 다시 안 묻는다(3분마다 같은 DM 방지)
       for (const c of candidates.filter(x => x.commitMB >= this.processThresholdMB)) {
         this.waitedAt.set(c.pid, { mb: c.commitMB, at: Date.now() });
       }
     }
+    if (route === 'runaway' && await this.easedBeforeSend(decision, systemHigh)) return;
+    if (decision.kind === 'kill' && decision.target) {
+      await this.sendKillConfirmation(decision.target, status, route, decision, extra);
+      return;
+    }
     await this.sendAlert(status, decision, candidates, extra);
+  }
+
+  /**
+   * 폭주 알림을 보내기 직전에 다시 잰다 — 손대실 것이 없으면 보내지 않고 기록만(work-assistant TSK-141.161).
+   * - 종료 대상: AI 검토 사이 기준 아래로 내려왔거나 끝났으면 — 12/22 19:14, 12/23 16:02 에 5.3GB, 5.4GB 로 내려온 뒤 알림이
+   *   갔다. 다시 커지면 다음 회차(3분)가 다시 판정한다. **못 재면 보낸다**
+   * - 두고 보는 대화형 터미널: 시스템 커밋이 판정 때도 지금도 기준 아래면 — 끄지도 여쭙지도 않는 소식(12/22 16:26). 1GB 더 커지거나
+   *   30분이 지나면 다시 본다
+   */
+  private async easedBeforeSend(decision: Decision, systemHigh: boolean): Promise<boolean> {
+    if (decision.kind === 'kill' && decision.target) {
+      const { pid, name } = decision.target;
+      const mb = await this.getProcessMB(pid);
+      if (mb === null ? await this.isProcessAlive(pid) : mb >= this.processThresholdMB) return false;
+      this.record({ phase: 'eased', route: 'runaway', pid, name, mb });
+      this.logger.info(`폭주 알림 안 보냄 — ${name} (PID ${pid}) ${mb === null ? '끝남' : `${mb} MB 로 내려옴`}`);
+      return true;
+    }
+    if (decision.source !== 'rule' || systemHigh) return false;
+    const now = await this.getSystemCommitStatus();
+    if (!now || now.usagePct >= this.thresholdPct) return false;
+    this.record({ phase: 'watch-only', route: 'runaway', pct: now.usagePct });
+    this.logger.info(`폭주 알림 안 보냄 — 대화형 터미널을 두고 봄 · 커밋 ${now.usagePct}%`);
+    return true;
   }
 
   private async sendAlert(status: CommitStatus, decision: Decision, candidates: Candidate[],

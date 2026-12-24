@@ -161,7 +161,9 @@ function harness({ results = [], rl = fakeReportLog(), onSpawn } = {}) {
   sched.launchPipelineRunner = async (...a) => { launches.push(a); };  // 진짜 러너를 안 띄운다
   // 뒤쪽 타입을 폴백이 받을 수 있나 — 기본은 「못 받음」(codex 도 막힘 · 한도 조회를 실제로 안 부른다).
   sched.analysisFallbackOpen = async () => false;
-  return { sched, spawns, sent, launches, rl };
+  const news = [];   // DM 없이 로그에만 남는 소식
+  sched.quietNews = (t) => { news.push(t); };
+  return { sched, spawns, sent, news, launches, rl };
 }
 
 const WORKED = { text: '보고서를 썼다', costUsd: 0.01, sessionId: 's1', subtype: 'success', isError: false, toolCalls: 4 };
@@ -1057,7 +1059,9 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   await gr.sched.runAnalysisGroup('saturday-00:00', ['probe'], { slot: '2026-10-03', trigger: 'scheduled' });
   qOut = q.queue[0].run.out;
   await gr.sched.runAnalysisRetry(q.schedule, q.origin, q.queue);
-  const rline = gr.sent.find((t) => t.startsWith('📊 재시도 완료')) ?? '';
+  // 한도로 미룸과 재시도 끝남은 손대실 것이 없어 DM 없이 로그에만(work-assistant TSK-141.161)
+  ok(`한도와 재시도 소식은 DM 으로 안 감 — ${gr.sent.join(' | ')}`, !gr.sent.some((t) => /재시도/.test(t)));
+  const rline = gr.news.find((t) => t.startsWith('📊 재시도 완료')) ?? '';
   ok(`재시도 완료 줄에 저장 결과 — 받음 ${rline}`, rline.includes('probe(저장 complete)'));
 }
 
@@ -1232,7 +1236,7 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   errorCollector.getAndClear();
   const rr = harness({ rl: NOOUT(), results: [SESSION_ERR] });
   await rr.sched.runAnalysisRetry('saturday-00:00', slot, [{ type: 'probe', run: null }]);
-  ok('재시도 실패 줄', (rr.sent.find((t) => t.startsWith('📊 재시도')) ?? '').includes('⚠️ 재시도 실패: probe'));
+  ok('재시도 실패 줄', (rr.news.find((t) => t.startsWith('📊 재시도')) ?? '').includes('⚠️ 재시도 실패: probe'));
   const retryIssues = errorCollector.getAndClear().map((e) => e.message);
   ok(`재시도 실패는 시스템 이슈에 종류 · 예정일 · 결과 · 저장 상태 · 받음 ${JSON.stringify(retryIssues)}`,
     retryIssues.some((m) => m.includes('분석 재시도 실패 (probe 2026-10-03)') && m.includes('error') && m.includes('저장 no-output')));
@@ -1283,7 +1287,7 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   resetJournal();
   const rl = fakeReportLog();
   const LIMITED = { ...WORKED, sessionId: 'sK', rateLimited: true };
-  const { sched, spawns, sent } = harness({ rl, results: [LIMITED, WORKED] });
+  const { sched, spawns, news } = harness({ rl, results: [LIMITED, WORKED] });
   let captured = null;
   sched.scheduleAnalysisRetry = (schedule, origin, queue) => { captured = { schedule, origin, queue }; };
   const run = (type, n) => ({ runId: `2026-12-19-${type}-${n}`, out: path.join(STATE, 'tmp', `c-${n}.md`), type, slot: '2026-12-19' });
@@ -1296,7 +1300,7 @@ const LIMIT = (sid = 'sL') => ({ ...WORKED, sessionId: sid, rateLimited: true, r
   eq('러너 종 한도 뒤 — 남은 러너 종은 회차를 든 채 다음 계획으로',
     captured && captured.queue.map((q) => [q.type, q.run && q.run.runId]), [['kg-regression', '2026-12-19-kg-regression-c']]);
   eq('넘긴 칸은 requeue 줄', journal().filter((r) => r.kind === 'requeue').map((r) => [r.type, r.why]), [['kg-regression', 'limit']]);
-  ok('메시지가 넘긴 종을 적는다', sent.some((t) => t.includes('한도로 다음 재시도에 넘김: kg-regression')));
+  ok('메시지가 넘긴 종을 적는다', news.some((t) => t.includes('한도로 다음 재시도에 넘김: kg-regression')));
 }
 {
   // 러너가 아닌 종까지 한도 — 폴백도 막힌 것이라 남은 칸을 모두 넘긴다(시도하지 않음)

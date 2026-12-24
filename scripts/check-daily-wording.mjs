@@ -50,6 +50,8 @@ const sched = read('assistant-scheduler.ts');
 ok('브리핑에 추정 비용 줄 없음', !sched.includes('💰 *비용*') && !/formatCostLine\(\)/.test(sched));
 ok('브리핑 끝 칸이 출처를 한국어로 적음', /issueSourceLabel\(g\.source\)/.test(sched));
 ok('동기화 소식이 syncAllGood 로 거름', /const quiet = isDaily && syncAllGood\(/.test(sched) && /if \(quiet\)/.test(sched));
+ok('한도로 미뤄 저절로 다시 도는 것만으로는 안 보냄', /deferred: 0, waiting: 0, saves:/.test(sched));
+ok('재시도까지 실패한 것은 시스템 이슈로 올림', (sched.match(/`분석 재시도 실패 \(/g) || []).length === 2);
 
 // ── 3. NAS ───────────────────────────────────────────────────────────────
 const all = ['assistant-scheduler.ts', 'nas-confirm.ts', 'slack-handler.ts'].map(read).join('\n');

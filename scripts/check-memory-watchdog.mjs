@@ -162,6 +162,7 @@ async function oneRound({ reviewer, pctSeq, top, delaySec = 600, aiActs = false 
   wd.getProcessTable = async () => ROWS.map((r) => (r.pid === BOT ? { ...r, pid: process.pid } : r.ppid === BOT ? { ...r, ppid: process.pid } : r));
   wd.reportKnownIssues = async () => {};
   wd.isProcessAlive = async () => true;
+  wd.getProcessMB = async (pid) => top.find((p) => p.pid === pid)?.commitMB ?? null;
   const kills = [];
   wd.killIfSame = (pid) => { kills.push(pid); return 'killed'; };
   return { wd, sent, updated, kills };
@@ -212,6 +213,52 @@ const TOP = [
   await new Promise((r) => setTimeout(r, 400));
   eq('② 폭주 33GB(동기화 계보) → AI 실패여도 규칙대로 끊는다', kills, [32]);
   wd.stop();
+}
+{
+  // ⑩ 보내기 직전에 다시 잼 — 12/23 16:02 는 7211MB 로 판정한 뒤 5435MB 로 내려왔는데 알림이 갔다
+  const RUN = [{ pid: 32, name: 'python', commitMB: 7211, startTicks: '1' }, ...TOP.slice(1)];
+  const { wd, sent, kills } = await oneRound({ reviewer: async () => null, pctSeq: [75.7], top: RUN });
+  let now = 5435;
+  wd.getProcessMB = async () => now;
+  await wd.checkMemory();
+  eq('⑩ 내려왔으면 알림도 종료 예약도 없다', [sent.length, wd.pendingKills.size, kills.length], [0, 0, 0]);
+  const last = fs.readFileSync(process.env.MEMORY_WATCHDOG_EVENTS_FILE, 'utf-8').trim().split('\n').map(JSON.parse).pop();
+  eq('⑩ 안 보낸 것도 기록에 남는다', [last.phase, last.mb], ['eased', 5435]);
+  now = null;
+  wd.isProcessAlive = async () => false;
+  await wd.checkMemory();
+  eq('⑩ 이미 끝났으면 안 보낸다', sent.length, 0);
+  wd.isProcessAlive = async () => true;
+  await wd.checkMemory();
+  eq('⑩ 못 재면 보낸다', [sent.length, wd.pendingKills.size], [1, 1]);
+  wd.stop();
+}
+{
+  // ⑪ 다시 커지면 다음 회차가 알린다 — 12/24 12:07 모양(7.2GB 에서 12GB 로)
+  const RUN = [{ pid: 32, name: 'python', commitMB: 7224, startTicks: '1' }, ...TOP.slice(1)];
+  const { wd, sent } = await oneRound({ reviewer: async () => null, pctSeq: [78.9], top: RUN });
+  wd.getProcessMB = async () => 6000;
+  await wd.checkMemory();
+  wd.getProcessMB = async () => 12000;
+  await wd.checkMemory();
+  eq('⑪ 다시 커진 폭주는 알린다', sent.length, 1);
+  wd.stop();
+}
+{
+  // ⑫ 두고 보는 대화형 터미널 — 커밋이 기준 아래면 안 보내고, 판정하는 사이 기준을 넘으면 보낸다(12/22 16:26)
+  const TERM = [{ pid: 41, name: 'WindowsTerminal', commitMB: 11857, startTicks: '1' }, ...TOP.slice(1)];
+  const { wd, sent } = await oneRound({ reviewer: async () => null, pctSeq: [84.2, 73.8], top: TERM });
+  await wd.checkMemory();
+  eq('⑫ 84.2% 에서 내려오면 안 보낸다', sent.length, 0);
+  let judged = 0;
+  wd.getProcessTable = async () => { judged += 1; return ROWS; };
+  await wd.checkMemory();
+  eq('⑫ 커지지 않으면 3분마다 다시 판정하지도 않는다', judged, 0);
+  wd.stop();
+  const up = await oneRound({ reviewer: async () => null, pctSeq: [84.2, 91], top: TERM });
+  await up.wd.checkMemory();
+  eq('⑫ 그 사이 기준을 넘으면 보낸다', up.sent.length, 1);
+  up.wd.stop();
 }
 {
   // ⑦ 터미널 11.2GB — 95% 에서는 알림만 · 같은 크기로 97% 가 되면 다시 판정해 끊는다
