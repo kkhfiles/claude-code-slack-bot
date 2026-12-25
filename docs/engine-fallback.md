@@ -186,7 +186,11 @@ Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop �
 - **사람이 적은 멈춤** — 살아 있으면 안 덮는다. 쓰기는 파이썬과 같은 잠금 파일(`<파일>.lock`) 안에서. 깨진 파일은 안 덮는다
 - **알림** — 막힘 하나에 실장 DM 한 통, 슬랙 전송이 된 뒤에 `notified` 를 적는다(못 보냈으면 다음 감지 때 다시). 앞 자동 멈춤이 풀린 지 6시간 안(경계 포함)이면 같은 막힘
 - **연습** — `.engine-drill.json` 의 `"claude": "subscription"`(API 오류 표시 없이 재생). 멈춤은 연습이 끝나는 시각까지만, 알림 없이
-- **검사** — `check:substop`, `check:dmfallback`(②-2)
+- **로그인 기한이 끝난 글**(2026-12-25, work-assistant ic-20261225-3) — 「… this login reached its time limit …」도 같은 길로 넘긴다(`isLoginExpiredText`). 전에는 이 영어 글을 답으로 올렸다
+  - 멈춤에 `login: true` 를 달고 「결제나 구독 상태」 알림은 안 보낸다. 로그인 안내는 봇의 한 시간 점검이 보내고, 세나 스위치 `login_alert` 가 켜져 있고 세나 점검이 아는 만료면 쉰다(`senaKnowsLoginExpired`). 기한이 남았는데 갱신이 거절된 것은 봇이 알린다
+  - 넘길 엔진이 없으면 시각 대신 `claude auth login` 을 한국어로 답한다. 사람이 하신 말씀에는 매번, 봇이 넣은 차례에는 한 번
+  - 터미널에서 다시 로그인하시면 멈춤을 바로 걷고 밀린 말씀을 돌린다(`clearLoginStop`, `AccountManager.onSynced`). 사람이 적은 멈춤과 구독 접근 막힘은 안 걷는다
+- **검사** — `check:substop`, `check:dmfallback`(②-2, ②-3), `check:login`
 
 ## 엔진 상태 공유 — 파이썬과 같은 파일(2026-10-19)
 

@@ -32,7 +32,7 @@ process.env.WORK_ASSISTANT_STATE = path.join(TMP, 'state');
 process.env.ENGINE_DRILL_FILE = path.join(TMP, 'drill.json');
 
 const { isSubscriptionOffText, resultErrorText } = require(path.join(DIST, 'rate-limit-utils.js'));
-const { recordAutoSubscriptionStop, markAutoSubscriptionNotified, claudeSubscriptionStop, onAutoSubscriptionStop,
+const { recordAutoSubscriptionStop, markAutoSubscriptionNotified, claudeSubscriptionStop, onAutoSubscriptionStop, clearLoginStop, claudeLoginStopped,
   AUTO_SUB_STOP_SEC, AUTO_SUB_STOP_SAME_SEC } = require(path.join(DIST, 'dm-fallback.js'));
 const { ClaudeTap, thrownClaudeBlock } = require(path.join(DIST, 'engine-tap.js'));
 const { EngineState } = require(path.join(DIST, 'engine-state.js'));
@@ -158,6 +158,24 @@ new ClaudeTap(store, 'claude-api').see({ type: 'assistant', error: 'oauth_org_no
 ok('탭 — 크레딧 칸의 오류 칸은 구독 멈춤이 아님', !fs.existsSync(real));
 new ClaudeTap(store, 'claude').see({ type: 'result', is_error: true, result: "You've hit your weekly limit · resets 10am" });
 ok('탭 — 한도 글은 예전처럼 엔진 상태에', store.isBlocked('claude'));
+
+// 로그인 기한이 끝남(2026-12-25, work-assistant ic-20261225-3) — 같은 멈춤 파일에 적되 「결제나 구독을 봐 주세요」 알림은 안 보낸다
+const LOGIN = 'Claude Code returned an error result: Failed to authenticate: this login reached its time limit and cannot be renewed. '
+  + 'Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs';
+ok('로그인 끝남 글을 앎', isSubscriptionOffText(LOGIN));
+fs.rmSync(file, { force: true });
+const nL = notes.length;
+const l1 = recordAutoSubscriptionStop(LOGIN, T0, dir);
+eq('로그인 — 한 시간 막힘, 구독 알림 없음', [l1.kind, l1.until - T0, notes.length], ['auth', AUTO_SUB_STOP_SEC, nL]);
+eq('로그인 — 멈춤 표시', [claudeLoginStopped(T0 + 1, dir), claudeLoginStopped(l1.until + 1, dir)], [true, false]);
+recordAutoSubscriptionStop(OFF, T0 + 60, dir);
+eq('로그인 뒤 구독이 막힘 — 다른 막힘이라 알림', [notes.length, claudeLoginStopped(T0 + 61, dir)], [nL + 1, false]);
+eq('구독 멈춤은 로그인으로 안 걷음', [clearLoginStop(dir), claudeSubscriptionStop(T0 + 61, dir) !== null], [false, true]);
+write({ claude: { until: T0 + 86400, why: '실장님 말씀', at: T0 }, codex: { until: T0 + 99, why: '사람', at: T0 } });
+eq('사람이 적은 멈춤도 안 걷음', [clearLoginStop(dir), Object.keys(read())], [false, ['claude', 'codex']]);
+write({ codex: { until: T0 + 99, why: '사람', at: T0 } });
+recordAutoSubscriptionStop(LOGIN, T0, dir);
+eq('다시 로그인하심 — 로그인 멈춤만 걷음', [clearLoginStop(dir), Object.keys(read())], [true, ['codex']]);
 
 // 던진 오류 — 엔진 상태가 아니라 멈춤 파일
 const store2 = new EngineState({ file: path.join(TMP, 'thrown-engine.json'), legacyFile: path.join(TMP, 'thrown-legacy.json') });

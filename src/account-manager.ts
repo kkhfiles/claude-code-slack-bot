@@ -29,6 +29,31 @@ const TOKEN_URL = 'https://platform.claude.com/v1/oauth/token';
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
 const TOKEN_EXPIRY_BUFFER_MS = 90 * 60 * 1000; // Refresh 90 minutes before expiry (> 1h health check interval)
 
+/**
+ * 세나 점검(work-assistant `sena_login.py` 의 `dead`)이 아는 만료인가 — 그 점검은 자격 파일의 두 시각과 실행기가 받은 만료 글만 본다.
+ * 기한이 남았는데 갱신이 거절된 것, 다른 계정으로 바뀐 것은 모르므로 그때는 봇의 한 시간 점검이 알려야 한다. 못 읽으면 거짓(봇이 알림).
+ */
+export function senaKnowsLoginExpired(nowMs = Date.now()): boolean {
+  const claude = path.join(os.homedir(), '.claude');
+  const file = path.join(claude, '.credentials.json');
+  let access = 0;
+  let changed = 0;
+  try {
+    const o = JSON.parse(fs.readFileSync(file, 'utf-8')).claudeAiOauth ?? {};
+    access = Number(o.expiresAt) || 0;
+    changed = fs.statSync(file).mtimeMs;
+    const login = Number(o.refreshTokenExpiresAt) || 0;
+    if (login && access && login <= nowMs && access <= nowMs) return true;
+  } catch { /* 자격 파일이 없거나 깨짐 — 아래 표시만 본다 */ }
+  try {
+    const state = path.join(process.env.WORK_ASSISTANT_STATE || path.join(claude, 'state'), 'sena', 'login.json');
+    const failed = Number(JSON.parse(fs.readFileSync(state, 'utf-8')).failed) * 1000;
+    return failed > 0 && !(access > nowMs && changed > failed);
+  } catch {
+    return false;
+  }
+}
+
 export class AccountManager {
   private logger = new Logger('AccountManager');
   private readonly claudeDir = path.join(os.homedir(), '.claude');
@@ -36,6 +61,8 @@ export class AccountManager {
   private readonly accountsFile: string;
 
   private watchDebounceTimer?: ReturnType<typeof setTimeout>;
+  /** 터미널의 새 토큰을 받았을 때 — 다시 로그인하셨을 수 있다(대화 처리기가 로그인 멈춤을 걷고 밀린 것을 돌린다). */
+  onSynced?: () => void;
 
   constructor() {
     this.credentialsFile = path.join(this.claudeDir, '.credentials.json');
@@ -229,8 +256,10 @@ export class AccountManager {
         // File doesn't exist or is invalid — start fresh
       }
 
-      // Replace only claudeAiOauth, preserve everything else
+      // Replace only our token fields, preserve everything else — 로그인 기한(`refreshTokenExpiresAt`) 칸을 지우면
+      // 세나의 이레 전 알림(work-assistant `sena_login.py`)이 조용히 사라진다(2026-12-25 독립 검토)
       credData.claudeAiOauth = {
+        ...(credData.claudeAiOauth as Record<string, unknown> | undefined),
         accessToken: tokenData.accessToken,
         refreshToken: tokenData.refreshToken,
         expiresAt: tokenData.expiresAt,
@@ -302,6 +331,7 @@ export class AccountManager {
       };
       this.saveAccounts(data);
       this.logger.info('Synced tokens from credentials file (terminal→bot)');
+      if (typeof oauth.expiresAt === 'number' && oauth.expiresAt > Date.now()) this.onSynced?.();
     } catch (error) {
       const msg = (error as Error).message || '';
       if (msg.includes('ENOENT')) {

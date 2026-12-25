@@ -14,7 +14,7 @@ import { FileHandler, ProcessedFile } from './file-handler';
 import { TodoManager, Todo } from './todo-manager';
 import { McpManager } from './mcp-manager';
 import { SessionScanner, SessionInfo, formatRelativeTime } from './session-scanner';
-import { AccountManager } from './account-manager';
+import { AccountManager, senaKnowsLoginExpired } from './account-manager';
 import { AssistantScheduler, SpawnOpts, SessionResult, SessionUsage } from './assistant-scheduler';
 import { CalendarPoller } from './calendar-poller';
 import { config } from './config';
@@ -92,7 +92,8 @@ import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, typ
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
   appendLedger, claudeSubscriptionStop, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
   ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark, onAutoSubscriptionStop, recordAutoSubscriptionStop,
-  localSubscriptionBlock, markAutoSubscriptionNotified } from './dm-fallback';
+  localSubscriptionBlock, markAutoSubscriptionNotified, claudeLoginStopped, clearLoginStop } from './dm-fallback';
+import { controlOn } from './control-switch';
 import { isStatusMessage, markStatus, singleMessage } from './single-message';
 import { codexQuota } from './codex-quota';
 import { sameTier, serviceAgy, serviceCodex } from './model-ladder';
@@ -426,6 +427,11 @@ const PUSHED_WAIT_MS = 10 * 60_000;
 
 /** 한 회차에 다시 돌릴 상한. 실측 최대가 2건이라 넉넉하다(2026-08-31). */
 const DRAIN_MAX = Number(process.env.DRAIN_MAX ?? 5);
+
+/** 사람이 방금 친 말이 아닌 차례인가 — 봇이 넣은 것(메일 · 판)과 다시 돌리는 것. */
+function isPushed(event: any): boolean {
+  return !!(event?.pushed || event?.replay);
+}
 
 export class SlackHandler {
   private app: App;
@@ -2931,7 +2937,7 @@ export class SlackHandler {
         turnBlock = block;
 
         // ⏸ 안내가 말하는 차례면 ⏳ 안내 · 「취소」 버튼을 안 올린다(2026-10-16 · 사용자 결정) — 셋이 한꺼번에 나갔다.
-        if (!heldQuiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId);
+        if (!heldQuiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId, isPushed(event));
       } else if (cliError && !fallbackDone && !claudeStopped && captureId && (event as any).pushed && !event.drawer) {
         // **봇이 넣은 차례(메일 · 판)가 Claude 오류로 끝났으면 실패로 적어 드레인이 다시 돌리게 한다**(2026-11-19). SDK 는
         // 던진 오류도 결과 이벤트로 바꿔 주므로 아래 `catch` 의 실패 표시에 안 닿았고, 캡처는 실패 표시 없이 열린 채
@@ -2995,7 +3001,7 @@ export class SlackHandler {
       }
 
       if (block) {
-        if (!quiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId);
+        if (!quiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId, isPushed(event));
       } else if (!cutThrown) {
         await say({ text: t('error.generic', locale), thread_ts: thread_ts || ts });
       }
@@ -3256,8 +3262,10 @@ export class SlackHandler {
   private async handleRateLimitUI(
     channel: string, threadTs: string,
     prompt: string, block: Block, locale: Locale, say: any,
-    messageTs?: string, captureId?: string
+    messageTs?: string, captureId?: string, pushed = false,
   ): Promise<void> {
+    // 로그인이 끝난 막힘(2026-12-25 · ic-20261225-3) — 기다린다고 안 풀리므로 시각 대신 여실 명령을 말한다
+    const login = block.kind === 'auth' && claudeLoginStopped();
     const now = Math.floor(Date.now() / 1000);
     const postAt = block.until ?? now + 60;
     const retryAfterSec = Math.max(60, postAt - now);
@@ -3278,7 +3286,8 @@ export class SlackHandler {
     // 실패로 읽힌 요청은 사람이 다시 보낸다 — 그러면 같은 것이 두 번 처리된다.
     // 열쇠는 **막힘이 시작된 시각**이다 — 풀리는 시각으로 잡으면 과부하가 이어질 때마다(10 → 20 → 40분)
     // 시각이 늘어 안내가 다시 나갔다. 같은 구간이면 한 번 · 풀렸다 다시 막히면 그때 한 번.
-    if (!engineState.noticeOnce(`claude:${block.kind}:${block.since}`)) {
+    // 로그인이 끝난 동안 **사람이 하신 말씀에는 매번** 답한다 — 앞 안내를 메일 차례가 이미 썼으면 「Claude 연결 멈췄니」에 손만 든다.
+    if (!engineState.noticeOnce(`claude:${block.kind}:${block.since}`) && (!login || pushed)) {
       this.logger.info('한도 안내는 이미 올렸습니다 — 손만 듭니다');
       if (messageTs) {
         await this.app.client.reactions.add({ channel, timestamp: messageTs, name: 'raised_hand' })
@@ -3297,8 +3306,8 @@ export class SlackHandler {
     ];
 
     // 과부하는 한도가 아니다 — 같은 「한도에 도달」로 쓰면 사람이 사용량을 다 쓴 줄 안다.
-    const head = t(block.kind === 'overload' ? 'rateLimit.overloaded' : 'rateLimit.reached', locale);
-    const eta = t('rateLimit.retryEstimate', locale, { time: retryTimeStr, minutes: Math.round(retryAfterSec / 60) });
+    const head = t(login ? 'rateLimit.login' : block.kind === 'overload' ? 'rateLimit.overloaded' : 'rateLimit.reached', locale);
+    const eta = login ? t('rateLimit.loginThen', locale) : t('rateLimit.retryEstimate', locale, { time: retryTimeStr, minutes: Math.round(retryAfterSec / 60) });
     await say({
       thread_ts: threadTs,
       text: `⏳ ${head} ${eta}`,
@@ -3340,6 +3349,12 @@ export class SlackHandler {
     engineState.startWatch();
     // 구독 접근 막힘을 처음 적었을 때 한 통(2026-12-04) — 엔진 안내는 엔진 상태만 보므로 이 멈춤을 모른다.
     // 보낸 뒤에만 「알림 나감」을 적는다 — 못 보냈으면 같은 막힘의 다음 감지 때 다시(독립 검토).
+    // 터미널에서 다시 로그인하시면 로그인 멈춤을 바로 걷고 밀린 말씀을 돌린다 — 안 걷으면 한 시간 동안 Claude 를 건너뛴다
+    this.accountManager.onSynced = () => {
+      if (!clearLoginStop()) return;
+      this.logger.info('다시 로그인하심 — 로그인 멈춤을 걷고 밀린 것을 돌립니다');
+      void this.drainStuck('로그인 회복');
+    };
     onAutoSubscriptionStop((block) => {
       if (!config.assistant.dmChannel) return;
       const text = [
@@ -3833,7 +3848,7 @@ export class SlackHandler {
       const markDone = this.markTurnFailed(captureId, 'limit', { steps: [...a.claudeSteps, ...steps] },
         a.sessionId, event, a.files);
       const quietHold = this.holdToldByNotice(channel);
-      if (!quietHold) await this.handleRateLimitUI(channel, a.thread_ts || a.ts, a.finalPrompt, a.block, a.locale, a.say, a.ts, captureId);
+      if (!quietHold) await this.handleRateLimitUI(channel, a.thread_ts || a.ts, a.finalPrompt, a.block, a.locale, a.say, a.ts, captureId, isPushed(a.event));
       return { result: 'failed', steps, writeRan, markDone, ...(quietHold ? { quietHold } : {}) };
     } finally {
       clearTimeout(timer);
@@ -3918,7 +3933,7 @@ export class SlackHandler {
       const markDone = this.markTurnFailed(captureId, 'limit', { steps: [...a.claudeSteps, ...steps] },
         a.sessionId, event, a.files);
       const quietHold = this.holdToldByNotice(channel);
-      if (!quietHold) await this.handleRateLimitUI(channel, a.thread_ts || a.ts, a.finalPrompt, a.block, a.locale, a.say, a.ts, captureId);
+      if (!quietHold) await this.handleRateLimitUI(channel, a.thread_ts || a.ts, a.finalPrompt, a.block, a.locale, a.say, a.ts, captureId, isPushed(a.event));
       return { result: 'failed', steps, writeRan: r.writeRan, markDone, ...(quietHold ? { quietHold } : {}) };
     } finally {
       if (this.activeProcesses.get(sessionKey) === handle) this.activeProcesses.delete(sessionKey);
@@ -3957,7 +3972,7 @@ export class SlackHandler {
       this.logger.warn(`DM 폴백 — ${rung} 못 함(${kind}) · 모아 둡니다`, { detail });
       const markDone = this.markTurnFailed(captureId, 'limit', { steps: a.claudeSteps }, a.sessionId, event, a.files);
       const quietHold = this.holdToldByNotice(channel);
-      if (!quietHold) await this.handleRateLimitUI(channel, a.thread_ts || a.ts, a.finalPrompt, a.block, a.locale, a.say, a.ts, captureId);
+      if (!quietHold) await this.handleRateLimitUI(channel, a.thread_ts || a.ts, a.finalPrompt, a.block, a.locale, a.say, a.ts, captureId, isPushed(a.event));
       return { result: 'failed', steps: [], writeRan: false, markDone, ...(quietHold ? { quietHold } : {}) };
     };
     try {
@@ -5847,6 +5862,8 @@ export class SlackHandler {
     // Filter out already-notified accounts
     const newUnhealthy = unhealthy.filter(a => !this.notifiedUnhealthyAccounts.has(a.id));
     if (newUnhealthy.length === 0) return;
+    // 세나 10분 점검(work-assistant `sena_login.py`)이 아는 만료면 그쪽이 알린다 — 모르는 실패(기한 전 거절, 다른 계정)는 여기서
+    if (controlOn('login_alert') && senaKnowsLoginExpired()) return;
 
     // 비서 DM 으로 알린다 — 전에는 인사 예약(2026-10-14 걷음)이 든 방을 빌려 썼다.
     const channel = config.assistant.dmChannel;

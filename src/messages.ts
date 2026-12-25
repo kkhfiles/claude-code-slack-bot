@@ -148,6 +148,8 @@ const messages: Record<string, Record<Locale, string>> = {
   // 세나 말투(2026-11-30 「문구반영 — 전부」) — 보낸 말을 되풀이해 보여 주던 「프롬프트」 줄은 뺐다
   'rateLimit.reached': { en: 'Claude hit its usage limit, so I paused.', ko: '지금 Claude 한도라 잠깐 멈췄어요.' },
   'rateLimit.overloaded': { en: 'Claude servers are busy, so I paused.', ko: 'Claude 서버가 붐벼서 잠깐 멈췄어요.' },
+  'rateLimit.login': { en: 'The Claude login has expired, so I paused. Please run `claude auth login` in a terminal on the PC.', ko: 'Claude 로그인 기한이 지나 멈췄어요. PC 터미널에서 `claude auth login` 을 실행해 주세요.' },
+  'rateLimit.loginThen': { en: "Once you're signed in I'll pick this up. No need to resend.", ko: '로그인하시면 이 말씀부터 이어서 할게요. 다시 보내실 필요 없어요.' },
   'rateLimit.retryEstimate': { en: "I'll pick it up at {{time}} ({{minutes}} min). No need to resend.", ko: '{{time}}({{minutes}}분 뒤)에 이어서 할게요. 다시 보내실 필요 없어요.' },
   'rateLimit.cancel': { en: 'Cancel', ko: '취소' },
 

@@ -18,9 +18,17 @@ export function isRateLimitText(text: string): boolean {
 // payment is past due · …」(개인)과 「… because your organization's payment is past due, its plan has ended, …」(Team). 2026-12-22 실행
 // 파일에서 뽑음. 옛 문구는 지난 판을 쓰는 길 때문에 남긴다.
 const SUBSCRIPTION_OFF_PATTERN = /disabled Claude subscription access|can.t use your Claude subscription/i;
+// **로그인 기한이 끝남**(2026-12-25 실측 글 · work-assistant ic-20261225-3) — 「Failed to authenticate: this login reached its time limit
+// and cannot be renewed. Run `claude auth login` …」. 다시 로그인하실 때까지 구독으로는 못 부르므로 구독 접근 막힘과 같은 길로 넘긴다.
+// 같은 정규식이 work-assistant `sena_login.py` 에 있다.
+const LOGIN_EXPIRED_PATTERN = /login reached its time limit/i;
+
+export function isLoginExpiredText(text: string): boolean {
+  return LOGIN_EXPIRED_PATTERN.test(text);
+}
 
 export function isSubscriptionOffText(text: string): boolean {
-  return SUBSCRIPTION_OFF_PATTERN.test(text);
+  return SUBSCRIPTION_OFF_PATTERN.test(text) || isLoginExpiredText(text);
 }
 
 /**

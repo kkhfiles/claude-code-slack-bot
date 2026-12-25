@@ -130,6 +130,9 @@ const ENDED_TEXT = "Claude Code can't use your Claude subscription, usually beca
   + 'Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)';
 const ENDED_ORG_TEXT = "Claude Code can't use your Claude subscription, usually because your organization's payment is past due, its plan has "
   + "ended, or you don't have a seat that includes Claude Code · Ask an owner of your organization to check the plan";
+// 로그인 기한이 끝난 글(2026-12-25 17:42 봇 로그 그대로 · work-assistant ic-20261225-3)
+const LOGIN_TEXT = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in '
+  + 'again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs';
 /** 연습의 구독 막힘 흐름에서 글만(원하면 오류 칸도) 바꾼 것. */
 const subOff = (text, error) => {
   const [init, , res] = drill.claudeDrillEvents('subscription', SID);
@@ -149,6 +152,7 @@ const SCRIPTS = {
   // 구독 종료 문구가 Claude Code 2.1.352 에서 바뀌었다(2026-12-22 실행 파일에서 뽑음) — 옛 문구만 알면 1/1 구독 종료 때 오류 글이 그대로 나간다
   'subscription-ended': () => subOff(ENDED_TEXT),
   'subscription-ended-org': () => subOff(ENDED_ORG_TEXT),
+  'login-expired': () => subOff(LOGIN_TEXT, 'authentication_failed'),
   // 문구가 또 바뀌어도 SDK 오류 칸(`oauth_org_not_allowed`)으로 알아본다
   'subscription-code-only': () => subOff('처음 보는 구독 문구', 'oauth_org_not_allowed'),
   error: () => [ev.init, { type: 'result', subtype: 'error_during_execution', is_error: true, result: '도구가 넘어졌습니다',
@@ -379,11 +383,12 @@ try {
   }
 
   // ================================================================ ②-2 구독 접근 막힘 글 — 스스로 구독 멈춤을 적고 넘김(2026-12-04)
-  for (const kind of ['subscription', 'subscription-flagged', 'subscription-ended', 'subscription-ended-org', 'subscription-code-only']) {
+  for (const kind of ['subscription', 'subscription-flagged', 'subscription-ended', 'subscription-ended-org', 'subscription-code-only',
+    'login-expired']) {
     try { fs.rmSync(subStops); } catch { /* 없음 */ }
     const s = await scenario({ claude: kind });
     eq(`${kind} — GPT 가 이어 받는다`, s.codex.length, 1);
-    ok(`${kind} — 막힘 글은 안 올린다`, !/Claude subscription|처음 보는 구독 문구/.test(allText(s.posts)));
+    ok(`${kind} — 막힘 글은 안 올린다`, !/Claude subscription|처음 보는 구독 문구|Failed to authenticate/.test(allText(s.posts)));
     eq(`${kind} — 공유 엔진 상태에는 안 적음`, engineState.blocked('claude'), null);
     let stop = null;
     try { stop = JSON.parse(fs.readFileSync(subStops, 'utf8')).claude; } catch { /* 없음 */ }
@@ -397,6 +402,28 @@ try {
     eq(`${kind} — 다음 차례는 Claude 를 안 띄우고 GPT`, [claudeCalls.length, next.codex.length], [0, 1]);
   }
   try { fs.rmSync(subStops); } catch { /* 없음 */ }
+
+  // ================================================================ ②-3 로그인 기한이 끝나고 다른 엔진도 다 막힘(2026-12-25 17:42)
+  //   「Claude 연결 멈췄니」에 영어 오류 글을 그대로 답했다. 사람 말씀마다 여실 명령을 한국어로, 봇이 넣은 차례는 막힘 하나에 한 번만.
+  {
+    const s = await scenario({ claude: 'login-expired', before: blockCodex, text: 'Claude 연결 멈췄니' });
+    const said = allText(s.posts);
+    ok('로그인 끝남 — 영어 오류 글을 안 올림', !/Failed to authenticate|setup-token/.test(said));
+    ok(`로그인 끝남 — 명령과 모아 둠을 한국어로 — ${said}`, said.includes('claude auth login') && said.includes('로그인') && said.includes('다시 보내실 필요 없어요'));
+    ok('로그인 끝남 — 한도나 풀리는 시각이라 하지 않음', !/한도|분 뒤/.test(said));
+    eq('로그인 끝남 — 말씀은 모아 둠', bridge.failed.map((f) => f[1]), ['limit']);
+    const n = s.posts.length;
+    await s.dm('지금은 되니', {});
+    ok('다음 말씀에도 답함(손만 들지 않음)', allText(s.posts.slice(n)).includes('claude auth login'));
+    const p = await scenario({ claude: 'login-expired', before: blockCodex, event: { pushed: true } });
+    ok('봇이 넣은 차례도 처음 한 번은 알림', allText(p.posts).includes('claude auth login'));
+    const m = p.posts.length;
+    await p.dm('📬 메일 후보', { pushed: true });
+    ok('봇이 넣은 차례는 되풀이 안 함', !allText(p.posts.slice(m)).includes('claude auth login'));
+    // 다시 로그인하심 — 한 시간을 안 기다리고 다음 말씀부터 Claude
+    ok('로그인하시면 멈춤을 걷음', dmf.clearLoginStop() === true && dmf.claudeSubscriptionStop() === null);
+    ok('걷을 것이 없으면 거짓', dmf.clearLoginStop() === false);
+  }
 
   // ================================================================ ③ 띄우기 전 — Claude 가 막혀 있으면 안 띄우고 GPT
   {

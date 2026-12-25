@@ -21,6 +21,7 @@ import { serviceLadder } from './model-ladder';
 import { drillBlockUntil, readDrill, type Drill } from './engine-drill';
 import { stepState, type StepState, type TurnStep } from './turn-outcome';
 import type { CodexStep } from './work-assistant';
+import { isLoginExpiredText } from './rate-limit-utils';
 
 /** 켜는 문 — 부를 때마다 읽는다(검사가 환경 변수를 바꿔 끼운다). */
 export function dmFallbackOn(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -97,11 +98,14 @@ export function localSubscriptionBlock(now = Date.now() / 1000): Block {
  * - **사람이 적은 멈춤은 안 건드린다** — 그 멈춤이 살아 있으면 그것을 돌려준다(`auto` 표시 없음). 쓰기는 잠금 안에서
  * - **알림은 막힘 하나에 한 번** — 앞 자동 멈춤이 풀린 지 6시간 안이고 그 막힘의 알림이 이미 나갔으면 안 부른다
  * - **엔진 연습(`subscription`)이 낸 글이면** 연습이 끝나는 시각까지만, 알림 없이(`drillBlockUntil`)
+ * - **로그인 기한이 끝난 글이면**(2026-12-25) `login` 표시를 달고 알림은 안 부른다 — 로그인 안내는 한 시간 점검(`checkTokenHealth`)과
+ *   세나 점검(`sena_login.py`)의 몫이다. 다시 로그인하시면 `clearLoginStop` 이 바로 걷는다
  * - **절대 안 던진다** — 못 적으면 null(부르는 쪽은 `localSubscriptionBlock` 으로 이 차례만 넘김)
  */
 export function recordAutoSubscriptionStop(text: string, now = Date.now() / 1000, dir = stateDir()): Block | null {
   try {
     const drill = readDrill(Math.floor(now))?.claude === 'subscription';
+    const login = isLoginExpiredText(String(text));
     const r = withSubStops(dir, (all) => {
       const prev = all.claude;
       const prevUntil = Number.isFinite(prev?.until) ? prev.until : 0;
@@ -109,14 +113,15 @@ export function recordAutoSubscriptionStop(text: string, now = Date.now() / 1000
         const since = Number.isFinite(prev.since) ? prev.since : Number.isFinite(prev.at) ? prev.at : now;
         return { write: false, out: { block: { kind: 'auth', until: prevUntil, since, untilKnown: false } as Block, notify: false } };
       }
-      const sameStreak = !!prev?.auto && prevUntil >= now - AUTO_SUB_STOP_SAME_SEC;
+      const sameStreak = !!prev?.auto && prevUntil >= now - AUTO_SUB_STOP_SAME_SEC && (prev.login === true) === login;
       const since = sameStreak && Number.isFinite(prev.since) ? prev.since : now;
       let until = Math.max(now + AUTO_SUB_STOP_SEC, sameStreak ? prevUntil : 0);
       if (drill) until = Math.min(until, drillBlockUntil(Math.floor(now)));
       const notified = sameStreak && prev.notified === true;
-      all.claude = { until, why: `자동 — Claude 구독 접근 막힘 글(${String(text).trim().slice(0, 120)})`, at: now, since, auto: true,
+      all.claude = { until, why: `자동 — Claude ${login ? '로그인 끝남' : '구독 접근 막힘'} 글(${String(text).trim().slice(0, 120)})`, at: now, since, auto: true,
+        ...(login ? { login: true } : {}),
         ...(notified || drill ? { notified: true } : {}) };
-      return { write: true, out: { block: { kind: 'auth', until, since, untilKnown: false } as Block, notify: !notified && !drill } };
+      return { write: true, out: { block: { kind: 'auth', until, since, untilKnown: false } as Block, notify: !notified && !drill && !login } };
     });
     if (!r) return null;
     if (r.notify && autoSubStopListener) {
@@ -125,6 +130,30 @@ export function recordAutoSubscriptionStop(text: string, now = Date.now() / 1000
     return r.block;
   } catch {
     return null;
+  }
+}
+
+/** 지금 로그인이 끝나 멈췄나 — 안내 글이 한도가 아니라 여실 명령을 말하게. 못 읽으면 거짓. */
+export function claudeLoginStopped(now = Date.now() / 1000, dir = stateDir()): boolean {
+  try {
+    const c = JSON.parse(fs.readFileSync(subStopsFile(dir), 'utf8')).claude;
+    return c?.auto === true && c.login === true && Number.isFinite(c.until) && c.until > now;
+  } catch {
+    return false;
+  }
+}
+
+/** 다시 로그인하셨을 때 로그인 멈춤을 걷는다 — 걷었으면 참. 사람이 적은 멈춤과 구독 접근 막힘은 그대로 둔다. */
+export function clearLoginStop(dir = stateDir()): boolean {
+  try {
+    if (!fs.existsSync(subStopsFile(dir))) return false;
+    return withSubStops(dir, (all) => {
+      if (!(all.claude?.auto === true && all.claude.login === true)) return { write: false, out: false };
+      delete all.claude;
+      return { write: true, out: true };
+    }) === true;
+  } catch {
+    return false;
   }
 }
 
