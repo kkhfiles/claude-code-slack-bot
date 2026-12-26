@@ -296,8 +296,11 @@ export class EngineNotice {
       const st = this.store.load();
       const now = this.store.nowSec();
       const ladder = this.opts.ladder?.() ?? DM_LADDER_AGY;
-      const rung = dmRung(st, now, ladder);
+      let rung = dmRung(st, now, ladder);
       const last = (st.ladder?.rung ?? 'claude') as Rung;
+      // 위 칸은 시각만 지나고 아직 답을 못 했는데(시간 초과처럼 막힘으로 안 적히는 실패) 이 DM 차례를 아래 칸이 답했으면 그 칸으로
+      // 짓는다 — 안 그러면 답이 계속 오는데 마지막 안내는 「모아 둘게요」로 남는다
+      if (turn && rung !== 'none' && st.engines[rung].blocked) rung = ladder.find((e) => !st.engines[e].blocked) ?? rung;
       if (rung === last) return null;
       // **위 칸으로 올라가는 것은 그 엔진이 실제로 된 뒤에만 알린다**(2026-10-15 검토 Claude, 12/26 GPT 와 agy) — 막힘
       // 시각이 지난 것만으로는 된 것이 아니다(떠 보기 · 밀린 것이 다시 막힐 수 있다). 막힘 기록은 성공(`recordOk`)이

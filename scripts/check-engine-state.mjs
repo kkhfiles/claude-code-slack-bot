@@ -589,6 +589,24 @@ try {
       nowMs = T0;
     }
     {
+      // 다 막힌 뒤 위 칸은 시간 초과로 실패하고 아래 칸이 답함 — 답한 칸으로 한 줄(DM 차례가 끝나 볼 때만), 되풀이 없음
+      const s8 = new EngineState({ file: path.join(TMP, 'notice-below.json'), legacyFile: path.join(TMP, 'none-b.json'), now: clock });
+      const p8 = [];
+      const n8 = new EngineNotice({ store: s8, ladder: () => ['claude', 'codex', 'agy-gemini', 'agy-claude'], enabled: () => true,
+        labels: () => ({ codex: '', agyClaude: '', gemini: '' }), post: async (t) => { p8.push(t); }, log: { info() {}, warn() {} } });
+      for (const e of ['claude', 'codex']) s8.recordBlocked(e, { kind: 'usage', until: nowSec() + 86_400 });
+      for (const e of ['agy-gemini', 'agy-claude']) s8.recordBlocked(e, { kind: 'usage', until: nowSec() + 3600 });
+      await n8.check();
+      nowMs += 3700_000;
+      s8.recordOk('agy-claude');
+      eq('차례 밖이면 아직 안 냄', await n8.check(), null);
+      ok('답한 아래 칸으로 한 줄', (await n8.check(true) ?? '').includes('이제부터 Claude Sonnet 가 답해요'));
+      eq('같은 안내는 다시 안 냄', [await n8.check(true), await n8.check(), p8.length], [null, null, 2]);
+      s8.recordOk('agy-gemini');
+      ok('위 칸이 답하면 그 칸으로', (await n8.check(true) ?? '').includes('이제부터 Gemini 가 답해요'));
+      nowMs = T0;
+    }
+    {
       // 내려가는 안내는 안 미룬다 — GPT 의 지난 막힘이 남아 있어도 Claude 가 막힌 것은 바로 알린다
       const s7 = new EngineState({ file: path.join(TMP, 'notice-down.json'), legacyFile: path.join(TMP, 'none-d.json'), now: clock });
       const n7 = new EngineNotice({ store: s7, ladder: () => ['claude', 'codex'], enabled: () => true, post: async () => {},
