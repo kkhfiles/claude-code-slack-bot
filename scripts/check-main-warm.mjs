@@ -112,7 +112,7 @@ function makeHandler() {
   h.todoManager = { cleanupSession() {} };
   h.sessionScanner = { registerSession() {} };
   h.token = 'tok-1';
-  h.accountManager = { syncFromCredentialsFile() {}, getAccessToken: async () => h.token };
+  h.accountManager = { syncFromCredentialsFile() {}, getAccessToken: async () => h.token, tokenNow: () => h.token };
   const m = new Map();
   h.cliHandler = {
     getSessionKey: (u, c, t) => `${u}-${c}-${t || 'direct'}`,
@@ -237,12 +237,25 @@ try {
   await r.h.keepMainWarm();
   eq('주 대화의 자리는 하나뿐이다', [stale.options.abortController.signal.aborted, r.h.sdkHandler.warmCount], [true, 1]);
 
-  // 5-3. 토큰을 못 얻는 동안 3분마다 다시 갱신하려 들지 않는다
-  let asked = 0;
-  r.h.accountManager.getAccessToken = async () => { asked++; return null; };
+  // 5-3. 3분마다 도는 일이 토큰을 갱신하지 않는다 — 같은 때 온 말씀도 갱신하면 같은 갱신 토큰을 두 번 써 로그인이 끊긴다
+  let refreshes = 0;
+  const { AccountManager } = load('account-manager');
+  const am = Object.create(AccountManager.prototype);
+  const min = (k) => Date.now() + k * 60_000;
+  const saved = { accessToken: 'tok-3', refreshToken: 'r', email: 'a', expiresAt: min(300) };
+  Object.assign(am, { logger: r.h.logger, loadAccounts: () => ({ accounts: { 'account-1': saved } }), saveAccounts() {}, syncToCredentialsIfActive() {},
+    syncFromCredentialsFile() {}, getTerminalActiveEmail: () => 'b', refreshOAuthToken: async () => { refreshes++; return null; } });
+  r.h.accountManager = am;
+  r.h.sdkHandler.dropAllWarm('시험');
   await r.h.keepMainWarm();
+  eq('쓸 수 있는 토큰이면 띄운다', [spawned.at(-1).options.env.CLAUDE_CODE_OAUTH_TOKEN, r.h.sdkHandler.warmCount], ['tok-3', 1]);
+  r.h.sdkHandler.dropAllWarm('시험');
+  saved.expiresAt = min(5);
   await r.h.keepMainWarm();
-  eq('토큰을 못 얻으면 한 시간 쉰다', asked, 1);
+  eq('⛔ 곧 끝나는 토큰은 갱신하지 않고 기다린다', [refreshes, r.h.sdkHandler.warmCount], [0, 0]);
+  am.getTerminalActiveEmail = () => 'a';
+  await r.h.keepMainWarm();
+  eq('터미널이 쓰는 계정이면 끝날 때까지 그 토큰으로 띄운다', [refreshes, r.h.sdkHandler.warmCount], [0, 1]);
 
   // 6. 띄워 둔 프로세스가 죽어 있음 — 새 세션이 그 말을 받는다. 한 번만
   reset();

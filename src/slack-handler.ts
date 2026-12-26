@@ -3173,9 +3173,6 @@ export class SlackHandler {
     };
   }
 
-  /** 이때까지 `keepMainWarm` 을 쉰다 — 토큰을 못 얻었을 때. */
-  private mainWarmRestUntil?: number;
-
   /** 주 대화의 세션 열쇠 — 실장 DM 의 스레드 밖 말씀, 데스크 답, 서랍, 메일 차례가 모두 이 세션을 쓴다. */
   private mainSessionKey(): string {
     const channel = config.assistant.dmChannel;
@@ -3196,14 +3193,10 @@ export class SlackHandler {
     const session = this.cliHandler.getSession(user, channel);
     const workingDirectory = this.workingDirManager.getWorkingDirectory(channel, undefined, user);
     if (!session?.sessionId || !workingDirectory || this.activeProcesses.has(key)) return;
-    if (engineState.isBlocked('claude') || claudeSubscriptionStop() || Date.now() < (this.mainWarmRestUntil ?? 0)) return;
-    const since = this.sdkHandler.runCount;
+    if (engineState.isBlocked('claude') || claudeSubscriptionStop()) return;
     this.accountManager.syncFromCredentialsFile();
-    const token = await this.accountManager.getAccessToken();
-    // 갱신이 실패하는 동안 몇 분마다 다시 갱신하려 들지 않게 한 시간 쉰다(실제 차례와 한 시간마다의 점검은 그대로 시도한다)
-    if (!token) this.mainWarmRestUntil = Date.now() + 60 * 60_000;
-    // 토큰을 읽는 사이 차례가 시작됐으면 다음 번에 — 그 차례가 끝나면 스스로 하나 띄운다
-    if (this.sdkHandler.runCount !== since || this.activeProcesses.has(key)) return;
+    const token = this.accountManager.tokenNow();
+    if (token === undefined) return;   // 갱신할 때 — 여기서 갱신하지 않고 다음 번에(`tokenNow` 설명)
     const perm = this.channelPermissionModes.get(channel) || 'auto';
     const opts = this.chatSdkOpts({
       session, workingDirectory,

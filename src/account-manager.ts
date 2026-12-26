@@ -161,6 +161,18 @@ export class AccountManager {
     } catch { /* non-fatal */ }
   }
 
+  /**
+   * 지금 가진 토큰 — **갱신하지 않는다**(2026-12-27). 몇 분마다 도는 일(`SlackHandler.keepMainWarm`)이 쓴다. 갱신은 실제 차례와 한 시간마다의
+   * 점검만 한다 — 겹치면 같은 갱신 토큰을 두 번 써서 로그인이 끊길 수 있다. `null` 은 봇 토큰이 없음(실제 차례도 없이 뜬다), `undefined` 는
+   * `getAccessToken` 이라면 갱신할 때라 지금은 쓸 것이 없음.
+   */
+  tokenNow(): string | null | undefined {
+    const t = this.loadAccounts().accounts[SLOT];
+    if (!t?.accessToken) return null;
+    if (!t.expiresAt || t.expiresAt - TOKEN_EXPIRY_BUFFER_MS >= Date.now()) return t.accessToken;
+    return t.email && t.email === this.getTerminalActiveEmail() && t.expiresAt > Date.now() ? t.accessToken : undefined;
+  }
+
   /** Get a valid access token for the stored account. Refreshes if expired. */
   async getAccessToken(): Promise<string | null> {
     const data = this.loadAccounts();
