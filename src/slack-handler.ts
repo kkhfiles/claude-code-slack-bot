@@ -73,6 +73,7 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
 import { isSenaWriting, senaLine, senaStep } from './dm-progress';
 import { drawerAnswer, guardDrawerLeak } from './drawer-leak';
+import { toneReply } from './reply-tone';
 
 /** 엔진 바뀜은 엔진 안내 한 통이 알림 — 켜져 있으면 DM 답 꼬리 줄(「↪ GPT 가 대신 답했어요」)은 안 붙임(12/02 검토 — 한 일을
  *  안내, 꼬리, 진행 줄로 세 번 알림). 서랍 차례는 안내가 안 가므로 꼬리를 그대로 둠 */
@@ -2115,9 +2116,11 @@ export class SlackHandler {
     const sentAnswers = new Set<string>();
     const heldAnswers = new Set<string>();
     let lastAnswer = '';
+    // 실장님 DM 답의 합쇼체 끝말을 해요체로(`reply-tone.ts`, 스위치 reply_tone). 맞대 보는 글(`sentAnswers`)은 받은 그대로 둔다
+    const toned = (t: string) => (isDM && !event.drawer ? toneReply(t, text || '') : t);
     const sayAnswer = async (t: string, last: boolean) => {
       sentAnswers.add(t);
-      await say({ text: this.formatMessage(t, last), thread_ts: replyTs });
+      await say({ text: this.formatMessage(toned(t), last), thread_ts: replyTs });
     };
     // **`try` 밖에 둔다** — 차례가 터졌을 때 `catch` 에서도 캡처에 표시를 남겨야
     // 한다. 안에 두면 그 자리에서 안 보여, 정작 실패한 차례가 자국을 못 남긴다.
@@ -3076,7 +3079,8 @@ export class SlackHandler {
         endEpisode(episode, {
           steps: [...stepLog.steps, ...fallbackSteps], writeRan: stepLog.writeRan || fallbackWrote,
           engine: turnEngine, outcome,
-          answer: episodeAnswer(currentMessages[currentMessages.length - 1] ?? '', fallbackAnswer), session: session?.sessionId,
+          // 일지의 첫 줄로 올린 답을 찾으므로 올린 글과 같게 적는다
+          answer: toned(episodeAnswer(currentMessages[currentMessages.length - 1] ?? '', fallbackAnswer)), session: session?.sessionId,
         });
       }
 
@@ -3751,11 +3755,14 @@ export class SlackHandler {
    * - 프롬프트 — 넘겨줄 메모(앞 칸이 한 것) + 못 본 대화방 글 + 사람 말(GPT 칸과 같다)
    * - 못 했으면(크레딧 소진 · 키 파일 · 상한 · 시간 · 오류 · 빈 답) 다음 칸으로 · 없으면 모아 둔다(예전 한도 안내)
    */
-  /** 대체 칸의 답 — 사람이 친 DM 이면 내부 번호를 보통 말로(`internal-labels.ts` `scrubFallbackReply`, 켜는 문 LABEL_GUARD_FALLBACK). */
+  /**
+   * 대체 칸의 답 — 사람이 친 DM 이면 내부 번호를 보통 말로(`internal-labels.ts` `scrubFallbackReply`, 켜는 문 LABEL_GUARD_FALLBACK),
+   * DM 이면 끝말을 해요체로(`reply-tone.ts`, 스위치 reply_tone). 안쪽 말은 다시 쓰게 할 길이 없어 안 본다.
+   */
   private fallbackReply(event: MessageEvent, channel: string, reply: string): string {
-    return scrubFallbackReply({
-      isDM: channel.startsWith('D'), pushed: !!(event as any).pushed, drawer: !!(event as any).drawer, userText: event.text || '',
-    }, reply);
+    const isDM = channel.startsWith('D');
+    const out = scrubFallbackReply({ isDM, pushed: !!(event as any).pushed, drawer: !!(event as any).drawer, userText: event.text || '' }, reply);
+    return isDM && !event.drawer ? toneReply(out, event.text || '') : out;
   }
 
   private async runClaudeApiFallback(a: FallbackArgs): Promise<FallbackResult> {

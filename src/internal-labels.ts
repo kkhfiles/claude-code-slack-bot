@@ -24,9 +24,15 @@
  *
  * **대체 엔진(Claude API 크레딧, GPT, agy)의 답**은 다시 쓰게 할 길이 없어 번호를 보통 말로 바꿔 넣는다(`scrubFallbackReply`,
  * 켜는 문 `LABEL_GUARD_FALLBACK=on`).
+ *
+ * **안쪽 말 일곱**(실행기, 장부, 번호표, 관문, 작업 트리, 병합, 스위치)도 같은 길로 다시 쓰게 한다(2026-12-26, TSK-141.161 — 사고
+ * ic-20261123-4, ic-20261216-5, ic-20261217-8). `sena-switches.json` 의 `"inner_words": true` 일 때만. 번호와 달리 보통 말이기도 해서
+ * 인용과 코드 안, 실장님이 이번 말씀에 쓰신 낱말은 지나간다. 번호 정본(`sena_labels.json`)에 안 넣은 까닭 — 서랍은 다시 쓰게 할
+ * 길이 없어 「…」로 바꿔 넣는데, 낱말이 그렇게 빠지면 문장이 깨진다.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { controlOn } from './control-switch';
 import { Logger } from './logger';
 import { workAssistantRoot } from './work-assistant';
 
@@ -99,6 +105,35 @@ function findHits(text: string, question = ''): Array<{ name: string; label: str
 /** 글에 든 내부 번호 — 나온 순서, 같은 번호는 한 번. 실장님 말(`question`)이 번호를 묻거나 그 번호를 쓰셨으면 뺀다. */
 export function findLabels(text: string, question = ''): string[] {
   return findHits(text, question).map((h) => h.label);
+}
+
+export const INNER_WORDS = 'inner_words';
+
+/**
+ * 안쪽 말과 풀어 쓸 말 — 「현관문」, 「공장부터」, 「실행기록」 같은 다른 낱말의 조각은 안 센다.
+ * 풀어 쓸 말은 다시 쓰라는 안내에만 실린다. 코드가 그대로 갈아 끼우면 문장이 어색해진다.
+ */
+const INNER: Array<{ word: string; re: RegExp; plain: string }> = [
+  { word: '실행기', re: /실행기(?![록간능준한])/, plain: '뒤에서 도는 제 작업' },
+  { word: '장부', re: /(?<![가-힣])장부(?!터)/, plain: '기록' },
+  { word: '번호표', re: /번호표/, plain: '일의 이름' },
+  { word: '관문', re: /(?<![가-힣])관문/, plain: '확인 절차' },
+  { word: '작업 트리', re: /작업 ?트리/, plain: '따로 떼어 둔 작업 폴더' },
+  { word: '병합', re: /병합/, plain: '합치기' },
+  { word: '스위치', re: /스위치/, plain: '켜고 끄는 설정' },
+];
+/** 안쪽 말을 안 세는 곳 — 코드, 인용(업무 이름, 선택지, 남의 말), 주소와 슬랙 표시. */
+const INNER_SKIP = /```[\s\S]*?```|`[^`\n]*`|「[^」]*」|『[^』]*』|“[^”]*”|"[^"\n]*"|<[^<>\n]*>|https?:\/\/\S+/g;
+
+/** 글에 든 안쪽 말 — 실장님이 이번 말씀에 쓰신 낱말은 뺀다. */
+export function findInner(text: string, question = ''): string[] {
+  const body = (text || '').replace(INNER_SKIP, ' ');
+  return INNER.filter((w) => w.re.test(body) && !w.re.test(question)).map((w) => w.word);
+}
+
+/** 다시 쓰게 할 것 — 내부 번호, 스위치가 켜졌으면 안쪽 말까지. */
+function findBlocked(text: string, question: string): string[] {
+  return [...findLabels(text, question), ...(controlOn(INNER_WORDS) ? findInner(text, question) : [])];
 }
 
 /** 번호를 바꿔 넣을 보통 말 — 업무 비서 `bin/sena_labels.py` 의 `PLAIN` 과 같다(16진, 결과, 세션, 커밋 번호는 「…」). */
@@ -222,9 +257,10 @@ export function noteText(sessionId: string, text: string, want: boolean, questio
   if (g.covered?.has(t)) return 'hold';
   // 돌려보낸 뒤의 글(다시 쓴 답)은 그대로 올린다 — 또 붙잡으면 다시 돌려보낼 길이 없어 답을 잃는다
   if (g.covered) return 'post';
-  if (!findLabels(t, g.question).length) return 'post';
+  const labels = findBlocked(t, g.question);
+  if (!labels.length) return 'post';
   g.held.push(t);
-  logger.info('세나 답에 내부 번호 — 올리지 않고 다시 쓰게 함', { labels: findLabels(t, g.question) });
+  logger.info('세나 답에 내부 번호 — 올리지 않고 다시 쓰게 함', { labels });
   return 'hold';
 }
 
@@ -256,10 +292,19 @@ export function finishTurn(turn: string): string[] {
 }
 
 function rewriteReason(held: string[], labels: string[]): string {
+  const inner = INNER.filter((w) => labels.includes(w.word));
+  const numbers = labels.filter((l) => !inner.some((w) => w.word === l));
+  const what = [
+    numbers.length ? `내부 번호(${numbers.join(', ')})` : '', inner.length ? `안쪽 말(${inner.map((w) => w.word).join(', ')})` : '',
+  ].filter(Boolean).join('와 ');
   return [
-    '[봇 점검] 방금 실장님께 쓴 답이 슬랙에 아직 안 나갔어요 — 내부 번호(' + labels.join(', ') + ')가 그대로 들어 있어서 봇이 붙잡았어요.',
-    '실장님은 이 번호를 모르세요(정체성 「알아듣게 전한다」, 사고 ic-20261123-4). 같은 답을 번호와 장부 말(답 대기, 장부, 갈래 같은 것) 없이',
+    `[봇 점검] 방금 실장님께 쓴 답이 슬랙에 아직 안 나갔어요 — ${what}이 그대로 들어 있어서 봇이 붙잡았어요.`,
+    '실장님은 이것을 모르세요(정체성 「알아듣게 전한다」, 사고 ic-20261123-4). 같은 답을 번호와 장부 말(답 대기, 장부, 갈래 같은 것) 없이',
     '「무엇이 어떻게 됐고 실장님 쪽에서 무엇이 달라지나」로 풀어 처음부터 다시 써 주세요. 다시 쓴 답만 나갑니다.',
+    ...(inner.length ? [
+      `풀어 쓸 말 — ${inner.map((w) => `${w.word}: ${w.plain}`).join(', ')}. 업무 이름이나 남의 말을 옮긴 것이면 「」로 묶어 그대로 둬요. `
+      + '나머지 내용과 길이는 그대로 둬요.',
+    ] : []),
     '이미 한 일(명령, 기록)은 다시 하지 않아요. 이 점검 얘기는 답에 쓰지 않아요.',
     '',
     '붙잡은 답:',
@@ -288,10 +333,10 @@ export async function labelStopHook(input: any): Promise<Record<string, unknown>
       return {};
     }
     const held = [...g.held];
-    if (last && !g.seen.has(last) && findLabels(last, g.question).length) held.push(last);
+    if (last && !g.seen.has(last) && findBlocked(last, g.question).length) held.push(last);
     if (!held.length) return {};
     g.covered = new Set(held);
-    const labels = [...new Set(held.flatMap((t) => findLabels(t, g.question)))];
+    const labels = [...new Set(held.flatMap((t) => findBlocked(t, g.question)))];
     return { decision: 'block', reason: rewriteReason(held, labels) };
   } catch (error) {
     logger.warn('내부 번호 훅 실패 — 그냥 멈추게 둡니다', { error: String(error) });

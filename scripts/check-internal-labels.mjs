@@ -14,12 +14,16 @@
  */
 import './lib/fresh-dist.mjs';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
+// 스위치는 임시 폴더에서 읽는다 — 운영에서 켜고 꺼도 이 검사가 흔들리지 않게
+const STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'check-labels-'));
+process.env.WORK_ASSISTANT_STATE = STATE;
 const L = require(path.join(ROOT, 'dist', 'internal-labels.js'));
 const { SdkHandler } = require(path.join(ROOT, 'dist', 'sdk-handler.js'));
 
@@ -219,6 +223,37 @@ delete process.env.LABEL_GUARD;
   ok('Claude API 칸', /const reply = this\.fallbackReply\(event, channel, text\.trim\(\)\);/.test(handler));
   ok('GPT 칸', /const reply = this\.fallbackReply\(event, channel, r\.text\.trim\(\)\);/.test(handler));
   ok('agy 칸', /const said = this\.fallbackReply\(event, channel, plan\.reply\);/.test(handler));
+}
+
+// 10. 안쪽 말 일곱(스위치 inner_words) — 꺼져 있으면 지금처럼 나가고, 켜면 같은 길로 다시 쓰게 한다
+{
+  const ANSWER = '세나 실행기에 맡겨 뒀어요. 장부에도 적었어요.';
+  eq('안쪽 말 찾기', L.findInner(ANSWER), ['실행기', '장부']);
+  eq('실장님이 쓰신 낱말은 뺌', L.findInner(ANSWER, '실행기는 왜 멈췄어?'), ['장부']);
+  for (const t of ['현관문을 닫았어요', '공장부터 볼게요', '실장부터 여쭤요', '실행기록을 봤어요', '실행기간이 길어요', '「스위치 켜기」 업무예요', '`병합` 이라고 적혀 있어요',
+    '<https://a.b/|병합 기록>을 보세요']) eq(`안쪽 말 아님: ${t}`, L.findInner(t), []);
+  eq('붙여 쓴 작업트리', L.findInner('작업트리에서 고쳤어요'), ['작업 트리']);
+  const sid = 'inner-off';
+  eq('스위치 꺼짐(기본) — 올림', L.noteText(sid, ANSWER, true, USER), 'post');
+  L.finishTurn(sid);
+  fs.mkdirSync(path.join(STATE, 'stanley'), { recursive: true });
+  fs.writeFileSync(path.join(STATE, 'stanley', 'sena-switches.json'), '{"inner_words": true}');
+  const on = 'inner-on';
+  eq('켜면 안 올림', L.noteText(on, ANSWER, true, USER), 'hold');
+  const out = await stop(on, ANSWER);
+  eq('돌려보냄', out.decision, 'block');
+  ok('안내에 걸린 낱말과 풀어 쓸 말', /안쪽 말\(실행기, 장부\)/.test(out.reason) && /실행기: 뒤에서 도는/.test(out.reason) && !/스위치:/.test(out.reason));
+  eq('다시 쓴 답은 낱말이 남아도 올림', L.noteText(on, '장부에 적어 뒀어요', true, USER), 'post');
+  eq('차례 끝에 따로 올릴 것 없음', L.finishTurn(on), []);
+  const both = 'inner-both';
+  L.noteText(both, `${INCIDENT} 스위치는 꺼 뒀어요.`, true, USER);
+  const b = await stop(both, `${INCIDENT} 스위치는 꺼 뒀어요.`);
+  ok('번호와 낱말이 함께면 둘 다 알림', /내부 번호\(q-1123-mistake-rule\)와 안쪽 말\(스위치\)/.test(b.reason));
+  L.finishTurn(both);
+  eq('거르지 않는 차례는 켜져도 올림', L.noteText('inner-want', ANSWER, false, USER), 'post');
+  L.finishTurn('inner-want');
+  eq('대체 엔진 답의 번호 바꾸기는 낱말을 안 건드림', L.scrubLabels(ANSWER), ANSWER);
+  fs.rmSync(STATE, { recursive: true, force: true });
 }
 
 // 9. 미리 띄우기 지문과 SDK 옵션 — 훅 객체는 늘 같고 SDK 까지 간다
