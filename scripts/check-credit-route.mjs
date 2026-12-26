@@ -235,8 +235,8 @@ try {
 
   // 미리 띄운 세션 — 장부가 키를 주면 같은 키로 띄우고 맞으면 씀, 장부가 바뀌면 안 맞음
   reset(MAX, null);
-  h.prewarm(opts({ noSessionPersistence: true }));
   scripts = [[init('pw'), ok_('답', 'pw', 0.1)]];
+  h.prewarm(opts({ noSessionPersistence: true }));
   await drain(h.runQuery('말', opts({ noSessionPersistence: true })));
   eq('미리 띄움 — 키로 띄우고 그 자리를 씀', [spawned.length, spawned[0]?.key === KEY, h.warmCount], [1, true, 0]);
   h.prewarm(opts({ noSessionPersistence: true }));

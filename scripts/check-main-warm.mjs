@@ -160,6 +160,7 @@ try {
   eq('쓸 것이 있으면 또 안 띄운다', spawned.length, before);
   const kept = spawned.at(-1);
   await t.desk();
+  eq('DM 세션의 Bash 출력 한도 — 하루 기록이 한 번에 실리게', kept.options.env.BASH_MAX_OUTPUT_LENGTH, '50000');
   eq('⛔ 데스크 답이 띄워 둔 것을 그대로 쓴다(옵션이 한 칸도 안 다름)', [colds(), /데스크 답/.test(kept.prompt)], [1, true]);
   await t.turn('이어서 하나만 더');
   eq('사람이 친 DM 도 그 다음 자리를 쓴다', colds(), 1);

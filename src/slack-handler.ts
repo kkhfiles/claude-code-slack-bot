@@ -167,6 +167,13 @@ const API_KEY_REJECTED = /invalid (?:x-)?api[ -]key|authentication_error|permiss
  */
 const INTERACTIVE_COMPACT_WINDOW = 433_000;
 
+/**
+ * 세나 DM 세션의 Bash 출력 한도(바이트, 기본 3만). 한글은 한 글자가 3바이트라 하루 기록이 1만 6천 자에서 끊겨 여러 번 나눠 불렀다.
+ * 업무 비서의 `sena_day.ALL_CAP` 이 이 값을 따라간다. **더 올리지 않는다** — Claude Code 2.1.358 은 3만 글자를 넘으면 이 값과
+ * 상관없이 결과를 파일로 빼고 2천 자만 보여 준다(2026-12-27 실측 — 5만이면 하루 기록이 2만 7천 자, 6만이면 3만 2천 자).
+ */
+const DM_BASH_MAX = '50000';
+
 /** 주 대화의 세션이 띄워져 있는지 보는 간격 — 쓸 수 있는 것이 있으면 파일 시각만 보고 끝난다. */
 const MAIN_WARM_EVERY_MS = 3 * 60_000;
 
@@ -3159,7 +3166,7 @@ export class SlackHandler {
   /** 대화 차례의 SDK 옵션 — 실제 차례와 미리 띄우기(`keepMainWarm`)가 같은 곳에서 짓는다. 한 칸만 달라도 지문이 갈려 못 쓴다. */
   private chatSdkOpts(runOpts: SdkRunOptions, env: Record<string, string>, stableNote: string, isDM: boolean): SdkRunOptions {
     return {
-      ...runOpts, env, skills: 'all', effort: INTERACTIVE_EFFORT,
+      ...runOpts, env: isDM ? { ...env, BASH_MAX_OUTPUT_LENGTH: DM_BASH_MAX } : env, skills: 'all', effort: INTERACTIVE_EFFORT,
       appendSystemPrompt: stableNote,
       settings: { autoCompactWindow: INTERACTIVE_COMPACT_WINDOW },
       ...(isDM ? { hooks: DM_HOOKS } : {}),
