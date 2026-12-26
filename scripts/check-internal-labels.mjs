@@ -99,7 +99,8 @@ delete process.env.LABEL_GUARD;
   eq('기다리는 사이 읽은 번호 답은 안 올림', L.noteText(sid, INCIDENT, true, USER), 'hold');
   const r = await q;
   eq('훅이 그 글을 보고 돌려보냄', r.decision, 'block');
-  eq('차례 끝 남은 것 없음', L.finishTurn(sid), []);
+  // 돌려보낸 뒤 다시 쓴 글이 안 왔다(한도, 오류) — 답을 잃지 않게 붙잡은 글을 그대로 올린다
+  eq('다시 쓴 글이 없으면 붙잡은 답을 돌려줌', L.finishTurn(sid), [INCIDENT.trim()]);
 }
 
 // 6. 겨루기 — 기다려도 봇이 못 읽으면 훅이 그 글만 보고 돌려보내고, 뒤늦게 온 글은 안 올림
@@ -231,7 +232,7 @@ delete process.env.LABEL_GUARD;
   eq('안쪽 말 찾기', L.findInner(ANSWER), ['실행기', '장부']);
   eq('실장님이 쓰신 낱말은 뺌', L.findInner(ANSWER, '실행기는 왜 멈췄어?'), ['장부']);
   for (const t of ['현관문을 닫았어요', '공장부터 볼게요', '실장부터 여쭤요', '실행기록을 봤어요', '실행기간이 길어요', '「스위치 켜기」 업무예요', '`병합` 이라고 적혀 있어요',
-    '<https://a.b/|병합 기록>을 보세요']) eq(`안쪽 말 아님: ${t}`, L.findInner(t), []);
+    '<https://a.b/|병합 기록>을 보세요', '> 브랜치 병합 요청드립니다', '원가_병합본.xlsx 를 올렸어요', "'병합'이라는 말"]) eq(`안쪽 말 아님: ${t}`, L.findInner(t), []);
   eq('붙여 쓴 작업트리', L.findInner('작업트리에서 고쳤어요'), ['작업 트리']);
   const sid = 'inner-off';
   eq('스위치 꺼짐(기본) — 올림', L.noteText(sid, ANSWER, true, USER), 'post');

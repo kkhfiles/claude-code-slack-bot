@@ -34,6 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { controlOn } from './control-switch';
 import { Logger } from './logger';
+import { KEEP } from './reply-tone';
 import { workAssistantRoot } from './work-assistant';
 
 const logger = new Logger('InternalLabels');
@@ -122,12 +123,9 @@ const INNER: Array<{ word: string; re: RegExp; plain: string }> = [
   { word: '병합', re: /병합/, plain: '합치기' },
   { word: '스위치', re: /스위치/, plain: '켜고 끄는 설정' },
 ];
-/** 안쪽 말을 안 세는 곳 — 코드, 인용(업무 이름, 선택지, 남의 말), 주소와 슬랙 표시. */
-const INNER_SKIP = /```[\s\S]*?```|`[^`\n]*`|「[^」]*」|『[^』]*』|“[^”]*”|"[^"\n]*"|<[^<>\n]*>|https?:\/\/\S+/g;
-
-/** 글에 든 안쪽 말 — 실장님이 이번 말씀에 쓰신 낱말은 뺀다. */
+/** 글에 든 안쪽 말 — 코드, 인용, 주소, 파일 이름 안과 실장님이 이번 말씀에 쓰신 낱말은 뺀다. */
 export function findInner(text: string, question = ''): string[] {
-  const body = (text || '').replace(INNER_SKIP, ' ');
+  const body = (text || '').replace(KEEP, ' ');
   return INNER.filter((w) => w.re.test(body) && !w.re.test(question)).map((w) => w.word);
 }
 
@@ -198,6 +196,8 @@ interface Guard {
   seen: Set<string>;
   /** 훅이 돌려보낸 글 — 차례 끝에 이것은 안 올린다 */
   covered: Set<string> | null;
+  /** 돌려보낸 뒤 다시 쓴 글이 왔나 — 안 왔으면(한도, 오류) 붙잡은 글을 차례 끝에 그대로 올린다. 답을 잃지 않게 */
+  rewrote: boolean;
 }
 
 /**
@@ -250,13 +250,13 @@ export function noteText(sessionId: string, text: string, want: boolean, questio
   if (!want || !sessionId) return 'post';
   if (!current.has(sessionId)) current.set(sessionId, turn);
   let g = guards.get(turn);
-  if (!g) { g = { sessionId, question, held: [], seen: new Set(), covered: null }; guards.set(turn, g); }
+  if (!g) { g = { sessionId, question, held: [], seen: new Set(), covered: null, rewrote: false }; guards.set(turn, g); }
   const t = norm(text);
   g.seen.add(t);
   // 훅이 봇보다 먼저 읽고 돌려보낸 글이 뒤늦게 오면 올리지 않는다(머리말 「겨루기」)
   if (g.covered?.has(t)) return 'hold';
   // 돌려보낸 뒤의 글(다시 쓴 답)은 그대로 올린다 — 또 붙잡으면 다시 돌려보낼 길이 없어 답을 잃는다
-  if (g.covered) return 'post';
+  if (g.covered) { g.rewrote = true; return 'post'; }
   const labels = findBlocked(t, g.question);
   if (!labels.length) return 'post';
   g.held.push(t);
@@ -282,7 +282,7 @@ export function finishTurn(turn: string): string[] {
   spoken.delete(turn);
   for (const [sid, t] of current) if (t === turn) current.delete(sid);
   if (!g) return [];
-  const left = g.held.filter((t) => !g.covered?.has(t));
+  const left = g.covered && !g.rewrote ? [...g.covered] : g.held.filter((t) => !g.covered?.has(t));
   const now = current.get(g.sessionId);
   if (now && now !== turn) {
     if (left.length) logger.info('끊긴 차례의 붙잡은 답은 올리지 않습니다 — 뒤 차례가 답함', { n: left.length });

@@ -43,7 +43,7 @@ const VOWEL = table(`
   아닙=아니에 합=해 됩=돼 봅=봐 둡=둬 여쭙=여쭤 씁=써 갑=가 옵=와 셉=세어 켭=켜 냅=내 뺍=빼 잽=재 뗍=떼 샙=새 쪼갭=쪼개
   보탭=보태 없앱=없애 섭=서 폅=펴 만듭=만들어 듭=들어 바뀝=바뀌어 나뉩=나뉘어 뜁=뛰어 큽=커 뜹=떠 나쁩=나빠 기쁩=기뻐 아픕=아파 고픕=고파 슬픕=슬퍼
   납=나 모읍=모아 쌉=싸 견줍=견줘 멈춥=멈춰 맞춥=맞춰 낮춥=낮춰 늦춥=늦춰 감춥=감춰 갖춥=갖춰 바꿉=바꿔 나눕=나눠 다룹=다뤄 미룹=미뤄 이룹=이뤄
-  거둡=거둬 기웁=기울어 머뭅=머물러 드뭅=드물어 부풉=부풀어 잠급=잠가 그럽=그래 자랍=자라 놀랍=놀라 꾸밉=꾸며 다닙=다녀
+  거둡=거둬 기웁=기울어 머뭅=머물러 드뭅=드물어 부풉=부풀어 잠급=잠가 그럽=그래 꾸밉=꾸며 다닙=다녀
   모릅=몰라 다릅=달라 부릅=불러 고릅=골라 가릅=갈라 누릅=눌러 거릅=걸러 따릅=따라 오릅=올라 자릅=잘라 나릅=날라 빠릅=빨라
   흐릅=흘러 지릅=질러 치릅=치러 두릅=둘러 기릅=길러 마십=마셔 모십=모셔 십=세
 `);
@@ -51,26 +51,32 @@ const VOWEL = table(`
 /** 낱말이 통째로 이것일 때만 — 앞에 글자가 붙으면 다른 말이 된다(「압니다」와 「보압니다」). */
 const WHOLE = table(`
   압=알아 돕=돌아 엽=열어 늡=늘어 깁=길어 웁=울어 풉=풀어 멉=멀어 밉=밀어 쉽=쉬어 끕=꺼 찹=차 탑=타 짭=짜 튑=튀어
+  자랍=자라 모자랍=모자라 놀랍=놀라
   보입=보여 쓰입=쓰여 모입=모여 벌입=벌여 꼬입=꼬여
 `);
 
 /** 「~이다」가 아니라 「이」로 끝나는 동사 — 「이에요」를 붙이면 틀린다. */
-const VERB_I = /(?:붙|높|섞|쌓|묶|놓|움직|죽|끓|꺾|깎|덮|기울|반짝|망설|받아들|끌어들|길들|선보|돋보|엿보|내보)입$/;
+const VERB_I = /(?:붙|높|섞|쌓|묶|놓|움직|죽|끓|꺾|깎|덮|기울|반짝|망설|깜빡|깜박|번쩍|들썩|끄덕|속삭|늘|사들|길들|[아어여워와둬]들|선보|돋보|엿보|내보)입$/;
 /** 띄어 쓰지 않은 「커보입니다」 — 「정보입니다」, 「후보입니다」와 가른다. */
 const LOOKS = /[아어여해커워와져려혀겨펴쳐돼]보입$/;
+/** 「달라보입니다」인지 「화보입니다」인지 못 가르는 것 */
+const LOOKS_MAYBE = /보입$/;
 /** 무엇인지 앞말 없이는 못 가르는 것 */
 const UNSURE = new Set(['들입', '속입', '줄입', '녹입', '먹입', '조입', '싸입', '트입', '파입', '덧입', '숙입']);
 
-/** 「~겠습니다」가 하겠다는 말인 줄기(「할게요」). 느낌이나 짐작이면 「~겠어요」. 그 밖은 둔다. */
+/**
+ * 「~겠습니다」가 하겠다는 말인 줄기(「할게요」) — **통째로 맞을 때만**. 끝만 맞추면 「위험하겠습니다」(짐작)가 「위험할게요」(약속)가 되고
+ * 「시간이 더 들어가겠습니다」가 「들어갈게요」가 된다. 느낌이나 물음이면 「~겠어요」, 그 밖은 둔다.
+ */
 const WILL = table(`
-  하=할 만들=만들 여쭙=여쭐 여쭤보=여쭤볼 보=볼 넣=넣을 올리=올릴 고치=고칠 두=둘 않=않을 기다리=기다릴 가=갈 바꾸=바꿀 적=적을 맞추=맞출
-  남기=남길 합치=합칠 드리=드릴 닫=닫을 받=받을 돌리=돌릴 지우=지울 다루=다룰 쓰=쓸 빼=뺄 부르=부를 보내=보낼 나누=나눌 고르=고를
+  만들=만들 여쭙=여쭐 여쭤보=여쭤볼 보=볼 해보=해볼 알아보=알아볼 찾아보=찾아볼 살펴보=살펴볼 넣=넣을 올리=올릴 고치=고칠 두=둘 해두=해둘 않=않을 기다리=기다릴 가=갈 바꾸=바꿀 적=적을 맞추=맞출
+  남기=남길 합치=합칠 드리=드릴 알려드리=알려드릴 보내드리=보내드릴 말씀드리=말씀드릴 보고드리=보고드릴 닫=닫을 돌리=돌릴 지우=지울 다루=다룰 쓰=쓸 빼=뺄 부르=부를 보내=보낼 나누=나눌 고르=고를
   접=접을 채우=채울 붙이=붙일 옮기=옮길 챙기=챙길 살피=살필 알리=알릴 미루=미룰 찾=찾을 읽=읽을 묶=묶을 풀=풀 열=열 걸=걸
   세=셀 짜=짤 밝히=밝힐 끄=끌 켜=켤 넘기=넘길 시키=시킬 재=잴 잡=잡을 매기=매길 내=낼 다듬=다듬을 모으=모을 맡=맡을 맡기=맡길
 `);
 const FEEL = /(?:좋|알|모르|시)$/;
-/** 하겠다는 말이 아니라 그렇게 될 것 같다는 말 — 「필요하겠습니다」, 「값이 올라가겠습니다」 */
-const GUESS = /(?:필요|가능|충분|적절|중요|편|불편|곤란|안전|정확|분명|비슷|당연|유리|불리|급|심|무난|적당|복잡|간단|확실|어색|애매|마땅|타당|부족|변|통과|실패|도착|발생|증가|감소|초과|도달)하$|(?:올라|내려|늘어|줄어|빠져)가$/;
+/** 「~하겠습니다」가 하겠다는 말인 앞말 — 이것도 통째로 */
+const WILL_HA = /^(?:안|못|그렇게|확인|재확인|진행|정리|보고|반영|수정|추가|삭제|제거|등록|준비|시작|계속|전달|공유|검토|재검토|조사|점검|기록|작성|요약|비교|대조|측정|시험|적용|마무리|처리|교체|제외|포함|요청|답|답변|말|말씀|생각|완료|설명|안내|예약|취소|저장|복구|정)?하$/;
 
 const FIXED = /^(?:감사|죄송|송구|고맙|축하|수고|안녕|실례|바랍|환영)/;
 const OBJECT = /(?:을|를|걸)$/;
@@ -84,6 +90,7 @@ function copula(before: string): string | null {
   if (/[0-9]/.test(ch)) {
     const num = before.replace(/[」』”"’'*_]+$/, '');
     if (/\$[\d,.]+$/.test(num)) return '예요';                              // 1.80달러
+    if (/\d:00$/.test(num)) return '예요';                                  // 16시
     if (/\d:\d\d$/.test(num)) return '이에요';                              // 21분
     if (/\d\/\d+$/.test(num) && /[2459]$/.test(num)) return null;           // 10/2 는 날짜(2일)인지 분수(2)인지 모른다
     return /[013678]/.test(ch) ? '이에요' : '예요';
@@ -101,6 +108,14 @@ const longest = (map: Map<string, string>, stem: string): string | null => {
   return null;
 };
 
+/** 「이다」가 아니라 「이」로 끝나는 동사이거나 그럴 수 있는 것 */
+const isVerbI = (stem: string) => WHOLE.has(stem) || VERB_I.test(stem) || UNSURE.has(stem) || looksMaybe(stem);
+/** 「커보입니다」 꼴 — 앞이 받침 없는 ㅏ, ㅐ, ㅓ, ㅕ, ㅘ, ㅝ 면 「정보입니다」가 아닐 수 있다 */
+function looksMaybe(stem: string): boolean {
+  const p = LOOKS_MAYBE.test(stem) ? parts(stem.slice(-3, -2)) : null;
+  return !!p && p[2] === 0 && [0, 1, 4, 6, 9, 14].includes(p[1]);
+}
+
 /**
  * 끝 낱말 하나 — 「필요합니다」 → 「필요해요」. 못 가르면 null.
  * `before` 는 같은 줄에서 그 낱말 앞의 글(띄어쓰기까지), 「입니다」만 따로 서면 앞 글자를 읽는다.
@@ -113,15 +128,14 @@ export function politeWord(word: string, before = ''): string | null {
   if ((m = /^(.*)겠습니까$/.exec(word))) return `${m[1]}겠어요`;
   if ((m = /^(.*[있없]|.*[았었했됐갔왔봤줬났냈렸졌겼쳤켰])습니까$/.exec(word))) return `${m[1]}나요`;
   if ((m = /^(.*)([합됩입])니까$/.exec(word))) {
-    if (m[2] === '입') return m[1] ? `${m[1]}인가요` : null;
+    if (m[2] === '입') return m[1] && !isVerbI(`${m[1]}입`) ? `${m[1]}인가요` : null;
     return `${m[1]}${m[2] === '합' ? '하' : '되'}나요`;
   }
   if ((m = /^(.*)겠습니다$/.exec(word))) {
     const stem = m[1];
     if (FEEL.test(stem)) return `${stem}겠어요`;
-    if (GUESS.test(stem)) return null;
-    const will = longest(WILL, stem);
-    return will ? `${will}게요` : null;
+    if (WILL_HA.test(stem)) return `${stem.slice(0, -1)}할게요`;
+    return WILL.has(stem) ? `${WILL.get(stem)}게요` : null;
   }
   if ((m = /^(.+)습니다$/.exec(word))) {
     const stem = m[1];
@@ -147,11 +161,13 @@ export function politeWord(word: string, before = ''): string | null {
   if (UNSURE.has(stem)) return null;
   if (stem.endsWith('입')) {
     if (VERB_I.test(stem) || LOOKS.test(stem)) return `${stem.slice(0, -1)}여요`;
+    if (looksMaybe(stem)) return null;
     if (stem === '것입') return '거예요';
     const noun = stem.slice(0, -1);
     const end = noun ? copula(noun) : /\s$/.test(before) ? null : copula(before);
     return end && `${noun}${end}`;
   }
+  if (/[부적]십$/.test(stem)) return null;                                  // 눈이 부십니다, 땅을 적십니다 — 「세요」가 아니다
   const irregular = longest(VOWEL, stem);
   if (irregular) return `${irregular}요`;
   // 규칙대로 줄어드는 줄기 — 「올립」 → 「올려」, 「지웁」 → 「지워」
@@ -162,13 +178,14 @@ export function politeWord(word: string, before = ''): string | null {
   return null;
 }
 
-/** 바꾸지 않는 구간 — 코드, 인용, 주소와 슬랙 표시. */
-const KEEP = new RegExp([
-  '```[\\s\\S]*?(?:```|(?![\\s\\S]))', '`[^`\\n]*`', '^[ \\t]*(?:>|&gt;).*$', '「[^」]*」', '『[^』]*』', '“[^”]*”', '‘[^’]*’',
-  '"[^"\\n]*"', "(?<![A-Za-z0-9])'[^'\\n]*'", '<[^<>\\n]*>', '\\]\\([^)\\n]*\\)', '(?:https?|file)://\\S+',
+/** 바꾸지 않는 구간 — 코드, 인용, 주소와 슬랙 표시, 파일 이름. `>>>` 는 그 뒤가 전부 인용이다. 안쪽 말 점검(`internal-labels.ts`)도 같이 쓴다. */
+export const KEEP = new RegExp([
+  '```[\\s\\S]*?(?:```|(?![\\s\\S]))', '`[^`\\n]*`', '^[ \\t]*(?:>>>|&gt;&gt;&gt;)[\\s\\S]*', '^[ \\t]*(?:>|&gt;).*$', '「[^」]*」', '『[^』]*』', '“[^”]*”', '‘[^’]*’',
+  '"[^"\\n]*"', "(?<![A-Za-z0-9])'[^'\\n]*'", '<[^<>\\n]*>', '\\]\\([^)\\n]*\\)', '(?:https?|file)://\\S+', '[^\\s,()|*]+\\.[A-Za-z][A-Za-z0-9]{1,4}(?![A-Za-z0-9])',
 ].join('|'), 'gm');
 
-const ENDING = /[가-힣]*(?:니다|니까|십시오)(?![가-힣])/g;
+/** 뒤에 「라고」, 「고 적혀」가 오면 옮긴 말이라 둔다. */
+const ENDING = /(?<![_/가-힣])[가-힣]*(?:니다|니까|십시오)(?![가-힣_]|[ \t]*(?:이?라고|이?라는|하고 |고 (?:적|쓰|말|답)))/g;
 
 /** 남에게 보낼 글이 인용 없이 본문에 든 답인가 — 인사말, 맺음말, 「메일 초안:」 같은 머리. 그런 답은 통째로 둔다. */
 export function looksLikeDraft(text: string): boolean {
@@ -179,9 +196,14 @@ export function looksLikeDraft(text: string): boolean {
     || /(?:초안|문안|문구|본문|답장|답글|회신(?:할| 글)?|보낼 (?:글|말|메시지)|메시지)[^\n]{0,30}[:：][*_]*\s*$/m.test(body);
 }
 
-/** 실장님이 글을 써 달라고 하신 말인가 — 그때는 세나 말(해요체)이 하나도 없는 줄을 초안으로 보고 둔다. */
-const ASKED_TEXT = /(?:초안|문안|문구|답장|회신|메일|메시지|댓글|공지|글|문장|보고서)[^\n]{0,12}(?:써|쓰|작성|다듬|고쳐|만들|적어|바꿔)/;
-const SENA_ENDING = /[가-힣](?:요|죠)(?![가-힣])/;
+/**
+ * 실장님이 글을 써 달라거나 고쳐 달라고 하신 말인가 — 그때는 세나 말(해요체)이 하나도 없는 줄을 초안으로 보고 둔다.
+ * 그런 말이 없어도 불릿이 아닌 줄은 똑같이 본다 — 세나의 자료 줄은 불릿이고, 따로 선 합쇼체 문단은 남에게 보낼 글일 수 있다.
+ */
+const ASKED_TEXT = /(?:초안|문안|문구|답장|회신|메일|메시지|댓글|공지|글|문장|보고서)[^\n]{0,12}(?:써|쓰|작성|다듬|고쳐|만들|적어|바꿔)|정중|공손|부드럽|간결|짧게|다듬|다시 써|번역|말투/;
+const BULLET = /^[ \t]*(?:[•◦▪*\-·✕▶⚠]|\d+[.)])/;
+/** 「주요 안건」, 「필요 시」의 「요」는 끝말이 아니다 — 뒤가 문장 끝일 때만 */
+const SENA_ENDING = /[가-힣](?:요|죠)[*_~]*(?=[ \t]*(?:[.!?…,~)—:]|$|\p{Extended_Pictographic}))/u;
 
 /** 답 글의 합쇼체 끝말을 해요체로 — 바꾼 글과 바꾼 짝. 초안으로 보이면 그대로. */
 export function politeReply(text: string, question = ''): { text: string; changed: Array<[string, string]> } {
@@ -192,7 +214,8 @@ export function politeReply(text: string, question = ''): { text: string; change
   const out = text.replace(ENDING, (word, at: number) => {
     if (keep.some(([a, b]) => at < b && at + word.length > a)) return word;
     const from = at ? text.lastIndexOf('\n', at - 1) + 1 : 0;
-    if (asked && !SENA_ENDING.test(text.slice(from).split('\n', 1)[0])) return word;
+    const whole = text.slice(from).split('\n', 1)[0];
+    if ((asked || (!BULLET.test(whole) && text.trim() !== whole.trim())) && !SENA_ENDING.test(whole)) return word;
     const to = politeWord(word, text.slice(from, at));
     if (!to || to === word) return word;
     changed.push([word, to]);

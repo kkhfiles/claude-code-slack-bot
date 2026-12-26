@@ -153,6 +153,11 @@
 
 Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop 훅으로 붙잡아 다시 쓰게 한다(`src/internal-labels.ts`). 대체 칸 셋(크레딧, GPT, agy)은 한 번 부르고 끝나 그 길이 없으므로, 켜면 답의 번호를 서랍 답과 같은 보통 말로 바꿔 넣는다(`scrubFallbackReply`, 업무 비서 `sena_labels.scrub` 과 같은 결과). 거르는 차례는 Claude 칸과 같다 — 사람이 친 DM 이고 번호를 묻는 말이 아닐 때.
 
+**말투와 안쪽 말**(2026-12-26, 스위치는 `sena-switches.json`, 둘 다 기본 꺼짐)
+
+- `reply_tone` — DM 답의 합쇼체 끝말(「필요합니다」)을 해요체로 바꿈(`src/reply-tone.ts`). Claude 칸과 대체 칸 모두, 서랍은 빼고. 검사 `npm run check:tone`
+- `inner_words` — 안쪽 말 일곱(실행기, 장부, 번호표, 관문, 작업 트리, 병합, 스위치)이 든 답을 번호와 같은 길로 한 번 다시 쓰게 함. Claude 칸만 — 대체 칸은 다시 쓰게 할 길이 없음
+
 ## 엔진 안내 — `ENGINE_NOTICE=on`
 
 - **사다리** — 실제로 붙은 칸만(`dmLadder`), 폴백이 꺼져 있으면 Claude 하나
