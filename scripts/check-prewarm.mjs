@@ -218,7 +218,8 @@ const SESSION_OPTS = {
   const m = src.match(/sdkHandler\.prewarm\(\(0, sdk_handler_1\.warmOptsAfter\)\(([^)]*)\),([^)]*)\)/);
   // 둘째 인자(보관 시간)는 옵션이 아니라 지문에 안 든다 — 첫 인자만 본다
   eq('미리 띄우기에 옵션을 그대로 넘긴다', m && m[1].trim(), 'sdkOptsForWarm');
-  eq('세나 대화 차례 뒤 보관은 90분', m && /CHAT_WARM_TTL_MS/.test(m[2]), true);
+  // 주 대화는 그날 자정까지(2026-12-27 · `check:mainwarm`), 다른 스레드는 90분
+  eq('세나 대화 차례 뒤 보관은 90분, 주 대화는 자정까지', src.includes('(main && mainWarmTtl()) || sdk_handler_1.SdkHandler.CHAT_WARM_TTL_MS, warmSince, main)'), true);
   const { SdkHandler: H } = require(MOD);
   eq('세나 대화 보관 90분 · 기본 30분', [H.CHAT_WARM_TTL_MS, H.WARM_TTL_MS], [90 * 60_000, 30 * 60_000]);
 }
@@ -531,7 +532,7 @@ const NARROW = { ...OPTS, tools: [], settingSources: [], skipMcp: true, appendSy
   const sh = fs.readFileSync(path.join(ROOT, 'dist', 'slack-handler.js'), 'utf8');
   eq('사람이 끊은 차례 뒤에는 안 띄운다', /turnStopped \? 'stopped'/.test(sh), true);
   eq('차례 쪽이 시작 직전 번호를 넘긴다',
-    /warmSince = this\.sdkHandler\.runCount;\s*const cliProcess/.test(sh) && /CHAT_WARM_TTL_MS, warmSince\)/.test(sh), true);
+    /warmSince = this\.sdkHandler\.runCount;\s*const cliProcess/.test(sh) && /CHAT_WARM_TTL_MS, warmSince, main/.test(sh), true);
 }
 
 if (fails.length) {

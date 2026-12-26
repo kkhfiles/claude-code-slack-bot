@@ -167,6 +167,18 @@ const API_KEY_REJECTED = /invalid (?:x-)?api[ -]key|authentication_error|permiss
  */
 const INTERACTIVE_COMPACT_WINDOW = 433_000;
 
+/** 주 대화의 세션이 띄워져 있는지 보는 간격 — 쓸 수 있는 것이 있으면 파일 시각만 보고 끝난다. */
+const MAIN_WARM_EVERY_MS = 3 * 60_000;
+
+/**
+ * 주 대화의 자리를 얼마나 두나 — 06:10 부터 그날 자정까지(날이 바뀌면 띄울 때의 오늘 날짜가 틀려 못 쓴다). 밤에는 0 이라 새로 안
+ * 띄우고, 밤에 하신 말씀 뒤의 것은 다른 대화처럼 90분만 둔다.
+ */
+export function mainWarmTtl(now = new Date()): number {
+  if (now.getHours() * 60 + now.getMinutes() < 6 * 60 + 10) return 0;
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
+}
+
 /**
  * 처리 중인 대화를 디스크에 적어 둔다 — **재시작에 조용히 사라지지 않게.**
  *
@@ -2371,12 +2383,7 @@ export class SlackHandler {
       labelWant = wantGuard({ isDM, pushed: !!(event as any).pushed, drawer: !!event.drawer, userText: text || '' });
       // 사람이 친 DM 이 이어 쓰는 세션이면 이 차례가 「지금 차례」 — 끊긴 앞 차례는 붙잡은 글을 안 올린다
       if (isDM && !(event as any).pushed && session?.sessionId) claimTurn(session.sessionId, labelTurn);
-      const sdkOpts: SdkRunOptions = {
-        ...runOpts, env: sessionEnv, skills: 'all', effort: INTERACTIVE_EFFORT,
-        appendSystemPrompt: stableNote,
-        settings: { autoCompactWindow: INTERACTIVE_COMPACT_WINDOW },
-        ...(isDM ? { hooks: DM_HOOKS } : {}),
-      };
+      const sdkOpts = this.chatSdkOpts(runOpts, sessionEnv, stableNote, isDM);
       // 차례가 끝나면 이 옵션 그대로 하나 띄워 둔다 — 아래 `finally` 에서 쓴다.
       sdkOptsForWarm = sdkOpts;
       // **띄우기 전 준비의 구간별 값.** 합이 23.1초 중 1.12초라 큰 몫은 아니지만,
@@ -3116,7 +3123,10 @@ export class SlackHandler {
         const skip = turnStopped ? 'stopped' : event.resumeSessionId || event.approvalResume ? 'resumed'
           : claudeSkipped ? 'claude_skipped' : fallbackDone ? 'fallback' : '';
         if (skip) skipWarm(skip, sdkOptsForWarm);
-        else this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), SdkHandler.CHAT_WARM_TTL_MS, warmSince);
+        else {
+          const main = sessionKey === this.mainSessionKey();
+          this.sdkHandler.prewarm(warmOptsAfter(sdkOptsForWarm), (main && mainWarmTtl()) || SdkHandler.CHAT_WARM_TTL_MS, warmSince, main);
+        }
       }
 
       if (session?.sessionId) {
@@ -3142,6 +3152,54 @@ export class SlackHandler {
         answers: [...sentAnswers],
       }),
     };
+  }
+
+  // --- 주 대화의 세션을 늘 하나 띄워 두기(2026-12-27) ---
+
+  /** 대화 차례의 SDK 옵션 — 실제 차례와 미리 띄우기(`keepMainWarm`)가 같은 곳에서 짓는다. 한 칸만 달라도 지문이 갈려 못 쓴다. */
+  private chatSdkOpts(runOpts: SdkRunOptions, env: Record<string, string>, stableNote: string, isDM: boolean): SdkRunOptions {
+    return {
+      ...runOpts, env, skills: 'all', effort: INTERACTIVE_EFFORT,
+      appendSystemPrompt: stableNote,
+      settings: { autoCompactWindow: INTERACTIVE_COMPACT_WINDOW },
+      ...(isDM ? { hooks: DM_HOOKS } : {}),
+    };
+  }
+
+  /** 주 대화의 세션 열쇠 — 실장 DM 의 스레드 밖 말씀, 데스크 답, 서랍, 메일 차례가 모두 이 세션을 쓴다. */
+  private mainSessionKey(): string {
+    const channel = config.assistant.dmChannel;
+    const user = config.bot.allowUsers[0];
+    return channel && user ? this.cliHandler.getSessionKey(user, channel) : '';
+  }
+
+  /**
+   * 주 대화의 세션이 안 띄워져 있으면 띄워 둔다(`MAIN_WARM_EVERY_MS` 마다). 차례가 돌고 있거나, Claude 가 막혔거나, 이어 갈 세션이
+   * 없으면(하루 놀아 정리된 것 포함) 안 한다. 띄우기만 하고 말을 안 넣으므로 모델은 안 부른다.
+   */
+  private async keepMainWarm(): Promise<void> {
+    const ttl = mainWarmTtl();
+    const key = this.mainSessionKey();
+    if (!ttl || !key) return;
+    const channel = config.assistant.dmChannel!;
+    const user = config.bot.allowUsers[0];
+    const session = this.cliHandler.getSession(user, channel);
+    const workingDirectory = this.workingDirManager.getWorkingDirectory(channel, undefined, user);
+    if (!session?.sessionId || !workingDirectory || this.activeProcesses.has(key)) return;
+    if (engineState.isBlocked('claude') || claudeSubscriptionStop()) return;
+    const since = this.sdkHandler.runCount;
+    this.accountManager.syncFromCredentialsFile();
+    const token = await this.accountManager.getAccessToken();
+    // 토큰을 읽는 사이 차례가 시작됐으면 다음 번에 — 그 차례가 끝나면 스스로 하나 띄운다
+    if (this.sdkHandler.runCount !== since || this.activeProcesses.has(key)) return;
+    const perm = this.channelPermissionModes.get(channel) || 'auto';
+    const opts = this.chatSdkOpts({
+      session, workingDirectory,
+      model: SlackHandler.resolveModelAlias(this.channelModels.get(channel) || config.defaultModel),
+      permissionMode: perm, allowedTools: this.buildAllowedTools(channel, perm), drillScope: 'interactive',
+    }, { ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}), WORK_ASSISTANT_CAPTURE_FILE: capturePointer(key) },
+    [personaNote(workAssistantRoot()), SLACK_SURFACE_NOTE].filter(Boolean).join('\n'), true);
+    this.sdkHandler.keepWarm(opts, ttl, since);
   }
 
   // --- Build allowed tools list for CLI ---
@@ -5746,6 +5804,11 @@ export class SlackHandler {
 
     // Cleanup inactive sessions periodically
     every({ name: 'chat:session-sweep', everyMs: 5 * 60 * 1000, run: () => this.sweepSessions() });
+
+    // 주 대화의 세션을 늘 하나 띄워 둔다 — 첫 번은 기동 직후 끊긴 대화 알리기와 밀린 것 돌리기가 지나간 뒤
+    const keepWarm = () => this.keepMainWarm().catch(caught((err) => this.logger.warn('주 대화 미리 띄우기 실패', err)));
+    every({ name: 'chat:main-warm', everyMs: MAIN_WARM_EVERY_MS, run: keepWarm });
+    setTimeout(keepWarm, 40 * 1000);
 
     // Periodic token health check (every 1 hour)
     every({

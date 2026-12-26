@@ -116,9 +116,11 @@ export class SdkProcess {
    * `engine` — 엔진 상태를 어느 열쇠에 적나. 월 API 크레딧 세션은 `claude-api`(`billing: 'api'`).
    * `retryFresh` — 이어 갈 지점(`resumeSessionAt`)을 Claude 가 못 찾으면 그 지점 없이 다시 띄우는 길(한 번만).
    * `ran` — 「됐다」를 적을 열쇠(`ClaudeTap`). 보통 차례는 크레딧 키로 떴으면 `claude-api`, 구독으로 다시 뜨면 `claude`(runQuery).
+   * `respawn` — 미리 띄운 세션을 쓴 차례만. 들고 있는 사이 그 프로세스가 죽었으면 같은 옵션으로 새로 띄우는 길(한 번만).
    */
   constructor(q: Query, abortController: AbortController, private engine: Engine = 'claude',
-              private retryFresh?: () => { q: Query; ac: AbortController }, private ran?: () => Engine) {
+              private retryFresh?: () => { q: Query; ac: AbortController }, private ran?: () => Engine,
+              private respawn?: () => { q: Query; ac: AbortController }) {
     this.query = q;
     this.abortController = abortController;
   }
@@ -151,10 +153,20 @@ export class SdkProcess {
         yield* this.again();
         return;
       }
+      if (!sent && !held.length && this.respawn && !this.abortController.signal.aborted) {
+        yield* this.afresh();
+        return;
+      }
       for (const h of held.splice(0)) { tap.see(h); yield h; }
     } catch (err: any) {
       if (!sent && this.retryFresh && unresolved(String(err?.message || err))) {
         yield* this.again();
+        return;
+      }
+      // **미리 띄운 프로세스가 들고 있는 사이 죽었다**(2026-12-27) — 답을 하나도 안 냈으면 새로 띄워 그 말을 다시 준다.
+      // 전에는 그 말씀이 「process exited with code 1」 오류로 끝났다(실물로 확인).
+      if (!sent && !held.length && this.respawn && !this.abortController.signal.aborted && err?.name !== 'AbortError') {
+        yield* this.afresh();
         return;
       }
       for (const h of held.splice(0)) { tap.see(h); yield h; }
@@ -185,6 +197,18 @@ export class SdkProcess {
     const make = this.retryFresh!;
     this.retryFresh = undefined;
     this.logger.warn('이어 갈 지점을 못 찾음 — 그 지점 없이 다시 띄웁니다');
+    yield* this.restart(make);
+  }
+
+  /** 미리 띄운 프로세스가 죽어 있던 차례를 같은 옵션으로 새로 띄운다 — 한 번만(`respawn` 을 비운다). */
+  private async *afresh(): AsyncIterableIterator<CliEvent> {
+    const make = this.respawn!;
+    this.respawn = undefined;
+    this.logger.warn('미리 띄운 세션이 죽어 있음 — 새로 띄웁니다');
+    yield* this.restart(make);
+  }
+
+  private async *restart(make: () => { q: Query; ac: AbortController }): AsyncIterableIterator<CliEvent> {
     try { this.abortController.abort(); } catch { /* 이미 끝났다 */ }
     const fresh = make();
     this.query = fresh.q;
@@ -312,6 +336,10 @@ export class SdkHandler {
   private warms = new Map<string, {
     key: string; q: Query; send: (t: string) => void;
     abortController: AbortController; bornAt: number; ttlMs: number;
+    /** 이어 갈 세션 — 같은 세션의 옛 자리를 가려 버린다. 세션이 없으면 빈 글자. */
+    sid: string;
+    /** 주 대화의 자리 — 자리가 차도 다른 스레드에 안 밀린다(`keepWarm`). */
+    main: boolean;
   }>();
 
   /**
@@ -371,7 +399,7 @@ export class SdkHandler {
    * 본다(앞 차례를 끊고 들어온 차례, 앞 차례가 끝나기를 기다리던 차례가 이 차례의 뒤처리 중에 먼저 뜬 경우). 안 주면
    * 부탁받은 때부터 잰다.
    */
-  prewarm(opts: SdkRunOptions, ttlMs: number = SdkHandler.WARM_TTL_MS, since?: number): void {
+  prewarm(opts: SdkRunOptions, ttlMs: number = SdkHandler.WARM_TTL_MS, since?: number, main = false): void {
     // 크레딧을 명시한 칸(`claude-api`)은 미리 띄우지 않는다 — 폴백 차례는 드물어 맞을 일이 없다. 장부가 키를 준 보통 차례는
     // 미리 띄운다: 같은 `buildOptions` 를 지나 키가 지문(환경)에 들어가므로, 키가 바뀌거나 구독으로 돌면 그 자리는 안 맞고 새로 뜬다.
     if (opts.billing === 'api') { skipWarm('api', opts); return; }
@@ -384,10 +412,28 @@ export class SdkHandler {
       this.memorySample()
         .then((pct) => { if (pct !== null) this.memoryGate.observe(pct); })
         .catch(() => { /* 못 재면 마지막 판정을 그대로 쓴다 */ })
-        .finally(() => this.prewarmNow(opts, ttlMs, sid, askedAt));
+        .finally(() => this.prewarmNow(opts, ttlMs, sid, askedAt, main));
       return;
     }
-    this.prewarmNow(opts, ttlMs, sid, askedAt);
+    this.prewarmNow(opts, ttlMs, sid, askedAt, main);
+  }
+
+  /**
+   * **주 대화의 자리를 늘 하나 둔다**(2026-12-27) — 몇 분마다 부른다(`SlackHandler.keepMainWarm`). 쓸 수 있는 자리가 있으면 아무것도
+   * 안 한다. 차례 뒤에 띄운 것만으로는 90분이 지나거나 봇이 다시 뜨거나 날, 토큰, 규칙 파일이 바뀌면 다음 말씀이 새로 떴다
+   * (12/01~26 주 대화의 사람 차례 243번 중 131번만 맞음). 메모리 문이 닫혔으면 안 띄운다 — 부를 때마다 까닭을 적으면 관찰 기록이
+   * 그 줄로 차므로 여기서 먼저 보고 조용히 돌아간다.
+   */
+  keepWarm(opts: SdkRunOptions, ttlMs: number, since?: number): void {
+    if (this.memoryHigh()) return;
+    const w = this.warms.get(this.keyOf(this.buildOptions('', opts).sdkOptions));
+    if (w && SdkHandler.usable(w)) return;
+    this.prewarm(opts, ttlMs, since, true);
+  }
+
+  /** 아직 쓸 수 있는 자리인가 — 보관 시간 안이고, 띄운 날이 오늘(띄울 때의 오늘 날짜를 들고 있다). */
+  private static usable(w: { bornAt: number; ttlMs: number }): boolean {
+    return Date.now() - w.bornAt < w.ttlMs && sameLocalDay(w.bornAt, Date.now());
   }
 
   /**
@@ -412,7 +458,7 @@ export class SdkHandler {
     }
   }
 
-  private prewarmNow(opts: SdkRunOptions, ttlMs: number, sid = '', askedAt = this.runSeq): void {
+  private prewarmNow(opts: SdkRunOptions, ttlMs: number, sid = '', askedAt = this.runSeq, main = false): void {
     try {
       // **부탁받은 뒤 같은 세션의 다음 차례가 시작됐으면 안 띄운다** — 위 `runSeq` 설명.
       if (sid && (this.sessionRuns.get(sid) ?? 0) > askedAt) {
@@ -429,18 +475,21 @@ export class SdkHandler {
       const built = this.buildOptions('', opts);
       const key = this.keyOf(built.sdkOptions);
       const have = this.warms.get(key);
-      if (have && Date.now() - have.bornAt < have.ttlMs) return;
+      if (have && SdkHandler.usable(have)) return;
       if (have) this.dropWarm(key);
-      // 자리가 차면 가장 오래된 것을 버린다(Map 은 넣은 순서를 지킨다).
+      // **같은 세션의 옛 자리는 버린다**(2026-12-27) — 이어 갈 지점, 토큰, 규칙 파일이 바뀌어 지문이 갈린 것이라 다시 맞을 일이 없는데
+      // 자리를 차지해 다른 스레드의 자리를 밀어냈다.
+      if (sid) for (const [k, w] of [...this.warms]) if (w.sid === sid) this.dropWarm(k);
+      // 자리가 차면 가장 오래된 것을 버린다(Map 은 넣은 순서를 지킨다). 주 대화의 자리는 마지막에 버린다.
       while (this.warms.size >= SdkHandler.MAX_WARM) {
-        const oldest = this.warms.keys().next().value as string;
-        this.dropWarm(oldest);
+        const all = [...this.warms];
+        this.dropWarm((all.find(([, w]) => !w.main) ?? all[0])[0]);
       }
       const input = pushableInput();
       const q = SdkHandler.queryFn({ prompt: input.stream, options: built.sdkOptions });
       const mine = {
         key, q, send: input.send,
-        abortController: built.abortController, bornAt: Date.now(), ttlMs,
+        abortController: built.abortController, bornAt: Date.now(), ttlMs, sid, main,
       };
       this.warms.set(key, mine);
       // ⚠️ **안 쓰이면 스스로 죽는다.** 다음 호출이 와야 낡은 것을 버린다면,
@@ -510,9 +559,13 @@ export class SdkHandler {
       const b = this.buildOptions(prompt, { ...opts, session: { ...opts.session!, lastAssistantUuid: undefined } });
       return { q: credited(SdkHandler.queryFn({ prompt, options: b.sdkOptions }), b), ac: b.abortController };
     } : undefined;
-    const wrap = (q: Query, ac: AbortController): SdkProcess => (drill === 'usage-after-tool'
+    const respawn = () => {
+      const b = this.buildOptions(prompt, opts);
+      return { q: credited(SdkHandler.queryFn({ prompt, options: b.sdkOptions }), b), ac: b.abortController };
+    };
+    const wrap = (q: Query, ac: AbortController, warm = false): SdkProcess => (drill === 'usage-after-tool'
       ? new SdkProcess(afterFirstToolResult(q, () => ac.abort(), () => limitTail(sid)) as unknown as Query, ac)
-      : new SdkProcess(q, ac, 'claude', retry, () => engine));
+      : new SdkProcess(q, ac, 'claude', retry, () => engine, warm ? respawn : undefined));
     const key = this.keyOf(built.sdkOptions);
 
     // **미리 띄운 것이 맞으면 그것을 쓴다.** 지문이 같은 자리만 본다 — 남의 옵션으로 뜬
@@ -524,12 +577,12 @@ export class SdkHandler {
     const w = this.warms.get(key);
     if (w) {
       // 날짜가 바뀌었으면 안 쓴다 — 띄울 때의 오늘 날짜를 들고 있어, 자정을 넘긴 차례가 어제로 답한다(90분 보관 재검토 2026-11-26)
-      if (Date.now() - w.bornAt < w.ttlMs && sameLocalDay(w.bornAt, Date.now())) {
+      if (SdkHandler.usable(w)) {
         this.warms.delete(key);
         this.logger.info('미리 띄운 세션을 씀', { agedMs: Date.now() - w.bornAt });
         if (mode) recordEvent('prewarm', { hit: true, mode, aged_s: Math.round((Date.now() - w.bornAt) / 1000) });
         w.send(prompt);
-        return wrap(credited(w.q, { ...built, abortController: w.abortController }), w.abortController);
+        return wrap(credited(w.q, { ...built, abortController: w.abortController }), w.abortController, true);
       }
       this.logger.info('미리 띄운 것을 못 씀 — 새로 띄웁니다', { reason: '낡음' });
       if (mode) recordEvent('prewarm', { hit: false, mode, why: 'stale' });
@@ -700,7 +753,8 @@ export class SdkHandler {
       }
     }
 
-    this.logger.info('Building SDK query', {
+    // 말이 없는 것은 미리 띄우기 — 몇 분마다 지문만 짓는 길(`keepWarm`)까지 적으면 로그가 그 줄로 찬다
+    if (prompt) this.logger.info('Building SDK query', {
       prompt: prompt.substring(0, 200) + (prompt.length > 200 ? '...' : ''),
       permissionMode: sdkPermissionMode,
       resumeSessionId: opts.resumeSessionId,
