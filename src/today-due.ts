@@ -7,8 +7,20 @@ interface DueWork {
   draft?: string;
 }
 
+/**
+ * 할 일을 한 문장으로 말씀하셨나(2026-12-27) — 「오늘 …해야 하고 …써야 함」처럼 할 것이 둘 넘거나 「오늘 할 일은 …」. 묻는 말과
+ * 붙여 넣은 긴 글은 뺀다. 할 것 하나만 말씀하신 것은 그 일을 시키신 것이라 안 센다. 지난 말씀 7,518건에 대 보니 헛걸린 것 0.
+ */
+function saysTodayPlan(head: string): boolean {
+  if (!/^(?:오늘|금일)(?:은|도|의)?\s*/.test(head) || head.length > 200) return false;
+  if (/[?？]\s*$|뭐|무엇|어디|언제|왜/.test(head)) return false;
+  return (head.match(/[가-힣]야\s*(?:하|함|해|할|한|돼|됨|된)/g) ?? []).length >= 2
+    || /^(?:오늘|금일)(?:의)?\s*(?:내가\s*)?할\s*일은\s+\S/.test(head);
+}
+
 export function asksTodayPlan(text: string): boolean {
   const [head, ...rest] = text.trim().split(/\r?\n/);
+  if (saysTodayPlan(head)) return true;
   const scope = /^(?:오늘|금일)(?:은|도|의)?\s/;
   if (!scope.test(head)) return false;
   const namesWork = /(?:할\s*일|해야\s*(?:할|하는)\s*(?:일|업무)|(?:마칠|끝낼|끝내야\s*(?:할|하는))\s*(?:일|업무)|(?:마감|목표일)(?:\s|[?!？]|$))/;

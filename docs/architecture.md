@@ -6,7 +6,7 @@
 |------|------|
 | `src/slack-handler.ts` | Slack 이벤트 처리, 명령어 파싱, 메시지 포맷팅 |
 | `src/cli-handler.ts` | CLI 프로세스 스폰 (`claude -p`), 세션 관리 |
-| `src/sdk-handler.ts` | Agent SDK in-process 호출 (`@anthropic-ai/claude-agent-sdk`), `shouldUseSdk(scope)` 게이트 |
+| `src/sdk-handler.ts` | Agent SDK in-process 호출 (`@anthropic-ai/claude-agent-sdk`), `shouldUseSdk(scope)` 게이트, 미리 띄운 세션 자리 둘(주 대화의 자리는 `slack-handler.ts` `keepMainWarm` 이 06:10부터 자정까지 늘 하나 둠, 검사 `check:mainwarm`) |
 | `src/working-directory-manager.ts` | 작업 디렉터리 설정/조회/영속화 |
 | `src/assistant-scheduler.ts` | 개인비서 스케줄러 — 브리핑/캘린더 리마인더/주간 분석 자동화 |
 | `src/calendar-poller.ts` | 캘린더 직접 HTTP 폴링, diff, AI 판단, 알림 발송 |
