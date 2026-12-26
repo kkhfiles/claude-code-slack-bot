@@ -566,6 +566,40 @@ try {
       nowMs = T0;
     }
 
+    // GPT 와 agy 도 같다(12/20 20:22, 21:23 — 「이제부터 Claude Sonnet 가 답해요」 8초 뒤 「모든 엔진이 막혀서」가 두 번). 막힘 시각이
+    // 지나 올라가는 것은 그 엔진이 실제로 답한 뒤에만, 되기 전에 다시 막히면 아무 줄도 없음. 내려가는 안내는 그대로.
+    for (const [who, name] of [['codex', 'GPT'], ['agy-gemini', 'Gemini'], ['agy-claude', 'Claude Sonnet']]) {
+      const s6 = new EngineState({ file: path.join(TMP, `notice-up-${who}.json`), legacyFile: path.join(TMP, 'none-u.json'), now: clock });
+      const p6 = [];
+      const ladder = ['claude', 'codex', 'agy-gemini', 'agy-claude'];
+      const n6 = new EngineNotice({ store: s6, ladder: () => ladder, enabled: () => true,
+        labels: () => ({ codex: '', agyClaude: '', gemini: '' }), post: async (t) => { p6.push(t); }, log: { info() {}, warn() {} } });
+      for (const e of ladder) s6.recordBlocked(e, { kind: 'usage', until: nowSec() + (e === who ? 3600 : 86_400) });
+      await n6.check();
+      eq(`${name} — 다 막힘은 바로 한 줄`, [p6.length, s6.ladderRung()], [1, 'none']);
+      nowMs += 3700_000;
+      eq(`${name} — 막힘 시각만 지나면 안내 없음`, [await n6.check(), s6.ladderRung()], [null, 'none']);
+      eq(`${name} — DM 차례가 끝나 볼 때도 답한 적이 없으면 없음`, await n6.check(true), null);
+      s6.recordBlocked(who, { kind: 'usage', until: nowSec() + 3600 });
+      eq(`${name} — 되기 전에 다시 막히면 아무 줄도 없음`, [await n6.check(), p6.length], [null, 1]);
+      nowMs += 3700_000;
+      s6.recordOk(who);
+      ok(`${name} — 실제로 답한 뒤 한 줄`, (await n6.check() ?? '').includes(`이제부터 ${name} 가 답해요`));
+      eq(`${name} — 보낸 것은 둘`, p6.length, 2);
+      nowMs = T0;
+    }
+    {
+      // 내려가는 안내는 안 미룬다 — GPT 의 지난 막힘이 남아 있어도 Claude 가 막힌 것은 바로 알린다
+      const s7 = new EngineState({ file: path.join(TMP, 'notice-down.json'), legacyFile: path.join(TMP, 'none-d.json'), now: clock });
+      const n7 = new EngineNotice({ store: s7, ladder: () => ['claude', 'codex'], enabled: () => true, post: async () => {},
+        labels: () => ({ codex: '', agyClaude: '', gemini: '' }), log: { info() {}, warn() {} } });
+      s7.recordBlocked('codex', { kind: 'usage', until: nowSec() + 60 });
+      nowMs += 120_000;
+      s7.recordBlocked('claude', { kind: 'usage', until: nowSec() + 3600 });
+      ok('내려가는 안내는 그대로 바로', (await n7.check() ?? '').includes('이제부터 GPT 가 답해요'));
+      nowMs = T0;
+    }
+
     // 밤에는 차례 밖의 변화를 안 알린다(12/22 00:01, 00:06, 01:01 세 통) — DM 차례가 끝나 볼 때는 알리고, 아침까지
     // 바뀐 채면 다음에 볼 때 한 번.
     {
