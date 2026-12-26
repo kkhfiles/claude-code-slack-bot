@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { spawn, execSync } from 'child_process';
 import { pythonCommand } from './python-command';
+import { groupStepAfterLimit, runScriptFirst, scriptFirstOn, type ScriptFirstConfig } from './script-first';
 import { discoveryRunnerArgs, gateDiscoveryReport, publishDiscoveryRound } from './discovery-report-gate';
 import Holidays from 'date-holidays';
 import { Logger } from './logger';
@@ -387,6 +388,8 @@ export interface AssistantConfig {
       noOutputOk?: boolean;
       /** 그 주 보고서를 모으는 종류(weekly-digest) — 앞 종류가 재시도로 밀리면 같이 밀려 그 뒤에 돈다. */
       afterGroup?: boolean;
+      /** 일은 스크립트가 끝내고 새로 이상이 생긴 회차만 모델을 부른다(`script-first.ts`, 2026-12-26). */
+      scriptFirst?: ScriptFirstConfig;
       tools?: string[];            // type-specific data (e.g. competitors.tools)
       allowedTools?: string[];
       writablePaths?: string[];
@@ -422,6 +425,8 @@ export interface AnalysisRunResult {
   resetsAt?: number;
   /** 이 회차를 처리한 백엔드(`SessionResult.servedBy`). 세션을 안 띄웠으면 없다. */
   servedBy?: Backend;
+  /** 모델 없이 스크립트가 끝낸 회차 — 저장할 때 쓴 쪽을 `runner` 로 남긴다. */
+  byScript?: boolean;
   /** 이번 세션이 보고서를 냈나(`reportProduced`) — 저장 때 `--partial` 을 가른다. */
   produced?: boolean;
 }
@@ -483,6 +488,8 @@ export interface ReportRun {
 export interface AnalysisCtx {
   slot: string;
   run: ReportRun | null;
+  /** 앞 종류가 한도로 막힌 그룹 — 스크립트가 먼저인 종류는 일만 끝내고, 모델이 필요하면 재시도로 넘긴다. */
+  modelBlocked?: boolean;
 }
 
 /** 시각의 한국 날짜(YYYY-MM-DD). 봇이 도는 PC 의 시간대와 무관하게 +9시간으로 센다. */
@@ -741,14 +748,19 @@ export function renderPrevReport(prev: any): string {
   return `${head.join('\n')}\n\n${body || '(본문 없음)'}`;
 }
 
-const AVOID_STATE_LABEL: Record<string, string> = { rejected: '거절', held: '보류' };
+const AVOID_STATE_LABEL: Record<string, string> = {
+  rejected: '거절', held: '보류', achieved: '이미 끝남', approved: '승인됨, 처리 대기', preparing: '승인됨, 준비 중', executing: '승인됨, 고치는 중',
+  'awaiting-second-approval': '고쳐 두고 마지막 승인 대기', 'needs-decision': '이미 여쭘, 답 대기', proposed: '이미 여쭘, 답 대기', queued: '이미 올라감, 검토 대기',
+  'cross-review': '검토 중', 'reject-proposed': '폐기 제안됨, 답 대기', 'final-review': '승인됨, 최종 검토 중', 'merge-waiting': '고쳐 두고 병합 대기',
+  verifying: '고친 뒤 확인 중', 'not-achieved': '고쳤으나 미달',
+};
 
 /** `prompt-context` 의 `avoid` → 목록. 비었으면 없다고 적는다. */
 export function renderAvoidList(avoid: any): string {
   if (!Array.isArray(avoid) || avoid.length === 0) return '(피할 권고 없음)';
   return avoid.map((a: any) => {
     const state = AVOID_STATE_LABEL[a?.state] ?? a?.state ?? '?';
-    return `- ${a?.id ?? '?'} · ${state} · ${a?.title ?? ''}`.trimEnd();
+    return `- ${a?.id ?? '?'} · ${state} · ${a?.title ?? ''}${a?.why ? ` — ${a.why}` : ''}`.trimEnd();
   }).join('\n');
 }
 
@@ -4461,14 +4473,14 @@ export class AssistantScheduler {
       });
       return null;
     }
-    return this.commitReportRun(run, plan.partial, result?.servedBy ?? 'claude');
+    return this.commitReportRun(run, plan.partial, result?.byScript ? 'runner' : result?.servedBy ?? 'claude');
   }
 
   /**
    * `report_log.py commit` — 쓰기 잠금에 막히면 **한 번 더**, 그래도 실패면 그대로 둔다.
    * 회차가 열린 채 남으므로 정리 작업(`sweep`)이 임시 파일을 받아 저장한다.
    */
-  private async commitReportRun(run: ReportRun, partial: boolean, backend: Backend): Promise<any> {
+  private async commitReportRun(run: ReportRun, partial: boolean, backend: Backend | 'runner'): Promise<any> {
     const discovery = this.config?.analysis.types[run.type]?.discovery;
     if (run.type === 'discovery-improvement') {
       const gate = await gateDiscoveryReport(this.workingDir, run, discovery);
@@ -4547,7 +4559,7 @@ export class AssistantScheduler {
     // 칸마다 회차를 들고 간다 — 재시도 · 이어받기 · 다른 날 재시도가 같은 회차를 쓴다.
     const failedRetryTypes: RetryEntry[] = [];
     /** 중단 때문에 못 돈 타입 — 종료 메시지에 그대로 적는다. */
-    let deferredTypes: string[] = [];
+    const deferredTypes: string[] = [];
     /** 앞 종류의 재시도를 기다리는 `afterGroup` 종류 — 재시도 큐 맨 뒤에 붙인다. */
     const waitingTypes: RetryEntry[] = [];
     /** 뒤쪽 타입까지 미루고 그룹을 끊었나 — 폴백도 못 받을 때만 참이다. */
@@ -4596,6 +4608,14 @@ export class AssistantScheduler {
       const maxRetries = (typeConfig?.maxRetries as number | undefined)
         ?? defaults.maxRetries ?? 2;
 
+      // **막혀도 나머지는 간다**(2026-12-26) — 한도가 그룹을 통째로 끊던 동안 모델이 필요 없는 자료 갱신과 백업까지
+      // 월요일로 밀렸다. 스크립트 종류는 계속 돌리고 나머지만 여기서 재시도 큐에 넣는다. 다이제스트는 아래 줄이 맡는다.
+      if (typeConfig?.afterGroup !== true && groupStepAfterLimit(typeConfig, stopGroup) === 'defer') {
+        deferredTypes.push(type);
+        failedRetryTypes.push({ type, run: await this.openReportRun(type, origin.slot, origin.trigger) });
+        continue;
+      }
+
       // **그 주 보고서를 모으는 종류는 앞 종류의 재시도를 기다린다**(2026-11-09) — 지금 돌면 재시도로
       // 늦게 나올 보고서가 빠진 다이제스트가 된다. 회차는 지금 연다(뒤쪽 타입을 미룰 때와 같은 까닭).
       if (typeConfig?.afterGroup === true && failedRetryTypes.length > 0) {
@@ -4622,7 +4642,7 @@ export class AssistantScheduler {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
           run = run ?? await this.openReportRun(type, origin.slot, origin.trigger);
-          const result = await this.runSingleAnalysis(type, undefined, false, { slot: origin.slot, run });
+          const result = await this.runSingleAnalysis(type, undefined, false, { slot: origin.slot, run, modelBlocked: stopGroup });
           last = result;
 
           if (result.timedOut) {
@@ -4671,16 +4691,16 @@ export class AssistantScheduler {
             const fallbackOpen = shouldRetry ? (await this.analysisFallbackOpen()) || this.creditOpen() : true;
             if (shouldRetry) this.logger.info('분석 한도 — 폴백이 받을 수 있나 확인', { type, fallbackOpen, ms: Date.now() - fb0 });
             if (shouldRetry && !fallbackOpen) {
-              stopGroup = true;
-              deferredTypes = runnableTypes.slice(runnableTypes.indexOf(type) + 1);
-              for (const rest of deferredTypes) failedRetryTypes.push({ type: rest, run: await this.openReportRun(rest, origin.slot, origin.trigger) });
+              stopGroup = true;   // 뒤쪽 종류는 고리 머리에서 가른다
             }
             if (result.resetsAt) limitResetsAt = result.resetsAt;
             if (!shouldRetry) failedOf.set(type, '한도 · 재시도 없음');
             this.appendAnalysisJournal(schedule, {
               kind: 'outcome', slot: origin.slot, trigger: origin.trigger, type, outcome: 'rate_limited',
               sessionId: result.sessionId, willRetry: shouldRetry,
-              deferred: deferredTypes, runId: run?.runId,
+              deferred: stopGroup
+                ? runnableTypes.slice(runnableTypes.indexOf(type) + 1).filter((t) => !scriptFirstOn(this.config!.analysis.types[t])) : [],
+              runId: run?.runId,
             });
             break; // 이 타입의 시도를 끝낸다 — 그룹을 끊을지는 아래 `stopGroup`
           }
@@ -4752,8 +4772,6 @@ export class AssistantScheduler {
           `분석 실패 (${type} ${origin.slot}): ${failedWhy} · ${saveOf.get(type)}`);
       }
 
-      // 폴백도 못 받는 한도면 그룹을 끊는다 — 뒤쪽 타입은 위에서 이미 큐에 넣었다.
-      if (stopGroup) break;
     }
     // 기다리던 종류는 재시도 큐 맨 뒤 — 앞 종류의 재시도가 끝난 뒤에 돈다.
     failedRetryTypes.push(...waitingTypes);
@@ -4791,10 +4809,12 @@ export class AssistantScheduler {
     // **계획을 기준으로 보고한다.** 「완료 5 · 스킵 5」만 적으면 계획이 10종이었다는
     // 것을 읽는 사람이 산술해서 알아내야 한다 — 2026-08-22에 4종이 그렇게 조용히
     // 빠졌다. 못 돈 것은 못 돌았다고 적는다.
-    if (deferredTypes.length > 0) {
-      parts.push(`🚧 중단으로 미실행: ${deferredTypes.join(', ')}`);
+    // 모으는 종류도 그룹이 막혔으면 못 돈 것이다 — 「재시도 뒤에」 줄은 막히지 않은 그룹에서만 뜻이 맞는다
+    const notRun = stopGroup ? [...deferredTypes, ...waitingTypes.map((w) => w.type)] : deferredTypes;
+    if (notRun.length > 0) {
+      parts.push(`🚧 중단으로 미실행: ${notRun.join(', ')}`);
     }
-    if (waitingTypes.length > 0) {
+    if (waitingTypes.length > 0 && !stopGroup) {
       parts.push(`⏸ 앞 종류 재시도 뒤에 실행: ${waitingTypes.map((w) => w.type).join(', ')}`);
     }
     if (quiet) this.logger.info(`${label} 잘 끝남 — DM 안 보냄`, { completed: completedTypes, skipped: skippedTypes.length });
@@ -5357,7 +5377,25 @@ export class AssistantScheduler {
     // 멈췄는지를 이것과 `Assistant session started` 의 `prepMs` · `tokenWaitMs` 로 가른다.
     const analysis0 = Date.now();
     const phases: Record<string, number> = {};
-    const prelaunch = AssistantScheduler.RUNNER_PRELAUNCH_BY_TYPE[type];
+    // **스크립트가 먼저인 종류**(2026-12-26) — 일은 여기서 끝나고, 새로 이상이 생긴 회차만 아래 모델로 간다.
+    // 이미 끝낸 회차의 재시도(기록과 임시 파일이 남음)는 다시 돌리지 않는다.
+    const sf = scriptFirstOn(typeConfig);
+    let scriptDone = false;
+    if (sf && ctx.run && !resumeSessionId) {
+      const rec = path.join(this.workingDir, 'reports', 'pipeline-runs', `${ctx.slot}-weekly-${type}.json`);
+      scriptDone = !outIsEmpty(ctx.run.out) && fs.existsSync(rec);
+      if (!scriptDone) {
+        const r = await runScriptFirst({ type, slot: ctx.slot, out: ctx.run.out, workingDir: this.workingDir,
+          timeoutMinutes: sf.timeoutMinutes ?? maxDurationMinutes });
+        phases.scriptMs = Date.now() - analysis0;
+        this.logger.info('분석 종류 — 스크립트가 먼저 끝냄', { type, slot: ctx.slot, ok: r.ok, needsModel: r.needsModel, reasons: r.reasons, why: r.why, ms: phases.scriptMs });
+        if (!r.needsModel) return { rateLimited: false, timedOut: false, costUsd: 0, produced: true, byScript: true };
+        if (r.why) errorCollector.add('AssistantScheduler', `주간 스크립트 (${type} ${ctx.slot}): ${r.why}`);
+        scriptDone = !outIsEmpty(ctx.run.out);
+      }
+      if (ctx.modelBlocked) return { rateLimited: true, timedOut: false, costUsd: 0 };
+    }
+    const prelaunch = scriptDone ? undefined : AssistantScheduler.RUNNER_PRELAUNCH_BY_TYPE[type];
     if (prelaunch) {
       const spec = type === 'discovery-improvement'
         ? { ...prelaunch, argv: [...prelaunch.argv, ...discoveryRunnerArgs(typeConfig.discovery)] }
@@ -5368,7 +5406,7 @@ export class AssistantScheduler {
     }
     // **Claude 가 막혔으면 러너가 끝날 때까지 봇이 기다렸다가 GPT 에 해설을 넘긴다**(12/21 러너폴백 「해설만넘김」). 끝난 표시를
     // 못 보면(기한 넘김, 기록 없음) 넘기지 않는다 — 한도로 돌아와 재시도 대기열이 잇는다. Claude 가 받을 수 있으면 지금처럼 세션이 기다린다.
-    let runnerDone = false;
+    let runnerDone = scriptDone;
     if (prelaunch && runnerFallbackOn() && this.claudeUnavailable()) {
       const w0 = Date.now();
       runnerDone = await waitRunnerDone(type, this.workingDir, ctx.slot, maxDurationMinutes * 60_000);

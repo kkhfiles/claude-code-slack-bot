@@ -189,9 +189,9 @@ if (!sched.includes("this.logger.warn('Briefing hit rate limit')"))
 //    「나중에 돌 것」이지 「없던 일」이 아니다. 2026-08-22 에 재시도 큐가 당사자만
 //    담아서 보고서 4종(광역 회귀 게이트 포함)이 그 주에 통째로 사라졌다.
 const group = body(sched, 'runAnalysisGroup');
-if (!/deferredTypes\s*=\s*runnableTypes\.slice\(/.test(group))
+if (!/groupStepAfterLimit\([^)]*\) === 'defer'\) \{\s*deferredTypes\.push\(type\);/.test(group))
   fails.push('runAnalysisGroup() 이 중단 뒤 잔여 타입을 안 세운다');
-if (!/for \(const rest of deferredTypes\) failedRetryTypes\.push\(/.test(group))
+if (!/deferredTypes\.push\(type\);\s*failedRetryTypes\.push\(/.test(group))
   fails.push('잔여 타입이 재시도 큐에 안 들어간다 — 중단만 하고 재개를 안 한다');
 if (!group.includes('중단으로 미실행'))
   fails.push('종료 메시지가 미실행 타입을 안 적는다 — 계획 대비 누락이 안 보인다');
