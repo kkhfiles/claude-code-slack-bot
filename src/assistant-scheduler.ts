@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { spawn, execSync } from 'child_process';
 import { pythonCommand } from './python-command';
-import { groupStepAfterLimit, runScriptFirst, scriptFirstOn, type ScriptFirstConfig } from './script-first';
+import { groupStepAfterLimit, runScriptFirst, scriptFirstOn, scriptRecord, type ScriptFirstConfig } from './script-first';
 import { discoveryRunnerArgs, gateDiscoveryReport, publishDiscoveryRound } from './discovery-report-gate';
 import Holidays from 'date-holidays';
 import { Logger } from './logger';
@@ -5382,16 +5382,21 @@ export class AssistantScheduler {
     const sf = scriptFirstOn(typeConfig);
     let scriptDone = false;
     if (sf && ctx.run && !resumeSessionId) {
-      const rec = path.join(this.workingDir, 'reports', 'pipeline-runs', `${ctx.slot}-weekly-${type}.json`);
-      scriptDone = !outIsEmpty(ctx.run.out) && fs.existsSync(rec);
+      const rec = scriptRecord(this.workingDir, ctx.slot, type);
+      scriptDone = !outIsEmpty(ctx.run.out) && rec !== null;
+      // 깨끗하게 끝낸 뒤 저장 전에 봇이 다시 떴다 — 모델을 열 일이 없다
+      if (scriptDone && rec && !rec.needsModel) return { rateLimited: false, timedOut: false, costUsd: 0, produced: true, byScript: true };
       if (!scriptDone) {
         const r = await runScriptFirst({ type, slot: ctx.slot, out: ctx.run.out, workingDir: this.workingDir,
-          timeoutMinutes: sf.timeoutMinutes ?? maxDurationMinutes });
+          timeoutMinutes: sf.timeoutMinutes ?? maxDurationMinutes, killTree: !AssistantScheduler.RUNNER_PRELAUNCH_BY_TYPE[type] });
         phases.scriptMs = Date.now() - analysis0;
         this.logger.info('분석 종류 — 스크립트가 먼저 끝냄', { type, slot: ctx.slot, ok: r.ok, needsModel: r.needsModel, reasons: r.reasons, why: r.why, ms: phases.scriptMs });
         if (!r.needsModel) return { rateLimited: false, timedOut: false, costUsd: 0, produced: true, byScript: true };
         if (r.why) errorCollector.add('AssistantScheduler', `주간 스크립트 (${type} ${ctx.slot}): ${r.why}`);
+        // 결과 없이 끝났으면 러너가 남아 있을 수 있다 — 끝나기를 기다린다. 그래도 낸 것이 없으면 모델이 볼 것도 없다
+        if (r.why && AssistantScheduler.RUNNER_PRELAUNCH_BY_TYPE[type]) await waitRunnerDone(type, this.workingDir, ctx.slot, maxDurationMinutes * 60_000);
         scriptDone = !outIsEmpty(ctx.run.out);
+        if (!scriptDone) return { rateLimited: false, timedOut: false, costUsd: 0, failed: `스크립트 — ${r.why ?? '산출물 없음'}` };
       }
       if (ctx.modelBlocked) return { rateLimited: true, timedOut: false, costUsd: 0 };
     }

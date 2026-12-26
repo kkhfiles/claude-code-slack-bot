@@ -6,6 +6,7 @@
  * 스크립트의 약속은 `mycelium/batch/weekly_script.py` 머리말 — 마지막 줄이 JSON 하나다.
  */
 import { spawn } from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
 import { pythonCommand } from './python-command';
 
@@ -35,8 +36,16 @@ export function groupStepAfterLimit(cfg: { scriptFirst?: unknown } | undefined, 
   return stopped && !scriptFirstOn(cfg) ? 'defer' : 'run';
 }
 
+/** 그 회차의 기록 — 모델이 필요했나. 기록이 없거나 못 읽으면 null. */
+export function scriptRecord(workingDir: string, slot: string, type: string): { needsModel: boolean } | null {
+  try {
+    const r = JSON.parse(fs.readFileSync(path.join(workingDir, 'reports', 'pipeline-runs', `${slot}-weekly-${type}.json`), 'utf-8'));
+    return { needsModel: r?.needs_model !== false };
+  } catch { return null; }
+}
+
 export function runScriptFirst(
-  o: { type: string; slot: string; out: string; workingDir: string; timeoutMinutes: number; env?: Record<string, string>; argv?: string[] },
+  o: { type: string; slot: string; out: string; workingDir: string; timeoutMinutes: number; killTree?: boolean; env?: Record<string, string>; argv?: string[] },
 ): Promise<ScriptFirstResult> {
   return new Promise((resolve) => {
     const argv = o.argv ?? ['-X', 'utf8', '-m', 'batch.weekly_script', '--type', o.type, '--date', o.slot, '--out', o.out];
@@ -47,7 +56,9 @@ export function runScriptFirst(
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', ...(o.env ?? {}) },
     });
     const timer = setTimeout(() => {
-      child.kill();
+      // 자식(조직도 반영, 상태 측정)까지 내린다. 떨어져 나간 러너가 있는 종류는 파이썬만 — 러너는 끝까지 가야 한다
+      if (o.killTree && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
+      else child.kill();
       finish({ ok: false, needsModel: true, reasons: [], why: `시간 초과 ${o.timeoutMinutes}분` });
     }, o.timeoutMinutes * 60_000);
     child.stdout.setEncoding('utf8');

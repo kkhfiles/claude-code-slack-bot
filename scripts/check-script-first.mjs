@@ -17,10 +17,11 @@ fs.writeFileSync(path.join(wd, 'mycelium/batch/__init__.py'), '');
 fs.writeFileSync(path.join(wd, 'mycelium/batch/weekly_script.py'), `
 import argparse, json, pathlib
 a = argparse.ArgumentParser(); [a.add_argument(x) for x in ('--type', '--date', '--out')]; a = a.parse_args()
+if a.type == 'dead': raise SystemExit(3)
 pathlib.Path(a.out).write_text('# ok\\n', encoding='utf-8')
 need = a.type == 'alarm'
 if a.type != 'silent':
-    pathlib.Path('../reports/pipeline-runs', f'{a.date}-weekly-{a.type}.json').write_text('{}')
+    pathlib.Path('../reports/pipeline-runs', f'{a.date}-weekly-{a.type}.json').write_text(json.dumps({'needs_model': need}))
     print(json.dumps({'ok': True, 'needsModel': need, 'new': ['새로 생김'] if need else []}))
 `);
 
@@ -66,5 +67,14 @@ await s.runSingleAnalysis('alarm', undefined, false, { slot: '2027-01-09', run: 
 assert.equal(fs.readFileSync(out, 'utf8'), '# 그대로\n'); assert.equal(asked.at(-1), 'alarm');
 
 assert.match(renderAvoidList([{ id: 'a', state: 'approved', title: '제목', why: '까닭' }]), /승인됨, 처리 대기 · 제목 — 까닭/);
+// 저장 전에 봇이 다시 떴어도 깨끗한 회차는 모델 없이 끝난다
+const before = asked.length;
+const run = (type) => ({ slot: '2027-01-09', run: { runId: `r-${type}`, out: path.join(root, 'state/tmp', `${type}.md`), type, slot: '2027-01-09' } });
+assert.equal((await s.runSingleAnalysis('quiet', undefined, false, run('quiet'))).byScript, true);
+// 산출물 없이 죽은 스크립트는 실패로 적힌다 — 빈 파일을 모델에게 주지 않는다
+s.config.analysis.types.dead = sf; fs.writeFileSync(path.join(wd, 'assistant/prompts/analysis-dead.md'), 'dead');
+assert.match((await s.runSingleAnalysis('dead', undefined, false, run('dead'))).failed, /스크립트 — 결과 줄 없음/);
+assert.equal(asked.length, before);
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log('스크립트 먼저 — 통과');
