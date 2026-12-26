@@ -424,11 +424,12 @@ export class SdkHandler {
    * (12/01~26 주 대화의 사람 차례 243번 중 131번만 맞음). 메모리 문이 닫혔으면 안 띄운다 — 부를 때마다 까닭을 적으면 관찰 기록이
    * 그 줄로 차므로 여기서 먼저 보고 조용히 돌아간다.
    */
-  keepWarm(opts: SdkRunOptions, ttlMs: number, since?: number): void {
+  keepWarm(opts: SdkRunOptions, ttlMs: number): void {
     if (this.memoryHigh()) return;
     const w = this.warms.get(this.keyOf(this.buildOptions('', opts).sdkOptions));
     if (w && SdkHandler.usable(w)) return;
-    this.prewarm(opts, ttlMs, since, true);
+    // `since` 를 안 넘긴다 — 부른 차례가 없어, 메모리를 재는 사이 시작된 첫 차례부터 접어야 한다
+    this.prewarm(opts, ttlMs, undefined, true);
   }
 
   /** 아직 쓸 수 있는 자리인가 — 보관 시간 안이고, 띄운 날이 오늘(띄울 때의 오늘 날짜를 들고 있다). */
@@ -479,7 +480,8 @@ export class SdkHandler {
       if (have) this.dropWarm(key);
       // **같은 세션의 옛 자리는 버린다**(2026-12-27) — 이어 갈 지점, 토큰, 규칙 파일이 바뀌어 지문이 갈린 것이라 다시 맞을 일이 없는데
       // 자리를 차지해 다른 스레드의 자리를 밀어냈다.
-      if (sid) for (const [k, w] of [...this.warms]) if (w.sid === sid) this.dropWarm(k);
+      // 주 대화의 자리는 하나뿐이다 — 세션을 새로 시작하면(`-reset`) 옛 세션의 자리가 자정까지 남지 않게 함께 버린다.
+      for (const [k, w] of [...this.warms]) if ((sid && w.sid === sid) || (main && w.main)) this.dropWarm(k);
       // 자리가 차면 가장 오래된 것을 버린다(Map 은 넣은 순서를 지킨다). 주 대화의 자리는 마지막에 버린다.
       while (this.warms.size >= SdkHandler.MAX_WARM) {
         const all = [...this.warms];

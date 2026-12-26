@@ -213,6 +213,37 @@ try {
   await fresh.h.keepMainWarm();
   eq('이어 갈 세션이 없으면 안 띄운다', spawned.length, before);
 
+  // 5-1. 메모리를 재는 사이 차례가 시작되면 접는다 — 같은 세션이 하나 더 뜨지 않게(독립 검토)
+  reset();
+  const r = makeHandler();
+  await r.desk();
+  r.h.sdkHandler.dropAllWarm('시험');
+  let measured;
+  r.h.sdkHandler.memorySample = () => new Promise((ok) => { measured = () => ok(50); });
+  await r.h.keepMainWarm();
+  before = spawned.length;
+  const main = r.h.cliHandler.getSession('U_ME', 'D_DM');
+  const running = r.h.sdkHandler.runQuery('그 사이 온 말', { session: main, workingDirectory: WA_ROOT });
+  measured();
+  await new Promise((ok) => setTimeout(ok, 5));
+  eq('재는 사이 차례가 시작되면 안 띄운다', [spawned.length - before, r.h.sdkHandler.warmCount], [1, 0]);
+  for await (const _ of running);
+  delete r.h.sdkHandler.memorySample;
+
+  // 5-2. 세션을 새로 시작하면(`-reset`) 옛 주 대화의 자리는 버린다
+  await r.h.keepMainWarm();
+  const stale = spawned.at(-1);
+  main.sessionId = 'sess-new';
+  await r.h.keepMainWarm();
+  eq('주 대화의 자리는 하나뿐이다', [stale.options.abortController.signal.aborted, r.h.sdkHandler.warmCount], [true, 1]);
+
+  // 5-3. 토큰을 못 얻는 동안 3분마다 다시 갱신하려 들지 않는다
+  let asked = 0;
+  r.h.accountManager.getAccessToken = async () => { asked++; return null; };
+  await r.h.keepMainWarm();
+  await r.h.keepMainWarm();
+  eq('토큰을 못 얻으면 한 시간 쉰다', asked, 1);
+
   // 6. 띄워 둔 프로세스가 죽어 있음 — 새 세션이 그 말을 받는다. 한 번만
   reset();
   const d = makeHandler();
