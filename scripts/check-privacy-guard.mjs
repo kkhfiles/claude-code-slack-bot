@@ -196,6 +196,30 @@ const tryPost = async (channel, text, method = 'postMessage', extra = {}) => {
   ok('지문 열쇠가 만들어졌다', /^[0-9a-f]{64}$/.test(fs.readFileSync(keyPath, 'utf-8').trim()));
 }
 
+// ── 4-1. 지은 지문을 기억해도 원천을 그대로 따라가나(2026-12-27) ─────────────────
+{
+  const crypto = require('node:crypto');
+  const real = crypto.createHmac;
+  let macs = 0;
+  crypto.createHmac = (...a) => { macs++; return real(...a); };
+  const SENA_N = '내일 오후 두 시 회의실로 와 주시면 자료를 드릴게요';
+  const base = [{ text: SENA_M, allow: [], src: 'messenger' }, { text: SENA_S, allow: ['UF'], src: 'slack-im' }];
+  guard.reloadForTest();
+  ok('그대로인 글은 지문을 다시 안 짓는다', macs === 0, `${macs}번 지음`);
+  jl(extra, [...base, { text: SENA_N, allow: [], src: 'messenger' }]);
+  guard.reloadForTest();
+  ok('새 글만 지문을 짓는다', macs === SENA_N.split(' ').join('').length - 11, `${macs}번 지음`);
+  crypto.createHmac = real;
+  ok('⛔ 새로 들어온 글도 막힌다', !(await tryPost('C1', SENA_N)).ok);
+  ok('⛔ 전부터 있던 글도 그대로 막힌다', !(await tryPost('C1', SENA_M)).ok && !(await tryPost('C1', NOTE_A)).ok);
+  jl(extra, [{ text: SENA_M, allow: ['UF'], src: 'messenger' }, base[1]]);
+  guard.reloadForTest();
+  ok('받을 사람이 바뀌면 바뀐 대로 본다', (await tryPost('D-UF', SENA_M)).ok && !(await tryPost('D-UB', SENA_M)).ok);
+  ok('원천에서 빠진 글은 안 막는다', (await tryPost('C1', SENA_N)).ok);
+  jl(extra, base);
+  guard.reloadForTest();
+}
+
 // ── 5. 알림 — 실장에게 「막았다」만 ─────────────────────────────────────────
 {
   const alerts = sent.filter((s) => s.channel === `D-${BOSS}` && /보내려다 차단됨/.test(s.text ?? ''));

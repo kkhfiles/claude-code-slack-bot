@@ -82,6 +82,11 @@ let opts: PrivacyGuardOptions | null = null;
 let key: Buffer | null = null;
 let index: Index = new Map();
 let stamp = '';
+/**
+ * 글마다 지은 지문 — 원천이 바뀌어도 그대로인 글은 다시 안 짓는다(2026-12-27, 원천에 메일을 더하면 다시 읽기가 0.11초에서 0.67초가 됨).
+ * 다시 읽을 때 쓴 것만 새 표로 옮긴다 — 원천에서 빠진 글과 그 지문이 메모리에 남지 않게.
+ */
+let memo = new Map<string, [number, string][]>();
 const dmPerson = new Map<string, string>();
 const lastAlert = new Map<string, number>();
 const heldAlerts = new Map<string, number>();
@@ -148,37 +153,45 @@ function refresh(): void {
 
   const owner = opts.ownerUserId;
   const ix: Index = new Map();
+  const next: typeof memo = new Map();
+  const kept = (text: string, n: number, short: number): [number, string][] => {
+    const k = `${n}:${short}:${text}`;
+    const got = next.get(k) ?? memo.get(k) ?? prints(text, n, short);
+    next.set(k, got);
+    return got;
+  };
   for (const dir of dataDirs()) {
     for (const r of rows(path.join(dir, '1on1.jsonl'))) {
       if (!r?.user || r.user === owner) continue;
       for (const k of ['note', 'when']) {
-        if (typeof r[k] === 'string') put(ix, prints(r[k], NGRAM, SHORT_STRICT), [r.user]);
+        if (typeof r[k] === 'string') put(ix, kept(r[k], NGRAM, SHORT_STRICT), [r.user]);
       }
     }
     for (const r of rows(path.join(dir, 'coffeechat.jsonl'))) {
       if (typeof r?.text !== 'string' || r.from === owner) continue;
-      put(ix, prints(r.text, NGRAM, SHORT), [r.from, r.to]);
+      put(ix, kept(r.text, NGRAM, SHORT), [r.from, r.to]);
     }
     for (const r of rows(path.join(dir, 'relay.jsonl'))) {
-      if (typeof r?.head === 'string') put(ix, prints(r.head, NGRAM, SHORT), [r.to]);
+      if (typeof r?.head === 'string') put(ix, kept(r.head, NGRAM, SHORT), [r.to]);
     }
     for (const r of rows(path.join(dir, 'turns.jsonl'))) {
       // 1:1 대화만(열쇠가 사람 ID). 주간 턴은 비밀이 아니다(파이썬 빗장 `dm_texts` 와 같은 이유).
       const who = String(r?.key ?? '');
       if (!/^[UW]/.test(who) || who === owner || r.initiate || typeof r.text !== 'string') continue;
-      put(ix, prints(r.text, NGRAM_DM, SHORT), [who]);
+      put(ix, kept(r.text, NGRAM_DM, SHORT), [who]);
     }
   }
   for (const file of opts.extraFiles ?? []) {
     for (const r of rows(file)) {
       if (typeof r?.text !== 'string') continue;
-      put(ix, prints(r.text, NGRAM_DM, SHORT), Array.isArray(r.allow) ? r.allow : []);
+      put(ix, kept(r.text, NGRAM_DM, SHORT), Array.isArray(r.allow) ? r.allow : []);
     }
   }
   for (const r of rows(opts.registryPath)) {
     if (Array.isArray(r?.w)) put(ix, r.w, Array.isArray(r.allow) ? r.allow : []);
   }
   index = ix;
+  memo = next;
   stamp = sig;
 }
 
