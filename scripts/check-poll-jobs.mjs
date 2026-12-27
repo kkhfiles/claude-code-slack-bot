@@ -11,7 +11,8 @@
  * 무엇을 보나
  * - 봇: 알림 점검은 `remindDue`(`tasks.py remind`)를, 보류 점검은 `deliverHeld`(`stanley_send.py --deliver-held`)를 부름
  * - 파이썬: `tasks.py` 의 알림 점검 경로가 두 일을 안 부름, `--deliver-held` 블록이 둘을 부름
- * - 시간 조건은 옮기기 전 그대로 — 블록이 `remind_window`(업무일 08~20시, 「조용히」 아님) 안에서만 부름
+ * - 시간 조건 — 메모리 정리는 `remind_window`(업무일 08~20시, 「조용히」 아님) 안에서만. 답 보내기는 세션에 넣는 것이라 늘 부르되,
+ *   밤과 쉬는 날에는 그렇다고 알림(`off_hours`, 12/27 work-assistant 3b09dec1 — 연휴에 고른 답이 업무일 아침까지 기다리던 것)
  * - 실패는 조용히 안 삼킴 — 둘 다 제 이름(`answers`, `relief`)을 `errors` 에 실음(봇이 그 회차를 실패로 적음)
  *
  * 업무 비서 폴더는 `WORK_ASSISTANT_ROOT`(작업 트리를 시험할 때) 또는 설정의 `workAssistant.root`.
@@ -72,12 +73,14 @@ check('파이썬 — 알림 점검은 메모리 정리 알릴 줄(notices)을 �
 
 const held = body(send, 'if args.deliver_held:', "print(json.dumps(out");
 const win = held.indexOf('remind_window()');
-const flush = held.indexOf('flush_answers()');
+const flush = held.indexOf('flush_answers(off_hours=not day)');
 const relief = held.indexOf('session_relief.run(');
 check('파이썬 — 보류 점검 블록을 찾음', held.length > 0);
 check('파이썬 — 보류 점검이 flush_answers 를 부름', flush > 0);
 check('파이썬 — 보류 점검이 session_relief.run 을 부름', relief > 0);
-check('파이썬 — 두 일 앞에 알림 시간 조건(remind_window)', win > 0 && win < flush && win < relief);
+const gate = held.indexOf('if day:');
+check('파이썬 — 답 보내기 앞에서 알림 시간 조건(remind_window)을 읽음', win > 0 && win < flush);
+check('파이썬 — 메모리 정리는 알림 시간 안에서만(if day)', gate > win && gate < relief && held.indexOf('if day:', gate + 1) < 0);
 check('파이썬 — 실패는 이름을 실음(answers, relief)',
   /errors\.append\('answers'\)/.test(held) && /errors\.append\('relief'\)/.test(held));
 check('파이썬 — remind_window 가 08~20시, 업무일, 「조용히」 아님',
