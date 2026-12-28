@@ -35,7 +35,7 @@ const CONSONANT = table(`
   굳=굳어 묶=묶어 짓=지어 뽑=뽑아 싶=싶어 가깝=가까워 찍=찍어 믿=믿어 얹=얹어 넓=넓어 놓=놓아 박=박아 먹=먹어 늦=늦어
   끊=끊어 옅=옅어 훑=훑어 뒤집=뒤집어 괜찮=괜찮아 접=접어 짚=짚어 엮=엮어 짧=짧아 가볍=가벼워 무겁=무거워 줍=주워 닿=닿아
   솟=솟아 심=심어 밝=밝아 깎=깎아 얻=얻어 뺏=뺏어 돕=도와 새롭=새로워 까다롭=까다로워 웃=웃어 익=익어 겪=겪어 갖=가져
-  맺=맺어 꽂=꽂아 꼽=꼽아 긋=그어 반갑=반가워 즐겁=즐거워 뜨겁=뜨거워 차갑=차가워 두껍=두꺼워 입=입어 씻=씻어 벗=벗어
+  깨닫=깨달아 맺=맺어 꽂=꽂아 꼽=꼽아 긋=그어 반갑=반가워 즐겁=즐거워 뜨겁=뜨거워 차갑=차가워 두껍=두꺼워 입=입어 씻=씻어 벗=벗어
 `);
 
 /** 「~ㅂ니다」 — 끝 글자로만 정해지지 않는 줄기. 긴 것부터 맞춘다. */
@@ -45,7 +45,7 @@ const VOWEL = table(`
   납=나 모읍=모아 쌉=싸 견줍=견줘 멈춥=멈춰 맞춥=맞춰 낮춥=낮춰 늦춥=늦춰 감춥=감춰 갖춥=갖춰 바꿉=바꿔 나눕=나눠 다룹=다뤄 미룹=미뤄 이룹=이뤄
   거둡=거둬 기웁=기울어 머뭅=머물러 드뭅=드물어 부풉=부풀어 잠급=잠가 그럽=그래 꾸밉=꾸며 다닙=다녀
   모릅=몰라 다릅=달라 부릅=불러 고릅=골라 가릅=갈라 누릅=눌러 거릅=걸러 따릅=따라 오릅=올라 자릅=잘라 나릅=날라 빠릅=빨라
-  흐릅=흘러 지릅=질러 치릅=치러 두릅=둘러 기릅=길러 마십=마셔 모십=모셔 십=세
+  흐릅=흘러 지릅=질러 치릅=치러 두릅=둘러 기릅=길러 마십=마셔 모십=모셔
 `);
 
 /** 낱말이 통째로 이것일 때만 — 앞에 글자가 붙으면 다른 말이 된다(「압니다」와 「보압니다」). */
@@ -56,7 +56,14 @@ const WHOLE = table(`
 `);
 
 /** 「~이다」가 아니라 「이」로 끝나는 동사 — 「이에요」를 붙이면 틀린다. */
-const VERB_I = /(?:붙|높|섞|쌓|묶|놓|움직|죽|끓|꺾|깎|덮|기울|반짝|망설|깜빡|깜박|번쩍|들썩|끄덕|속삭|늘|사들|길들|[아어여워와둬]들|선보|돋보|엿보|내보)입$/;
+const VERB_I = /(?:(?:붙|높|섞|쌓|묶|놓|움직|끓|꺾|깎|덮|기울|반짝|망설|깜빡|깜박|번쩍|들썩|끄덕|속삭|돋보|엿보|(?:받아|끌어|불러|거둬|빨아|맞아|몰아|잡아|벌어|모아|물|곁)들)|^(?:늘|죽|사들|길들|선보|내보))입$/;
+/**
+ * 「~십니다」는 말로 하면 「~세요」지만 글로는 부탁과 똑같이 읽힌다 — 「김 책임이 자료를 보내 주십니다」가 「보내 주세요」가 되면 하는 사람이
+ * 바뀐다(12/28 RV1 10번). 부탁으로 읽힐 수 없는 것만 바꾸고 나머지는 둔다.
+ */
+const HONOR = /(?:^계|^있으|^없으|아니|모르|(?:님|장|분)이)십$/;
+/** 「~겠습니다」를 하겠다는 사람이 따로 적혔다 — 「박 책임이 확인하겠습니다」를 「확인할게요」로 바꾸면 세나의 약속이 된다. */
+const OTHER_DOER = /(?:님|책임|선임|수석|연구원|팀장|실장|소장|대표|이사|부장|과장|차장|센터장|본부장|팀|실|부서|본부|센터|쪽|분|씨)(?:이|가|께서|은|는|에서|도)\s(?!.*(?:제가|저희가|저는|세나가|세나는)\s)/;
 /** 띄어 쓰지 않은 「커보입니다」 — 「정보입니다」, 「후보입니다」와 가른다. */
 const LOOKS = /[아어여해커워와져려혀겨펴쳐돼]보입$/;
 /** 「달라보입니다」인지 「화보입니다」인지 못 가르는 것 */
@@ -134,6 +141,7 @@ export function politeWord(word: string, before = ''): string | null {
   if ((m = /^(.*)겠습니다$/.exec(word))) {
     const stem = m[1];
     if (FEEL.test(stem)) return `${stem}겠어요`;
+    if (OTHER_DOER.test(`${before.split(/[.!?…]\s/).pop() ?? ''} `)) return null;
     if (WILL_HA.test(stem)) return `${stem.slice(0, -1)}할게요`;
     return WILL.has(stem) ? `${WILL.get(stem)}게요` : null;
   }
@@ -167,7 +175,7 @@ export function politeWord(word: string, before = ''): string | null {
     const end = noun ? copula(noun) : /\s$/.test(before) ? null : copula(before);
     return end && `${noun}${end}`;
   }
-  if (/[부적]십$/.test(stem)) return null;                                  // 눈이 부십니다, 땅을 적십니다 — 「세요」가 아니다
+  if (stem.endsWith('십') && !longest(VOWEL, stem)) return HONOR.test(stem) ? `${stem.slice(0, -1)}세요` : null;
   const irregular = longest(VOWEL, stem);
   if (irregular) return `${irregular}요`;
   // 규칙대로 줄어드는 줄기 — 「올립」 → 「올려」, 「지웁」 → 「지워」
@@ -185,7 +193,7 @@ export const KEEP = new RegExp([
 ].join('|'), 'gm');
 
 /** 뒤에 「라고」, 「고 적혀」가 오면 옮긴 말이라 둔다. */
-const ENDING = /(?<![_/가-힣])[가-힣]*(?:니다|니까|십시오)(?![가-힣_]|[ \t]*(?:이?라고|이?라는|하고 |고 (?:적|쓰|말|답)))/g;
+const ENDING = /(?<![_/가-힣])[가-힣]*(?:니다|니까|십시오)(?![가-힣_]|[ \t,]*(?:이?라고|이?라는|하고 |고 (?:적|쓰|말|답)))/g;
 
 /** 남에게 보낼 글이 인용 없이 본문에 든 답인가 — 인사말, 맺음말, 「메일 초안:」 같은 머리. 그런 답은 통째로 둔다. */
 export function looksLikeDraft(text: string): boolean {
@@ -198,12 +206,39 @@ export function looksLikeDraft(text: string): boolean {
 
 /**
  * 실장님이 글을 써 달라거나 고쳐 달라고 하신 말인가 — 그때는 세나 말(해요체)이 하나도 없는 줄을 초안으로 보고 둔다.
- * 그런 말이 없어도 불릿이 아닌 줄은 똑같이 본다 — 세나의 자료 줄은 불릿이고, 따로 선 합쇼체 문단은 남에게 보낼 글일 수 있다.
+ * 그런 말이 없으면 `senaSpeaks` 가 따로 선 합쇼체 문단과 불릿 묶음을 둔다.
  */
-const ASKED_TEXT = /(?:초안|문안|문구|답장|회신|메일|메시지|댓글|공지|글|문장|보고서)[^\n]{0,12}(?:써|쓰|작성|다듬|고쳐|만들|적어|바꿔)|정중|공손|부드럽|간결|짧게|다듬|다시 써|번역|말투/;
-const BULLET = /^[ \t]*(?:[•◦▪*\-·✕▶⚠]|\d+[.)])/;
+export const ASKED_DRAFT = /(?:초안|문안|문구|답장|회신|메일|메시지|댓글|공지|글|문장|보고서)[^\n]{0,12}(?:써|쓰|작성|다듬|고쳐|만들|적어|바꿔)|뭐라고|뭐라 (?:하|답|보내|쓰|적)|(?:보낼|올릴|알릴|전할|넣을|답할) (?:거|것|말|글|한 줄)|회의록/;
+/** 앞서 쓴 글을 손보라는 말 — 무엇을 손보는지는 이 말에 없다 */
+const ASKED_TEXT = new RegExp(`${ASKED_DRAFT.source}|정중|공손|부드럽|간결|짧게|다듬|다시 써|번역|말투`);
+/** 불릿이거나 「*확인할 것*: …」처럼 굵은 라벨로 시작하는 자료 줄. `**2.8건**입니다` 는 아니다. */
+const BULLET = /^[ \t]*(?:[•◦▪○✕▶⚠]|[*\-·](?=[ \t])|\d+[.)]|[*_]+[^*_\n]+[*_]+[ \t]*[:：—])/;
 /** 「주요 안건」, 「필요 시」의 「요」는 끝말이 아니다 — 뒤가 문장 끝일 때만 */
 const SENA_ENDING = /[가-힣](?:요|죠)[*_~]*(?=[ \t]*(?:[.!?…,~)—:]|$|\p{Extended_Pictographic}))/u;
+
+/** 「이렇게 보내시면 돼요: …」, 「김 책임 — …」 — 그 줄에서 이 뒤는 보내실 글이거나 남의 말이다 */
+const LEAD_IN = /(?:보내|답하|답장하|회신하|말씀하|전하|쓰|적으|올리|남기|공지하)(?:시면|셔도|시는|실|세요|면)[^\n.!?:：—–]{0,24}(?:[:：—–]|[ \t]-)[ \t]/;
+const SPEAKER = /^[ \t]*(?:[•◦▪*\-·]|\d+[.)])?[ \t]*[*_]*(?:[가-힣]{1,4}[ \t]?(?:책임|선임|수석|연구원|팀장|실장|소장|대표|이사|부장|과장|차장|센터장|본부장)님?|[가-힣]{2,4}님)[*_]*[ \t]*(?:[:：—–]|-[ \t])/;
+
+/** 부탁하거나 올리는 말 — 세나가 실장님께 하는 말이 아니라 남에게 보내실 글이다 */
+const TO_OTHERS = /(?:십시오|바랍니다|드립니다|드리겠습니다)(?![가-힣])/;
+const FORMAL_END = /(?:니다|니까|십시오)[\s.!?…*_~)]*$/;
+
+/**
+ * 해요체가 없는 줄을 세나 말로 볼까 — 남에게 보내실 글이나 옮긴 글을 바꾸면 화면에 보신 글과 세션이 든 글이 달라져 「그대로 보내」가
+ * 어긋난다(12/28 RV1 1번). 그래서 둘 다 아닐 때만 바꾼다: 묶음의 불릿이 모두 합쇼체(자료 줄에는 이름씨로 끝나는 줄이 섞인다),
+ * 묶음에 부탁하는 말이 있음. 따로 선 문단은 늘 둔다. 한 줄뿐인 답은 부탁하는 말이 없으면 바꾼다.
+ */
+function senaSpeaks(lines: string[], i: number): boolean {
+  if (!BULLET.test(lines[i])) return !TO_OTHERS.test(lines[i]) && lines.every((l, j) => j === i || !l.trim());
+  const inList = (l: string | undefined) => l !== undefined && (BULLET.test(l) || /^[ \t]+\S/.test(l));
+  let from = i, to = i;
+  while (inList(lines[from - 1])) from--;
+  while (inList(lines[to + 1])) to++;
+  const group = lines.slice(from, to + 1);
+  if (group.some((l) => SENA_ENDING.test(l))) return true;
+  return !group.some((l) => TO_OTHERS.test(l)) && !group.every((l) => FORMAL_END.test(l));
+}
 
 /** 답 글의 합쇼체 끝말을 해요체로 — 바꾼 글과 바꾼 짝. 초안으로 보이면 그대로. */
 export function politeReply(text: string, question = ''): { text: string; changed: Array<[string, string]> } {
@@ -211,11 +246,14 @@ export function politeReply(text: string, question = ''): { text: string; change
   if (!text || !/니다|니까|십시오/.test(text) || looksLikeDraft(text)) return { text, changed };
   const asked = ASKED_TEXT.test(question);
   const keep = [...text.matchAll(KEEP)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+  const lines = text.split('\n');
   const out = text.replace(ENDING, (word, at: number) => {
     if (keep.some(([a, b]) => at < b && at + word.length > a)) return word;
     const from = at ? text.lastIndexOf('\n', at - 1) + 1 : 0;
     const whole = text.slice(from).split('\n', 1)[0];
-    if ((asked || (!BULLET.test(whole) && text.trim() !== whole.trim())) && !SENA_ENDING.test(whole)) return word;
+    if (!SENA_ENDING.test(whole) && (asked || !senaSpeaks(lines, text.slice(0, at).split('\n').length - 1))) return word;
+    const lead = LEAD_IN.exec(whole) ?? SPEAKER.exec(whole);
+    if (lead && at - from >= lead.index + lead[0].length - 1) return word;
     const to = politeWord(word, text.slice(from, at));
     if (!to || to === word) return word;
     changed.push([word, to]);

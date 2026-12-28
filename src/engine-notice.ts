@@ -225,6 +225,8 @@ export class EngineNotice {
   private unsubscribe: (() => void) | null = null;
   /** 사다리를 내려가는 중인 차례(`hold`) — 하나라도 있으면 안내를 미룬다. */
   private holds = new Set<symbol>();
+  /** 미루기 시작한 시각(초) — 이 뒤에 성공을 적은 엔진만 「이 차례에 답했다」로 본다 */
+  private heldSince = 0;
 
   constructor(private opts: EngineNoticeOptions = {}) {
     this.store = opts.store ?? engineState;
@@ -259,6 +261,7 @@ export class EngineNotice {
    */
   hold(maxMs: number = NOTICE_HOLD_MAX_MS): () => void {
     const id = Symbol('notice-hold');
+    if (this.holds.size === 0) this.heldSince = this.store.nowSec();
     this.holds.add(id);
     let done = false;
     const release = (): void => {
@@ -299,8 +302,11 @@ export class EngineNotice {
       let rung = dmRung(st, now, ladder);
       const last = (st.ladder?.rung ?? 'claude') as Rung;
       // 위 칸은 시각만 지나고 아직 답을 못 했는데(시간 초과처럼 막힘으로 안 적히는 실패) 이 DM 차례를 아래 칸이 답했으면 그 칸으로
-      // 짓는다 — 안 그러면 답이 계속 오는데 마지막 안내는 「모아 둘게요」로 남는다
-      if (turn && rung !== 'none' && st.engines[rung].blocked) rung = ladder.find((e) => !st.engines[e].blocked) ?? rung;
+      // 짓는다 — 안 그러면 답이 계속 오는데 마지막 안내는 「모아 둘게요」로 남는다. **막힘이 없다고 답한 것은 아니다** — 이 차례에 성공을
+      // 적은 칸만 본다. 아래 칸이 시간 초과로 답을 못 냈는데 「이제부터 Gemini 가 답해요」가 나갔다(12/28 RV1 11번)
+      if (turn && rung !== 'none' && st.engines[rung].blocked) {
+        rung = ladder.find((e) => !st.engines[e].blocked && (st.engines[e].lastOkAt ?? 0) >= this.heldSince) ?? rung;
+      }
       if (rung === last) return null;
       // **위 칸으로 올라가는 것은 그 엔진이 실제로 된 뒤에만 알린다**(2026-10-15 검토 Claude, 12/26 GPT 와 agy) — 막힘
       // 시각이 지난 것만으로는 된 것이 아니다(떠 보기 · 밀린 것이 다시 막힐 수 있다). 막힘 기록은 성공(`recordOk`)이

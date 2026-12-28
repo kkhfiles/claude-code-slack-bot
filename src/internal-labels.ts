@@ -34,7 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { controlOn } from './control-switch';
 import { Logger } from './logger';
-import { KEEP } from './reply-tone';
+import { ASKED_DRAFT, KEEP, looksLikeDraft } from './reply-tone';
 import { workAssistantRoot } from './work-assistant';
 
 const logger = new Logger('InternalLabels');
@@ -113,18 +113,24 @@ export const INNER_WORDS = 'inner_words';
 /**
  * 안쪽 말과 풀어 쓸 말 — 「현관문」, 「공장부터」, 「실행기록」 같은 다른 낱말의 조각은 안 센다.
  * 풀어 쓸 말은 다시 쓰라는 안내에만 실린다. 코드가 그대로 갈아 끼우면 문장이 어색해진다.
+ * **제품이나 사무 낱말은 뺀다**(12/28 RV1 9번) — 「테스트 실행기」, 「셀 병합」, 「네트워크 스위치」는 실장님이 아시는 말이고, 풀어 쓰게 하면
+ * 뜻이 바뀐다. 앞뒤 낱말로만 가른다.
  */
 const INNER: Array<{ word: string; re: RegExp; plain: string }> = [
-  { word: '실행기', re: /실행기(?![록간능준한])/, plain: '제가 맡긴 일을 창 없이 돌리는 프로그램. 보통은 빼도 돼요(맡겼는지, 기다리는지, 도는지는 원래 문장 그대로)' },
-  { word: '장부', re: /(?<![가-힣])장부(?!터)/, plain: '기록' },
+  { word: '실행기', re: /(?<!(?:테스트|시험|빌드|스크립트|러너|명령) ?)실행기(?![록간능준한])/, plain: '제가 맡긴 일을 창 없이 돌리는 프로그램. 보통은 빼도 돼요(맡겼는지, 기다리는지, 도는지는 원래 문장 그대로)' },
+  { word: '장부', re: /(?<![가-힣])(?<!(?:회계|정산|매출|매입|거래|현금) ?)장부(?!터|[ \t]?(?:마감|가격|가액))/, plain: '기록' },
   { word: '번호표', re: /번호표/, plain: '빼고 일의 이름으로' },
   { word: '관문', re: /(?<![가-힣])관문/, plain: '확인 절차' },
   { word: '작업 트리', re: /작업 ?트리/, plain: '따로 떼어 둔 작업 폴더' },
-  { word: '병합', re: /병합/, plain: '합치기' },
-  { word: '스위치', re: /스위치/, plain: '켜고 끄는 설정' },
+  { word: '병합', re: /(?<!(?:셀|표|행|열|칸|PDF|문서|파일|PR|MR|브랜치)[^.,\n]{0,6})병합/, plain: '합치기' },
+  { word: '스위치', re: /(?<!(?:네트워크|전원|조명|허브|벽|딥|L\d|백본) ?)스위치(?![ \t]?(?:허브|교체|장비|포트))/, plain: '켜고 끄는 설정' },
 ];
-/** 글에 든 안쪽 말 — 코드, 인용, 주소, 파일 이름 안과 실장님이 이번 말씀에 쓰신 낱말은 뺀다. */
+/**
+ * 글에 든 안쪽 말 — 코드, 인용, 주소, 파일 이름 안과 실장님이 이번 말씀에 쓰신 낱말은 뺀다. 남에게 보내실 글이 든 답도 통째로 뺀다 —
+ * 초안을 다시 쓰게 하면 제품 이름과 용어가 바뀐다.
+ */
 export function findInner(text: string, question = ''): string[] {
+  if (looksLikeDraft(text || '') || ASKED_DRAFT.test(question)) return [];
   const body = (text || '').replace(KEEP, ' ');
   return INNER.filter((w) => w.re.test(body) && !w.re.test(question)).map((w) => w.word);
 }

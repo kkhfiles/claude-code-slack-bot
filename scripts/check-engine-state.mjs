@@ -648,6 +648,30 @@ try {
         .map((x) => isNight(Date.parse(x))), [true, true, false, false]);
     }
 
+    // 막힘이 없다고 답한 것은 아니다(12/28 RV1 11번) — 위 칸은 시각만 지났고 아래 칸은 시간 초과로 답을 못 냈으면 안내하지 않는다
+    {
+      const run = async (file, answered) => {
+        const s = new EngineState({ file: path.join(TMP, file), legacyFile: path.join(TMP, 'none-x.json'), now: clock });
+        const sent = [];
+        s.recordBlocked('claude', { kind: 'usage', until: nowSec() + 3600 });
+        s.recordBlocked('codex', { kind: 'usage', until: nowSec() + 90_000 });
+        s.recordBlocked('agy-claude', { kind: 'usage', until: nowSec() + 90_000 });
+        s.setLadder('none', 'test');
+        const n = new EngineNotice({ store: s, ladder: () => ['claude', 'codex', 'agy-gemini', 'agy-claude'], enabled: () => true,
+          labels: () => ({ codex: 'g', agyClaude: 'S', gemini: 'F' }), post: async (t) => { sent.push(t); }, log: { info() {}, warn() {} } });
+        const keep = nowMs;
+        nowMs += 3700_000;                       // 클로드의 시각만 지남
+        const release = n.hold();
+        if (answered) s.recordOk('agy-gemini');
+        release();
+        await new Promise((r) => setImmediate(r));
+        nowMs = keep;
+        return sent.length;
+      };
+      eq('아무도 답을 못 낸 차례 — 답한다는 안내 없음', await run('notice-noans.json', false), 0);
+      eq('아래 칸이 답한 차례 — 그 칸으로 안내', await run('notice-ans.json', true), 1);
+    }
+
     // 한 차례가 사다리를 여러 칸 내려가면 실제로 답한 엔진 한 줄만(2026-10-16 · 사용자 결정) — `hold` 동안은 미루고
     // 차례도 안 적는다 · 놓을 때 한 번 · 놓지 못해도 상한에 스스로 놓는다 · 차례 밖의 변화는 바로 나간다.
     {
