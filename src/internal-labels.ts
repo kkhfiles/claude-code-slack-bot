@@ -34,7 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { controlOn } from './control-switch';
 import { Logger } from './logger';
-import { ASKED_DRAFT, KEEP, looksLikeDraft } from './reply-tone';
+import { KEEP, looksLikeDraft } from './reply-tone';
 import { workAssistantRoot } from './work-assistant';
 
 const logger = new Logger('InternalLabels');
@@ -125,12 +125,14 @@ const INNER: Array<{ word: string; re: RegExp; plain: string }> = [
   { word: '병합', re: /(?<!(?:셀|표|행|열|칸|PDF|문서|파일|PR|MR|브랜치)[^.,\n]{0,6})병합/, plain: '합치기' },
   { word: '스위치', re: /(?<!(?:네트워크|전원|조명|회의실|사무실|허브|벽|딥|L\d|백본) ?)스위치(?![ \t]?(?:허브|교체|장비|포트))/, plain: '켜고 끄는 설정' },
 ];
+/** 써 달라고 하신 말 — 맺음 꼴로만 본다. 「메일 온 거 정리해 줘」, 「그 세션 뭐라고 했어」는 아니다 */
+const WRITE_FOR_ME = /뭐라고? ?(?:하지|할까|답하지|답할까|쓰지|쓸까|보내지|보낼까)|(?:초안|문구|답장|회신|메일|메시지|댓글|공지|글)[^\n]{0,8}(?:써|다듬어|작성해|고쳐) ?(?:줘|주세요|줄래|봐)/;
 /**
  * 글에 든 안쪽 말 — 코드, 인용, 주소, 파일 이름 안과 실장님이 이번 말씀에 쓰신 낱말은 뺀다. 남에게 보내실 글이 든 답도 통째로 뺀다 —
  * 초안을 다시 쓰게 하면 제품 이름과 용어가 바뀐다.
  */
 export function findInner(text: string, question = ''): string[] {
-  if (looksLikeDraft(text || '') || ASKED_DRAFT.test(question)) return [];
+  if (looksLikeDraft(text || '') || WRITE_FOR_ME.test(question)) return [];
   const body = (text || '').replace(KEEP, ' ');
   return INNER.filter((w) => w.re.test(body) && !w.re.test(question)).map((w) => w.word);
 }
@@ -204,6 +206,8 @@ interface Guard {
   covered: Set<string> | null;
   /** 돌려보낸 뒤 다시 쓴 글이 왔나 — 안 왔으면(한도, 오류) 붙잡은 글을 차례 끝에 그대로 올린다. 답을 잃지 않게 */
   rewrote: boolean;
+  /** 다시 쓴 답이 실제로 슬랙에 올라갔나 — 그 뒤 버려진 중간 글이 원래 답까지 올리게 하지 않는다 */
+  posted?: boolean;
 }
 
 /**
@@ -273,7 +277,13 @@ export function noteText(sessionId: string, text: string, want: boolean, questio
 /** 다시 쓴 글인 줄 알았던 것이 중간 글이라 버려졌다(뒤에 도구 호출이 옴) — 그 뒤 끊기면 붙잡은 답을 올리게 되돌린다(12/29 RV2). */
 export function forgetRewrite(turn: string): void {
   const g = guards.get(turn);
-  if (g?.covered) g.rewrote = false;
+  if (g?.covered && !g.posted) g.rewrote = false;
+}
+
+/** 이 차례의 답이 슬랙에 올라갔다 — 돌려보낸 뒤였으면 다시 쓴 답이 나간 것이다. */
+export function markPosted(turn: string): void {
+  const g = guards.get(turn);
+  if (g?.covered) g.posted = true;
 }
 
 /** 붙잡은 글이 중간 글이었다(뒤에 도구 호출이 옴, `interim-text.ts`) — 다시 쓰게 하지도, 차례 끝에 올리지도 않는다. */

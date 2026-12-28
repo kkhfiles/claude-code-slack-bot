@@ -37,8 +37,9 @@ const guest = { summary: '회의', attendees: [{ email: 'a@example.com' }] };
 for (const [tool, input] of [[`${CAL}create-event`, guest], [`${CAL}create-events`, { events: [{ summary: '혼자' }, guest] }], [`${CAL}update-event`, {}],
   [`${CAL}delete-event`, {}], [`${CAL}respond-to-event`, {}], ['mcp__claude_ai_Google_Calendar__create_event', guest], ['mcp__claude_ai_Google_Calendar__delete_event', {}],
   ['mcp__claude_ai_Slack__slack_send_message', {}], ['mcp__claude_ai_Slack__slack_schedule_message', {}], ['mcp__claude_ai_Google_Docs__update_doc', {}],
-  ['mcp__claude_ai_Google_Sheets__append_values', {}]]) ok(`물어야 함: ${tool}`, O.needsAsk(tool, input));
-for (const [tool, input] of [[`${CAL}create-event`, { summary: '혼자 정리' }], [`${CAL}create-event`, { summary: '혼자', attendees: [] }], [`${CAL}list-events`, {}], [`${CAL}get-freebusy`, {}],
+  ['mcp__claude_ai_Google_Sheets__append_values', {}], [`${CAL}create-event`, { summary: '회의', attendees: '[{"email":"a@example.com"}]' }],
+  [`${CAL}create-event`, { event: { attendees: [{ email: 'a@example.com' }] } }], [`${CAL}quick-add-event`, {}], ['mcp__google_calendar__delete-event', {}], ['mcp__notion__create_page', {}]]) ok(`물어야 함: ${tool}`, O.needsAsk(tool, input));
+for (const [tool, input] of [[`${CAL}create-event`, { summary: '혼자 정리' }], [`${CAL}create-event`, { summary: '혼자', attendees: [] }], [`${CAL}create-event`, { summary: '혼자', calendarId: 'me@example.com' }], [`${CAL}list-events`, {}], [`${CAL}get-freebusy`, {}],
   ['mcp__claude_ai_Slack__slack_read_channel', {}], ['mcp__claude_ai_Slack__slack_search_public', {}], ['mcp__claude_ai_Slack__slack_send_message_draft', {}],
   ['mcp__claude_ai_Google_Docs__read_doc', {}], ['mcp__claude_ai_Google_Calendar__suggest_time', {}], ['Bash', { command: 'ls' }]]) ok(`안 물음: ${tool} ${JSON.stringify(input)}`, !O.needsAsk(tool, input));
 
@@ -51,8 +52,9 @@ const switches = (o) => fs.writeFileSync(path.join(TMP, 'stanley', 'sena-switche
 switches({ outward_ask: true, approval_detail: true });
 eq('초대가 든 일정', await said(`${CAL}create-event`), 'ask');
 eq('혼자 쓰는 일정', await said(`${CAL}create-event`, { summary: '혼자' }), '');
-O.allowOutward('s1', [`${CAL}create-event`]);
-eq('허락하신 도구', await said(`${CAL}create-event`), '');
+O.allowOutward('s1', [{ tool_name: `${CAL}create-event`, tool_input: guest }]);
+eq('허락하신 부름', await said(`${CAL}create-event`, { attendees: guest.attendees, summary: guest.summary }), '');
+eq('같은 도구로 다른 분을 초대하면 다시 물음', await said(`${CAL}create-event`, { ...guest, attendees: [{ email: 'b@example.com' }] }), 'ask');
 eq('허락 안 하신 다른 도구', await said(`${CAL}delete-event`), 'ask');
 eq('다른 세션', await said(`${CAL}create-event`, guest, 's2'), 'ask');
 O.endOutward('s1');
@@ -65,6 +67,10 @@ ok(`제목, 때, 초대할 분이 보임: ${cal}`, /제목: 주간 &lt;회의&gt
 const sh = O.approvalDetail([{ tool_name: 'Bash', tool_input: { command: `echo \`\`\`; ${'가'.repeat(600)}` } }]);
 ok('명령이 보이고 길면 잘렸다고 밝힘', sh.startsWith('```\necho \'\'\';') && /자 더\)/.test(sh) && sh.endsWith('```'));
 ok('넘치면 몇 건인지', /그 밖에 2건/.test(O.approvalDetail(Array.from({ length: 6 }, () => ({ tool_name: 'Bash', tool_input: { command: 'ls' } })))));
+const many = O.approvalDetail([{ tool_name: `${CAL}create-events`, tool_input: { events: Array.from({ length: 6 }, (_, i) => ({ summary: `회의 ${i}`, start: '2026-12-30T14:00', attendees: [{ email: `p${i}@example.com` }] })) } }]);
+ok(`여러 일정은 건마다 초대할 분이 보임: ${many}`, [0, 1, 2, 3, 4, 5].every((i) => many.includes(`p${i}@example.com`)));
+const amps = O.approvalDetail(Array.from({ length: 4 }, () => ({ tool_name: 'Bash', tool_input: { command: '&& '.repeat(200) } })));
+ok('코드 울타리가 짝이 맞고 상한 안', (amps.match(/```/g) ?? []).length % 2 === 0 && amps.length < 3000);
 ok('슬랙 한 칸 상한 안', O.approvalDetail(Array.from({ length: 4 }, () => ({ tool_name: 'X', tool_input: Object.fromEntries('abcdefgh'.split('').map((k) => [k, '나'.repeat(900)])) }))).length < 3000);
 const shown = async (channel) => {
   let msg = null;
@@ -92,7 +98,7 @@ eq('대체 엔진', [F.fallbackEnv('c', true).WORK_ASSISTANT_MAIL_TURN, F.fallba
 
 // 5. 배선
 const handler = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
-ok('배선: 허락하신 도구를 넘기고 차례 끝에 지움', /allowOutward\(session\.sessionId, event\.approvalResume\.tools\)/.test(handler) && /endOutward\(session\.sessionId\)/.test(handler));
+ok('배선: 허락하신 도구를 넘기고 차례 끝에 지움', /allowOutward\(outwardSid, event\.approvalResume\?\.calls/.test(handler) && /endOutward\(outwardSid\)/.test(handler) && /calls: denial\.calls/.test(handler));
 ok('배선: 메일 차례 표시', /writeCapturePointer\(sessionKey, capture\?\.id \?\? '', isMailTurn\(text \|\| ''\)\)/.test(handler));
 eq('배선: 대체 칸 셋', (handler.match(/fallbackEnv\(captureId, isMailTurn\(a\.finalPrompt\)\)/g) ?? []).length, 3);
 const { DM_HOOKS } = require(path.join(ROOT, 'dist', 'wait-guard.js'));

@@ -94,8 +94,12 @@ const dmPerson = new Map<string, string>();
 const lastAlert = new Map<string, number>();
 const heldAlerts = new Map<string, number>();
 
-/** 넘긴 DM 의 지문(원문 없음) 가운데 12/29 전 것은 이 꼴로 지었다 — 나가는 글을 이 꼴로도 한 번 더 본다. */
-const normOld = (s: string): string => s.replace(/\s+/g, '');
+const plain = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+/**
+ * 공백만 지운 꼴 — 짧은 원문은 이 꼴로 통째로 본다. 글자와 숫자만 남기면 「확인 부탁드려요 :)」 같은 메모가 그 말이 든 방 안내를 다 막는다.
+ * 넘긴 DM 의 지문(원문 없음) 가운데 12/29 전 것도 이 꼴이다. 나가는 글은 두 꼴로 다 본다.
+ */
+const normOld = (s: string): string => plain(s).replace(/\s+/g, '');
 /**
  * 견주는 꼴 — 글자와 숫자만(12/29 RV2). 공백만 지우던 때는 굵은 글씨, 쉼표, 링크, 인용 표시 하나가 끼면 14자짜리 원문이 그대로 나갔다.
  * 파이썬 문(`privacy_gate._norm`)과 글자까지 같아야 한다 — `check:privacy` 가 두 쪽을 맞대 본다.
@@ -107,7 +111,7 @@ const mac = (s: string): string => crypto.createHmac('sha256', key!).update(s).d
 
 /** 글 하나를 지문들로. 길면 이어진 `n` 자 창마다, 짧으면 통째(창 길이 = 글 길이). */
 function prints(text: string, n: number, short: number): [number, string][] {
-  const t = norm(text);
+  const t = [norm(text), normOld(text)].find((x) => x.length >= n) ?? normOld(text);
   if (t.length >= n) {
     const out = new Set<string>();
     for (let i = 0; i + n <= t.length; i++) out.add(mac(t.slice(i, i + n)));
@@ -158,6 +162,7 @@ const SOURCES = ['1on1.jsonl', 'coffeechat.jsonl', 'relay.jsonl', 'turns.jsonl']
 /** 기록이 바뀌었으면 지문을 다시 만든다. 바뀐 것은 크기·수정 시각으로 본다. */
 function refresh(): void {
   if (!opts) return;
+  key ??= loadKey(opts.keyPath);        // 뜰 때 못 읽었으면 여기서 다시 — 읽힐 때까지 문은 닫혀 있다
   const files = [...dataDirs().flatMap((d) => SOURCES.map((f) => path.join(d, f))), opts.registryPath, ...(opts.extraFiles ?? [])];
   const sig = files.map((f) => {
     try { const s = fs.statSync(f); return `${f}:${s.size}:${s.mtimeMs}`; } catch { return `${f}:-`; }
@@ -211,7 +216,7 @@ function refresh(): void {
 }
 
 /** 사람이 읽는 말이 아닌 칸 — 받는 곳, 번호, 블록의 갈래. 사이에 끼면 두 블록에 나뉜 글이 안 이어진다 */
-const NOT_TEXT = new Set(['channel', 'channel_id', 'channels', 'user', 'users', 'ts', 'thread_ts', 'token', 'type', 'style', 'action_id', 'block_id', 'value', 'url',
+const NOT_TEXT = new Set(['channel', 'channel_id', 'channels', 'user', 'users', 'ts', 'thread_ts', 'token', 'type', 'style', 'action_id', 'block_id', 'url',
   'image_url', 'icon_emoji', 'icon_url', 'parse', 'color', 'response_type', 'id', 'canvas_id', 'post_at', 'client_msg_id']);
 
 /** 나가는 글에서 사람이 읽을 말을 모은다 — 받는 곳 같은 칸만 빼고 전부(글, 블록, 첨부, 파일 이름과 제목과 내용). */
@@ -268,7 +273,7 @@ function blocked(): Error {
   return e;
 }
 
-async function alertOwner(client: any, call: Function, bot: string, where: string, method: string): Promise<void> {
+async function alertOwner(client: any, call: Function, bot: string, where: string, method: string, unread: boolean): Promise<void> {
   const owner = opts?.ownerUserId;
   if (!owner) return;
   const now = Date.now();
@@ -284,7 +289,7 @@ async function alertOwner(client: any, call: Function, bot: string, where: strin
     if (!im?.channel?.id) return;
     await call.call(client, 'chat.postMessage', {
       channel: im.channel.id,
-      text: `:no_entry: *${bot}* — 개인 글 조각이 든 글을 ${where} 에 보내려다 차단됨 (\`${method}\`)\n`
+      text: `:no_entry: *${bot}* — ${unread ? '개인 글 기록을 못 읽어, 섞였는지 모르는 글을' : '개인 글 조각이 든 글을'} ${where} 에 보내려다 차단됨 (\`${method}\`)\n`
         + (held ? `_(앞 알림 뒤 ${held}번 더 차단)_\n` : '')
         + '_내용은 어디에도 안 적음 · 되풀이되면 그 기능 점검 필요_',
     });
@@ -300,6 +305,7 @@ async function alertOwner(client: any, call: Function, bot: string, where: strin
 async function gate(client: any, call: Function, method: string, o: any): Promise<void> {
   const owner = opts?.ownerUserId ?? '';
   let found: Set<string>[];
+  let unread = false;
   try {
     refresh();
     found = hits(readable(o));
@@ -307,6 +313,7 @@ async function gate(client: any, call: Function, method: string, o: any): Promis
     // 점검이 넘어졌다 — 모르는 채로 내보내지 않는다. 실장 DM 만 연다.
     logger.warn('문 점검이 넘어졌습니다 — 실장 DM 말고는 막습니다', error);
     found = [new Set<string>()];
+    unread = true;
   }
   if (!found.length) return;
 
@@ -319,8 +326,8 @@ async function gate(client: any, call: Function, method: string, o: any): Promis
   const ch = String(o?.channel ?? o?.channel_id ?? '');
   const where = who === null ? (ch.startsWith('D') ? '누구인지 모를 DM' : `방(<#${ch}>)`) : '다른 사람 DM';
   logger.warn(`막음 — ${bot} · ${method} · ${where} · 조각 ${found.length}곳`);
-  note(bot, '막음', { 어디: ch, 무엇: method, 글자수: readable(o).length, 왜: '개인 글 조각' });
-  await alertOwner(client, call, bot, where, method);
+  note(bot, '막음', { 어디: ch, 무엇: method, 글자수: readable(o).length, 왜: unread ? '원천을 못 읽음' : '개인 글 조각' });
+  await alertOwner(client, call, bot, where, method, unread);
   throw blocked();
 }
 
@@ -342,17 +349,12 @@ export function rememberPrivate(text: string, allow: string[]): void {
 }
 
 function loadKey(file: string): Buffer {
-  for (let left = 5; ; left--) {
-    try {
-      const hex = fs.readFileSync(file, 'utf-8').trim();
-      if (/^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
-      break;
-    } catch (e: any) {
-      if (e?.code === 'ENOENT') break;                       // 없으면 만든다
-      // 있는데 못 읽는다 — 새로 지으면 넘긴 DM 의 지문이 모두 안 맞아 그 말이 나간다. 잠깐 기다렸다 다시, 끝내 안 되면 뜨지 않는다(pm2 가 다시 띄움)
-      if (left <= 1) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
-    }
+  try {
+    const hex = fs.readFileSync(file, 'utf-8').trim();
+    if (/^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
+  } catch (e: any) {
+    // 없으면 만든다. 있는데 못 읽으면 던진다 — 새로 지으면 넘긴 DM 의 지문이 모두 안 맞아 그 말이 나간다
+    if (e?.code !== 'ENOENT') throw e;
   }
   const fresh = crypto.randomBytes(32);
   try {
@@ -373,13 +375,13 @@ export function installPrivacyGuard(o: PrivacyGuardOptions): void {
     return;
   }
   opts = o;
-  key = loadKey(o.keyPath);
   const call = WebClient.prototype.apiCall;
   WebClient.prototype.apiCall = async function guarded(this: any, method: string, options?: any) {
     if (SEND.has(method)) await gate(this, call, method, options);
     return call.call(this, method, options);
   } as typeof call;
-  refresh();
+  // 원천이나 열쇠를 못 읽어도 봇은 뜬다 — 세나 DM 까지 멈추면 안 된다. 문은 닫힌 채 부름마다 다시 읽는다(12/29 RV2 재검토)
+  try { refresh(); } catch (error) { logger.warn('원천을 못 읽어 문을 닫은 채 뜹니다 — 실장 DM 말고는 막고 부름마다 다시 읽습니다', error); }
   // 활동 기록도 같은 자로 가린다 — 개인 글 조각이 든 말은 원문 대신 글자 수만 남는다.
   setRedactor({ owner: o.ownerUserId, isPrivate: containsPrivate });
   const n = [...index.values()].reduce((a, m) => a + m.size, 0);
@@ -389,8 +391,13 @@ export function installPrivacyGuard(o: PrivacyGuardOptions): void {
 /** 이 글에 개인 글 조각이 들어 있나(누구에게 보내는지는 안 따진다) — 활동 기록 가림과 옛 기록 정리에 쓴다. */
 export function containsPrivate(text: string): boolean {
   if (!opts || !text) return false;
-  refresh();
-  return hits(text).length > 0;
+  try {
+    refresh();
+    return hits(text).length > 0;
+  } catch (error) {
+    logger.warn('원천을 못 읽어 개인 글로 봅니다', error);
+    return true;
+  }
 }
 
 /** 시험 전용 — 기록을 다시 읽게 한다. */

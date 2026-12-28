@@ -21,32 +21,38 @@ const logger = new Logger('OutwardAsk');
 export const OUTWARD_ASK = 'outward_ask';
 export const APPROVAL_DETAIL = 'approval_detail';
 
-const CALENDAR = /^mcp__(?:google-calendar|claude_ai_Google_Calendar)__(.+)$/;
-const CONNECTOR = /^mcp__claude_ai_.+?__(.+)$/;
+const CALENDAR = /^mcp__(?:google[-_]calendar|claude_ai_Google_Calendar)__(.+)$/i;
+const CONNECTOR = /^mcp__.+?__(.+)$/;
 /** 이름만으로 읽기인 것과 남에게 안 가는 초안 */
-const READS = /^(?:slack_)?(?:read|list|get|search|suggest|guide|query|export)(?:_|$)|_draft$/;
+const READS = /^(?:slack_)?(?:read|list|get|search|suggest|guide|query|export|find|check|fetch|view)(?:_|$)|_draft$/;
 
-const people = (input: any): string[] => [input, ...(Array.isArray(input?.events) ? input.events : [])]
-  .flatMap((e: any) => (Array.isArray(e?.attendees) ? e.attendees : []))
+const parsed = (v: any): any => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return v ? [v] : []; } };
+const people = (input: any): string[] => [input, ...(Array.isArray(parsed(input?.events)) ? parsed(input.events) : [])]
+  .flatMap((e: any) => { const a = parsed(e?.attendees); return Array.isArray(a) ? a : []; })
   .map((a: any) => String(a?.email ?? a?.displayName ?? a)).filter(Boolean);
 
 /** 묻고 보낼 부름인가. */
 export function needsAsk(tool: string, input: any): boolean {
   const cal = CALENDAR.exec(tool);
   if (cal) {
-    const verb = cal[1].replace(/_/g, '-');
-    if (/^create-events?$/.test(verb)) return people(input).length > 0;
-    return /^(?:update|delete|respond|move|patch|manage)/.test(verb);
+    const verb = cal[1].replace(/-/g, '_');
+    // 넣기는 초대가 있을 때만 — 칸 이름이 무엇이든 메일 주소가 보이면 초대로 본다(어느 달력인지는 뺌)
+    if (/^create_events?$/.test(verb)) return people(input).length > 0 || /@/.test(JSON.stringify(input ?? {}, (k, v) => (/^calendar_?id$/i.test(k) ? undefined : v)));
+    return !READS.test(verb);
   }
   const other = CONNECTOR.exec(tool);
-  return !!other && !READS.test(other[1]);
+  return !!other && !READS.test(other[1].replace(/-/g, '_'));
 }
 
-/** 이어 가는 차례에서 허락하신 도구 — 세션 번호마다. 차례가 끝나면 지운다. */
+/** 이어 가는 차례에서 허락하신 부름 — 세션 번호마다. **보신 그대로만** 지나간다(도구 이름만 보면 다른 분을 초대해도 지나간다). 차례가 끝나면 지운다. */
 const allowed = new Map<string, Set<string>>();
+export interface OutwardCall { tool_name: string; tool_input?: any }
+const sorted = (v: any): any => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const callKey = (tool: string, input: any): string => `${tool} ${JSON.stringify(sorted(input ?? {}))}`;
 
-export function allowOutward(sessionId: string, tools: readonly string[]): void {
-  if (sessionId && tools.length) allowed.set(sessionId, new Set(tools));
+export function allowOutward(sessionId: string, calls: readonly OutwardCall[]): void {
+  if (sessionId && calls.length) allowed.set(sessionId, new Set(calls.map((c) => callKey(c.tool_name, c.tool_input))));
 }
 export function endOutward(sessionId: string): void {
   allowed.delete(sessionId);
@@ -62,7 +68,7 @@ export async function outwardAskHook(input: any, on: () => boolean = () => contr
   } catch (error) {
     logger.warn('밖으로 나가는 부름인지 못 가려 묻습니다', { tool, error: String(error) });
   }
-  if (!ask || allowed.get(input.session_id)?.has(tool)) return {};
+  if (!ask || allowed.get(input.session_id)?.has(callKey(tool, input.tool_input))) return {};
   logger.info('실장님께 묻고 보낼 부름', { tool });
   return {
     hookSpecificOutput: {
@@ -83,6 +89,12 @@ const NAMES: Record<string, string> = {
 export function approvalDetail(denials: ReadonlyArray<{ tool_name: string; tool_input?: any }>, max = 4): string {
   const lines = denials.slice(0, max).map((d) => {
     const i = d.tool_input;
+    const events = parsed(i?.events);
+    if (Array.isArray(events)) {
+      return [`• ${esc(d.tool_name.replace(/^mcp__/, '').replace(/__/g, ' '))} — ${events.length}건`, ...events.slice(0, 8).map((e: any) =>
+        `    ◦ ${esc(cut(String(e?.summary ?? '제목 없음'), 60))}, ${esc(String(e?.start?.dateTime ?? e?.start?.date ?? e?.start ?? ''))}, 초대: ${esc(cut(people(e).join(', ') || '없음', 200))}`),
+        ...(events.length > 8 ? [`    ◦ 그 밖에 ${events.length - 8}건`] : [])].join('\n');
+    }
     if (typeof i?.command === 'string') return '```\n' + esc(cut(i.command, 500)).replace(/```/g, "'''") + '\n```';
     const shown = Object.entries(i && typeof i === 'object' ? i : {})
       .filter(([, v]) => v !== undefined && v !== null && v !== '')
@@ -94,6 +106,9 @@ export function approvalDetail(denials: ReadonlyArray<{ tool_name: string; tool_
       });
     return [`• ${esc(d.tool_name.replace(/^mcp__/, '').replace(/__/g, ' '))}`, ...shown].join('\n');
   });
-  if (denials.length > max) lines.push(`• 그 밖에 ${denials.length - max}건`);
-  return cut(lines.join('\n'), 2800);
+  // 슬랙 한 칸 상한(3,000자) 안에서 건 단위로만 줄인다 — 가운데서 자르면 코드 울타리가 안 닫힌다
+  let kept = lines.length;
+  while (kept > 1 && lines.slice(0, kept).join('\n').length > 2800) kept--;
+  const left = denials.length - kept;
+  return cut(lines.slice(0, kept).join('\n'), 2850) + (left ? `\n• 그 밖에 ${left}건` : '');
 }

@@ -63,9 +63,9 @@ import { readUnseen } from './dm-context';
 import type { SlackMsg } from './dm-context';
 import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
-import { claimTurn, finishTurn, forgetHeld, forgetRewrite, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
+import { claimTurn, finishTurn, forgetHeld, forgetRewrite, markPosted, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { DM_HOOKS } from './wait-guard';
-import { APPROVAL_DETAIL, allowOutward, approvalDetail, endOutward } from './outward-ask';
+import { APPROVAL_DETAIL, allowOutward, approvalDetail, endOutward, type OutwardCall } from './outward-ask';
 import { ReplyBuffer } from './interim-text';
 import { CutAnswers, TurnErrorTally, supersededNote, withoutDrawerTag, type CutTurn } from './superseded-turn';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
@@ -392,7 +392,7 @@ interface MessageEvent {
   ts: string;
   text?: string;
   /** Set by the Slack approval action, with permissions for this execution only. */
-  approvalResume?: { tools: string[]; drawerTid?: string };
+  approvalResume?: { tools: string[]; calls?: OutwardCall[]; drawerTid?: string };
   /**
    * 다시 돌릴 때 **원래 캡처를 그대로 쓴다.**
    *
@@ -500,7 +500,7 @@ export class SlackHandler {
   private lastQueryCosts: Map<string, { cost: number; duration: number; model: string; sessionId: string }> = new Map();
 
   // Permission denial tracking (CLI mode)
-  private pendingDenials = new Map<string, PendingDenial & { turnTs: string; drawerTid: string }>();
+  private pendingDenials = new Map<string, PendingDenial & { calls?: OutwardCall[]; turnTs: string; drawerTid: string }>();
 
   // 한도 회복 시각에 깨어나는 타이머 하나 — 시각은 엔진 상태 파일에 있어 재시작 뒤에도 다시 건다
   // (`engine-recovery.ts`). 깨어나면 밀린 것을 드레인하고 엔진 안내를 다시 본다.
@@ -2128,6 +2128,8 @@ export class SlackHandler {
     // 내부 번호 점검(`internal-labels.ts`) — 이 차례에 거르나, 어느 세나 세션인가. `finally` 가 기록을 지운다
     let labelWant = false;
     let labelSid = '';
+    /** 허락을 적어 둔 세션 번호 — 차례 중에 세션 번호가 바뀌어도 적은 것을 지운다 */
+    let outwardSid = '';
     // 기록의 열쇠는 이 차례의 표 — 세션 번호를 열쇠로 쓰면 끊긴 앞 차례가 이 차례의 붙잡은 글을 올렸다(ic-20261123-4 재검토)
     const labelTurn = newTurn();
     // DM 은 마지막 답만 — 도구 호출 앞의 중간 글(속생각)은 버린다(`interim-text.ts`, 사고 ic-20261127-2)
@@ -2148,6 +2150,7 @@ export class SlackHandler {
       draftOpen ||= looksLikeDraft(t) || /[:：][*_ ]*$/.test(t);
       shownAnswers.push(shown);
       await say({ text: this.formatMessage(shown, last), thread_ts: replyTs });
+      markPosted(labelTurn);
     };
     // **`try` 밖에 둔다** — 차례가 터졌을 때 `catch` 에서도 캡처에 표시를 남겨야
     // 한다. 안에 두면 그 자리에서 안 보여, 정작 실패한 차례가 자국을 못 남긴다.
@@ -2414,7 +2417,8 @@ export class SlackHandler {
         if (claudeSkipped) this.logger.warn('Claude 가 막혀 있어 띄우지 않습니다(DM 폴백)', { next: pick });
       }
       // 승인 단추로 이어 가는 차례 — 허락하신 도구는 묻는 훅(`outward-ask.ts`)도 이 차례에만 지나간다
-      if (event.approvalResume && session?.sessionId) allowOutward(session.sessionId, event.approvalResume.tools);
+      outwardSid = event.approvalResume ? session?.sessionId ?? '' : '';
+      if (outwardSid) allowOutward(outwardSid, event.approvalResume?.calls ?? []);
       warmSince = this.sdkHandler.runCount;
       const cliProcess: AsyncIterable<CliEvent> & TurnHandle = claudeSkipped
         ? skippedTurn()
@@ -3061,7 +3065,7 @@ export class SlackHandler {
       // 평소에 기대는 길이 아니다. **이 차례의 값일 때만 지운다** — 이 차례를 끊고 들어온
       // 같은 세션의 다음 차례가 이미 자기 id 를 적었으면 그대로 둔다(`clearCapturePointer`).
       clearCapturePointer(sessionKey, captureId);
-      if (event.approvalResume && session?.sessionId) endOutward(session.sessionId);
+      if (outwardSid) endOutward(outwardSid);
 
       // 같은 세션으로 이어 갔으면 이 대화의 세션을 원래대로 돌린다(보류 v2 · 위 `restoreSession`).
       if (restoreSession?.sessionId && session && session.sessionId !== restoreSession.sessionId) {
@@ -3271,7 +3275,7 @@ export class SlackHandler {
     const denialId = `denial-${randomUUID()}`;
 
     this.pendingDenials.set(denialId, {
-      sessionId, deniedTools: uniqueTools,
+      sessionId, deniedTools: uniqueTools, calls: denials.map(({ tool_name, tool_input }) => ({ tool_name, tool_input })),
       channel, threadTs, user, turnTs, drawerTid,
     });
     setTimeout(() => this.pendingDenials.delete(denialId), 10 * 60 * 1000);
@@ -3308,14 +3312,14 @@ export class SlackHandler {
     });
   }
 
-  private async resumePermissionDenial(denialId: string, denial: PendingDenial & { turnTs: string; drawerTid: string }): Promise<void> {
+  private async resumePermissionDenial(denialId: string, denial: PendingDenial & { calls?: OutwardCall[]; turnTs: string; drawerTid: string }): Promise<void> {
     const toolNames = denial.deniedTools.join(', ');
     const prompt = `The following tools have been approved: ${toolNames}. Please retry the previously denied operation.`;
     const resume: MessageEvent = {
       user: denial.user, channel: denial.channel,
       thread_ts: denial.threadTs, ts: denial.turnTs,
       text: `-resume ${denial.sessionId} ${prompt}`,
-      approvalResume: { tools: denial.deniedTools, drawerTid: denial.drawerTid },
+      approvalResume: { tools: denial.deniedTools, calls: denial.calls, drawerTid: denial.drawerTid },
     };
     const post = (msg: any) => this.app.client.chat.postMessage({ channel: denial.channel, ...msg });
     if (!denial.drawerTid) {

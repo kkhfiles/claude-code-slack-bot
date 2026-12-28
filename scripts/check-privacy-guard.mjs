@@ -265,6 +265,10 @@ const tryPost = async (channel, text, method = 'postMessage', extra = {}) => {
   jl(path.join(bots, 'letter', 'data', '1on1.jsonl'), [{ user: 'UA', when: '다음 주 화요일' }, { user: 'UB', note: SHORT_B }]);
   reloadForTest();
   ok('「편한 때」의 흔한 말은 안내를 안 막는다', !(await blockedAt('chat.postMessage', { channel: 'C1', text: '다음 주 화요일에 실 회식 있습니다' })));
+  jl(path.join(bots, 'letter', 'data', '1on1.jsonl'), [{ user: 'UA', note: '확인 부탁드려요 :)', when: '12/30(수) 14:00' }, { user: 'UB', note: SHORT_B }]);
+  reloadForTest();
+  for (const t of ['내일까지 설문 확인 부탁드려요. 감사합니다.', '세미나는 12.30 수 14:00 대회의실입니다.']) ok(`짧은 메모가 방 안내를 안 막는다: ${t}`, !(await blockedAt('chat.postMessage', { channel: 'C1', text: t })));
+  ok('⛔ 첨부의 칸도 본다', await blockedAt('chat.postMessage', { channel: 'C1', text: '알림', attachments: [{ fields: [{ title: '메모', value: shapes[0] }] }] }));
   ok('⛔ 짧은 메모는 그대로 막힌다', await blockedAt('chat.postMessage', { channel: 'C1', text: '면담요청드려요 라고 하셨어요' }));
 
   // 원천을 못 읽으면 닫힌다 — 실장 DM 만 열리고, 읽히면 저절로 풀린다
@@ -273,10 +277,15 @@ const tryPost = async (channel, text, method = 'postMessage', extra = {}) => {
   fs.readFileSync = (f, ...a) => { if (String(f) === extra) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return real(f, ...a); };
   const clean = { channel: 'C1', text: '오늘 실 회의는 3층 회의실입니다' };
   ok('⛔ 원천이 잠겨 있으면 방 글을 막는다', await blockedAt('chat.postMessage', clean));
+  ok('못 읽는 동안 개인 글인지 물으면 그렇다고 본다(던지지 않는다)', guard.containsPrivate('아무 글') === true);
   ok('잠겨 있어도 실장 DM 은 간다', !(await blockedAt('chat.postMessage', { ...clean, channel: 'D-UBOSS' })));
   fs.readFileSync = real;
   ok('풀리면 바로 다시 읽는다', !(await blockedAt('chat.postMessage', clean)) && await blockedAt('chat.postMessage', { channel: 'C1', text: shapes[0] }));
   fs.appendFileSync(registry, `${JSON.stringify({ allow: [], w: [1] })}\n`);
+  const boot = path.join(tmp, 'boot'); fs.mkdirSync(path.join(boot, 'src.jsonl'), { recursive: true }); fs.mkdirSync(path.join(boot, 'key'));
+  const b = spawnSync(process.execPath, ['-e', `const g=require(${JSON.stringify(path.join(ROOT, 'dist', 'privacy-guard.js'))});g.installPrivacyGuard({ownerUserId:'U',botsDir:process.argv[1],registryPath:process.argv[1]+'/r',keyPath:process.argv[1]+'/key',extraFiles:[process.argv[1]+'/src.jsonl']});console.log('UP',g.containsPrivate('x'))`, boot],
+    { encoding: 'utf-8', env: { ...process.env, BOT_ACTIVITY_DIR: '' } });
+  ok('원천과 열쇠를 못 읽어도 봇은 뜨고 문은 닫혀 있다', /UP true/.test(b.stdout), b.stderr.slice(0, 200));
   let threw = false; try { reloadForTest(); } catch { threw = true; }
   ok('모양이 틀린 지문 줄이 봇을 못 뜨게 하지 않는다', !threw);
 
