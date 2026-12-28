@@ -155,6 +155,8 @@ Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop �
 
 **말투와 안쪽 말**(2026-12-26, 스위치는 `sena-switches.json`, 둘 다 기본 꺼짐)
 
+- `outward_ask` — DM 세션이 참석자가 든 일정과 연결 도구의 쓰기 전에 승인 단추로 물음(`src/outward-ask.ts`). 허락은 보신 부름 그대로에만
+- `approval_detail` — 승인 단추 위에 명령, 제목, 때, 초대할 분을 보임(실장님 DM 에만)
 - `reply_tone` — DM 답의 합쇼체 끝말(「필요합니다」)을 해요체로 바꿈(`src/reply-tone.ts`). Claude 칸과 대체 칸 모두, 서랍은 빼고. 검사 `npm run check:tone`
 - `inner_words` — 안쪽 말 일곱(실행기, 장부, 번호표, 관문, 작업 트리, 병합, 스위치)이 든 답을 번호와 같은 길로 한 번 다시 쓰게 함. Claude 칸만 — 대체 칸은 다시 쓰게 할 길이 없음
 
