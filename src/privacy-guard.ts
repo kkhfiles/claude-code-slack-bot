@@ -54,6 +54,9 @@ const SHORT_STRICT = 6;
 const SEND = new Set([
   'chat.postMessage', 'chat.update', 'chat.postEphemeral', 'chat.scheduleMessage',
   'chat.meMessage', 'files.completeUploadExternal', 'files.upload',
+  // 지금 쓰는 곳은 없다 — 새 기능이 쓰는 날부터 문을 지나게(12/29 RV2)
+  'files.getUploadURLExternal', 'files.remote.add', 'chat.unfurl', 'chat.startStream', 'chat.appendStream', 'chat.stopStream',
+  'conversations.setTopic', 'conversations.setPurpose', 'canvases.create', 'canvases.edit', 'conversations.canvases.create', 'bookmarks.add',
 ]);
 
 /** 같은 봇이 막힐 때마다 알리면 알림이 사고를 덮는다. 그 사이 막힌 것은 세어 두었다가 같이 적는다. */
@@ -91,7 +94,15 @@ const dmPerson = new Map<string, string>();
 const lastAlert = new Map<string, number>();
 const heldAlerts = new Map<string, number>();
 
-const norm = (s: string): string => s.replace(/\s+/g, '');
+/** 넘긴 DM 의 지문(원문 없음) 가운데 12/29 전 것은 이 꼴로 지었다 — 나가는 글을 이 꼴로도 한 번 더 본다. */
+const normOld = (s: string): string => s.replace(/\s+/g, '');
+/**
+ * 견주는 꼴 — 글자와 숫자만(12/29 RV2). 공백만 지우던 때는 굵은 글씨, 쉼표, 링크, 인용 표시 하나가 끼면 14자짜리 원문이 그대로 나갔다.
+ * 파이썬 문(`privacy_gate._norm`)과 글자까지 같아야 한다 — `check:privacy` 가 두 쪽을 맞대 본다.
+ */
+export const norm = (s: string): string => s.normalize('NFC')
+  .replace(/<(?:[@#!][^<>|]*|[a-z]+:[^<>|]*)(?:\|([^<>]*))?>/gi, ' $1 ').replace(/https?:\/\/\S+|:[a-z0-9_+-]+:/gi, ' ')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/[^\p{L}\p{N}]+/gu, '');
 const mac = (s: string): string => crypto.createHmac('sha256', key!).update(s).digest('base64url').slice(0, 22);
 
 /** 글 하나를 지문들로. 길면 이어진 `n` 자 창마다, 짧으면 통째(창 길이 = 글 길이). */
@@ -118,7 +129,9 @@ function put(ix: Index, pairs: [number, string][], allow: (string | undefined)[]
 
 function rows(file: string): any[] {
   let raw = '';
-  try { raw = fs.readFileSync(file, 'utf-8'); } catch { return []; }
+  // **없는 것과 못 읽는 것은 다르다**(12/29 RV2) — 잠긴 파일을 빈 것으로 읽으면 그 글이 다 나가고, 풀려도 크기와 시각이 같아 다시 안 읽었다.
+  // 던지면 문(`gate`)이 실장 DM 말고는 막고, 다음 부름에 다시 읽는다
+  try { raw = fs.readFileSync(file, 'utf-8'); } catch (e: any) { if (e?.code === 'ENOENT') return []; throw e; }
   const out: any[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -164,7 +177,8 @@ function refresh(): void {
     for (const r of rows(path.join(dir, '1on1.jsonl'))) {
       if (!r?.user || r.user === owner) continue;
       for (const k of ['note', 'when']) {
-        if (typeof r[k] === 'string') put(ix, kept(r[k], NGRAM, SHORT_STRICT), [r.user]);
+        // 「편한 때」는 「다음 주 화요일」처럼 짧고 흔한 말이라 메모보다 길어야 통째로 본다 — 방 안내가 그 말로 막혔다
+        if (typeof r[k] === 'string') put(ix, kept(r[k], NGRAM, k === 'note' ? SHORT_STRICT : SHORT), [r.user]);
       }
     }
     for (const r of rows(path.join(dir, 'coffeechat.jsonl'))) {
@@ -188,34 +202,41 @@ function refresh(): void {
     }
   }
   for (const r of rows(opts.registryPath)) {
-    if (Array.isArray(r?.w)) put(ix, r.w, Array.isArray(r.allow) ? r.allow : []);
+    // 모양이 틀린 줄 하나가 봇을 못 뜨게 하지 않게 짝인 것만
+    if (Array.isArray(r?.w)) put(ix, r.w.filter((p: any) => Array.isArray(p) && p.length === 2), Array.isArray(r.allow) ? r.allow : []);
   }
   index = ix;
   memo = next;
   stamp = sig;
 }
 
-/** 나가는 글에서 사람이 읽을 말을 모은다(글 · 블록 · 첨부 · 파일 설명). */
+/** 사람이 읽는 말이 아닌 칸 — 받는 곳, 번호, 블록의 갈래. 사이에 끼면 두 블록에 나뉜 글이 안 이어진다 */
+const NOT_TEXT = new Set(['channel', 'channel_id', 'channels', 'user', 'users', 'ts', 'thread_ts', 'token', 'type', 'style', 'action_id', 'block_id', 'value', 'url',
+  'image_url', 'icon_emoji', 'icon_url', 'parse', 'color', 'response_type', 'id', 'canvas_id', 'post_at', 'client_msg_id']);
+
+/** 나가는 글에서 사람이 읽을 말을 모은다 — 받는 곳 같은 칸만 빼고 전부(글, 블록, 첨부, 파일 이름과 제목과 내용). */
 function readable(o: any): string {
   const out: string[] = [];
   const walk = (v: any): void => {
     if (!v) return;
     if (typeof v === 'string') { out.push(v); return; }
     if (Array.isArray(v)) { v.forEach(walk); return; }
-    if (typeof v === 'object') for (const x of Object.values(v)) walk(x);
+    if (Buffer.isBuffer(v)) { out.push(v.toString('utf-8')); return; }
+    if (typeof v === 'object' && typeof v.pipe !== 'function') for (const [k, x] of Object.entries(v)) if (!NOT_TEXT.has(k)) walk(x);
   };
-  walk(o?.text); walk(o?.blocks); walk(o?.attachments); walk(o?.initial_comment);
+  walk(o);
   return out.join('\n');
 }
 
 /** 이 글에 걸린 조각들 — 조각마다 받을 수 있는 사람. 비면 개인 글이 안 실린 것이다. */
 function hits(text: string): Set<string>[] {
-  const t = norm(text);
   const out: Set<string>[] = [];
-  for (const [n, m] of index) {
-    for (let i = 0; i + n <= t.length; i++) {
-      const who = m.get(mac(t.slice(i, i + n)));
-      if (who) out.push(who);
+  for (const t of new Set([norm(text), normOld(text)])) {
+    for (const [n, m] of index) {
+      for (let i = 0; i + n <= t.length; i++) {
+        const who = m.get(mac(t.slice(i, i + n)));
+        if (who) out.push(who);
+      }
     }
   }
   return out;
@@ -321,10 +342,18 @@ export function rememberPrivate(text: string, allow: string[]): void {
 }
 
 function loadKey(file: string): Buffer {
-  try {
-    const hex = fs.readFileSync(file, 'utf-8').trim();
-    if (/^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
-  } catch { /* 없으면 만든다 */ }
+  for (let left = 5; ; left--) {
+    try {
+      const hex = fs.readFileSync(file, 'utf-8').trim();
+      if (/^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
+      break;
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') break;                       // 없으면 만든다
+      // 있는데 못 읽는다 — 새로 지으면 넘긴 DM 의 지문이 모두 안 맞아 그 말이 나간다. 잠깐 기다렸다 다시, 끝내 안 되면 뜨지 않는다(pm2 가 다시 띄움)
+      if (left <= 1) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    }
+  }
   const fresh = crypto.randomBytes(32);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
