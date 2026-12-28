@@ -63,7 +63,7 @@ import { readUnseen } from './dm-context';
 import type { SlackMsg } from './dm-context';
 import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
-import { claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
+import { claimTurn, finishTurn, forgetHeld, forgetRewrite, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { DM_HOOKS } from './wait-guard';
 import { APPROVAL_DETAIL, allowOutward, approvalDetail, endOutward } from './outward-ask';
 import { ReplyBuffer } from './interim-text';
@@ -74,7 +74,7 @@ import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dr
 import { drawerTidOf, progressWriter, stepLabel } from './drawer-progress';
 import { isSenaWriting, senaLine, senaStep } from './dm-progress';
 import { drawerAnswer, guardDrawerLeak } from './drawer-leak';
-import { toneReply } from './reply-tone';
+import { looksLikeDraft, toneReply } from './reply-tone';
 
 /** 엔진 바뀜은 엔진 안내 한 통이 알림 — 켜져 있으면 DM 답 꼬리 줄(「↪ GPT 가 대신 답했어요」)은 안 붙임(12/02 검토 — 한 일을
  *  안내, 꼬리, 진행 줄로 세 번 알림). 서랍 차례는 안내가 안 가므로 꼬리를 그대로 둠 */
@@ -355,6 +355,7 @@ const SLACK_SURFACE_NOTE = [
   '  **기호를 글자 그대로 보여준다.** 표도 깨진다.',
   '- **짧게** — 답 5줄 안팎. 목록 낭독 금지.',
   '- **존댓말**로 맺는다.',
+  '- **남에게 보낼 글과 옮긴 글은 `>` 인용이나 「」로 묶는다** — 봇이 답의 「~합니다」를 「~해요」로 바꿔 올리는데 그 안은 안 바꾼다.',
   '- 도구가 슬랙용 출력을 내주면(예: `tasks.py board --slack`) **그대로 붙인다** —',
   '  다시 쓰지 않는다. 링크가 사라지면 폰에서 눌러 고칠 수 없다.',
 ].join('\n');
@@ -2138,9 +2139,15 @@ export class SlackHandler {
     let lastAnswer = '';
     // 실장님 DM 답의 합쇼체 끝말을 해요체로(`reply-tone.ts`, 스위치 reply_tone). 맞대 보는 글(`sentAnswers`)은 받은 그대로 둔다
     const toned = (t: string) => (isDM && !event.drawer ? toneReply(t, text || '') : t);
+    /** 화면에 올라간 글 — 약속잡기는 실장님이 보신 글을 봐야 한다(「지우겠습니다」는 안 걸리고 「지울게요」는 걸린다) */
+    const shownAnswers: string[] = [];
+    let draftOpen = false;                      // 앞 조각이 초안 머리였으면 뒤 조각은 초안의 몸이라 안 바꾼다
     const sayAnswer = async (t: string, last: boolean) => {
       sentAnswers.add(t);
-      await say({ text: this.formatMessage(toned(t), last), thread_ts: replyTs });
+      const shown = draftOpen ? t : toned(t);
+      draftOpen ||= looksLikeDraft(t) || /[:：][*_ ]*$/.test(t);
+      shownAnswers.push(shown);
+      await say({ text: this.formatMessage(shown, last), thread_ts: replyTs });
     };
     // **`try` 밖에 둔다** — 차례가 터졌을 때 `catch` 에서도 캡처에 표시를 남겨야
     // 한다. 안에 두면 그 자리에서 안 보여, 정작 실패한 차례가 자국을 못 남긴다.
@@ -2571,7 +2578,7 @@ export class SlackHandler {
             // 쥐고 있던 글 뒤에 도구 호출이 왔다 — 중간 글이라 버린다. 내부 번호 문이 붙잡은 것이면 거기서도 뺀다
             // (안 빼면 Stop 훅이 중간 글을 다시 쓰라고 돌려보내고, 못 풀면 차례 끝에 그대로 올린다)
             const dropped = replyBuf.tool();
-            for (const d of dropped) if (d.held) forgetHeld(labelTurn, d.text);
+            for (const d of dropped) if (d.held) forgetHeld(labelTurn, d.text); else forgetRewrite(labelTurn);
             if (dropped.length) this.logger.info('DM 중간 글을 올리지 않습니다', { n: dropped.length, chars: dropped.map((d) => d.text.length) });
           } else {
             const content = this.extractTextFromContent(contentParts);
@@ -3023,7 +3030,8 @@ export class SlackHandler {
       if (block) {
         if (!quiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId, isPushed(event));
       } else if (!cutThrown) {
-        await say({ text: t('error.generic', locale), thread_ts: thread_ts || ts });
+        const guarded = (error as any)?.data?.error === 'privacy_blocked';
+        await say({ text: guarded ? '개인 글이 섞여 있어 이 답은 여기 올리지 않았어요.' : t('error.generic', locale), thread_ts: thread_ts || ts });
       }
 
       if (processedFiles.length > 0) {
@@ -3160,7 +3168,7 @@ export class SlackHandler {
         deferFollow: !!event.deferFollow, approvalResume: !!event.approvalResume, planMode: isPlanMode, resumeCmd: !!resumeData,
         failed: cliError || turnThrew || !!turnBlock || turnStopped || fallbackDone || claudeSkipped || awaitingUser || heldQuiet
           || limitSeen || !!rateLimitInfo || !!rateLimitMessageText || turnEngine !== 'claude',
-        answers: [...sentAnswers],
+        answers: shownAnswers,
       }),
     };
   }

@@ -236,6 +236,7 @@ delete process.env.LABEL_GUARD;
   // 제품과 사무 낱말, 남에게 보내실 글(12/28 RV1)
   for (const t of ['고객사 네트워크 스위치를 바꿨어요', '테스트 실행기 설정만 남았어요', '엑셀 셀 병합을 풀었어요', 'PR 이 오늘 병합됐어요', '장부 마감은 내일이에요',
     '안녕하세요, 홍길동입니다.\n요청하신 실행기 설정과 병합 일정을 안내드립니다.\n감사합니다.']) eq(`안쪽 말 아님: ${t}`, L.findInner(t), []);
+  for (const t of ['이번 심사가 첫 관문이에요', '회의실 스위치는 문 옆이에요', '은행에서 번호표 뽑고 기다려요']) eq(`안쪽 말 아님: ${t}`, L.findInner(t), []);
   eq('써 달라고 하신 글은 안 봄', L.findInner('실행기 점검으로 하루 멈춥니다', '팀장들한테 뭐라고 하지'), []);
   eq('세나의 것은 그대로 잡음', L.findInner('말씀 장부 정리를 끝냈고 스위치를 켰어요. 커밋, 병합까지 했어요'), ['장부', '병합', '스위치']);
   eq('붙여 쓴 작업트리', L.findInner('작업트리에서 고쳤어요'), ['작업 트리']);
@@ -256,6 +257,12 @@ delete process.env.LABEL_GUARD;
   const b = await stop(both, `${INCIDENT} 스위치는 꺼 뒀어요.`);
   ok('번호와 낱말이 함께면 둘 다 알림', /내부 번호\(q-1123-mistake-rule\)와 안쪽 말\(스위치\)/.test(b.reason) && /처음부터 다시/.test(b.reason));
   L.finishTurn(both);
+  // 돌려보낸 뒤 온 글이 중간 글이라 버려지고 차례가 끊기면 붙잡은 답을 올린다(12/29 RV2)
+  L.noteText('inner-cut', ANSWER, true, USER);
+  await stop('inner-cut', ANSWER);
+  L.noteText('inner-cut', '다시 확인해 볼게요', true, USER);
+  L.forgetRewrite('inner-cut');
+  eq('중간 글만 오고 끊김 — 붙잡은 답을 잃지 않음', L.finishTurn('inner-cut'), [ANSWER]);
   eq('거르지 않는 차례는 켜져도 올림', L.noteText('inner-want', ANSWER, false, USER), 'post');
   L.finishTurn('inner-want');
   eq('대체 엔진 답의 번호 바꾸기는 낱말을 안 건드림', L.scrubLabels(ANSWER), ANSWER);

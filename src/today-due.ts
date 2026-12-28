@@ -14,7 +14,8 @@ interface DueWork {
 function saysTodayPlan(head: string): boolean {
   if (!/^(?:오늘|금일)(?:은|도|의)?\s*/.test(head) || head.length > 200) return false;
   if (/[?？]\s*$|뭐|무엇|어디|언제|왜/.test(head)) return false;
-  return (head.match(/[가-힣]야\s*(?:하|함|해|할|한|돼|됨|된)/g) ?? []).length >= 2
+  // 까닭을 대는 말(「쉬어야 해서」), 옮긴 말(「줄여야 한다고」), 망설임(「해야 할지」)은 할 일을 세는 말이 아니다(12/29 RV2)
+  return (head.match(/[가-힣]야\s*(?!해서|하니|한다[고는]|할지)(?:하|함|해|할|한|돼|됨|된)/g) ?? []).length >= 2
     || /^(?:오늘|금일)(?:의)?\s*(?:내가\s*)?할\s*일은\s+\S/.test(head);
 }
 

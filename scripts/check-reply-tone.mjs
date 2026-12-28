@@ -102,6 +102,18 @@ eq('자료 줄이 섞인 묶음은 바꿈', say('*먼저 확인할 것*\n    ◦
   '*먼저 확인할 것*\n    ◦ 대학 확보. 사내 역량은 확인하지 못했어요.\n    ◦ 부담금 비율');
 eq('해요체가 섞인 묶음은 바꿈', say('• 빌드는 끝났어요\n• 시험은 내일 시작합니다'), '• 빌드는 끝났어요\n• 시험은 내일 시작해요');
 
+// Fable 검토가 짚은 것(12/29 RV2) — 짐작과 「못 한다」를 약속으로, 뜻이 다른 말, 옮긴 말, 해요체가 섞인 초안
+for (const t of ['우리 여보입니다.', '문제가 되지 않겠습니다.', '제가 판단 못 하겠습니다.', '더는 못하겠습니다.', '실장님께서 정하셔야 하겠습니다.', '내일이면 연락이 가겠습니다.', '손해를 보겠습니다.',
+  '수가 적겠습니다.', '관심을 끕니다.', '먼지가 묻습니다.', '팀장님 답은 내일 보고하겠습니다 였어요.', '설정에서 삭제하겠습니다 를 누르세요.', '김 팀장 답 — 제가 직접 가겠습니다. 끝이에요.',
+  '요지예요.\n• 견적은 보내겠습니다\n• 나머지는 제가 볼게요', '이렇게 보내시면 어때요?\n내일 회의는 10시에 시작합니다. 늦지 않게 와 주세요.']) eq(`그대로: ${t}`, say(t), t);
+for (const [a, b] of [['불을 끕니다.', '불을 꺼요.'], ['로그를 보겠습니다.', '로그를 볼게요.'], ['낯섭니다.', '낯설어요.'], ['가능합니까?', '가능한가요?'], 
+  ['그 건은 제가 확인하겠습니다.', '그 건은 제가 확인할게요.'], ['사양은 안 하겠습니다.', '사양은 안 할게요.'], ['까닭을 묻습니다.', '까닭을 물어요.']]) eq(a, say(a), b);
+{
+  const h = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
+  ok('배선: 약속잡기는 화면에 올라간 글을 봄', /answers: shownAnswers,/.test(h) && /shownAnswers\.push\(shown\)/.test(h));
+  ok('배선: 초안 머리 뒤의 조각은 안 바꿈', /const shown = draftOpen \? t : toned\(t\);/.test(h));
+}
+
 // 6. 스위치 — 파일이 없거나 꺼졌으면 그대로, 켜면 바꿈
 const file = path.join(state, 'stanley', 'sena-switches.json');
 eq('파일 없음', T.toneReply('필요합니다.'), '필요합니다.');
@@ -114,7 +126,7 @@ eq('넘어지면 그대로', T.toneReply('필요합니다.', '', () => { throw n
 
 // 7. 배선 — DM 답과 대체 엔진 답이 거친다. 서랍은 안 거친다(서랍 쓰기의 몫)
 const handler = fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8');
-ok('배선: DM 답', /this\.formatMessage\(toned\(t\), last\)/.test(handler));
+ok('배선: DM 답', /this\.formatMessage\(shown, last\)/.test(handler));
 ok('배선: DM 이고 서랍이 아닐 때만', /const toned = \(t: string\) => \(isDM && !event\.drawer \? toneReply\(t, text \|\| ''\) : t\);/.test(handler));
 ok('배선: 대체 엔진 답', /return isDM && !event\.drawer \? toneReply\(out, event\.text \|\| ''\) : out;/.test(handler));
 
