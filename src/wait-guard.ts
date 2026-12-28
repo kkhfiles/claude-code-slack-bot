@@ -13,6 +13,7 @@
  */
 import { controlOn } from './control-switch';
 import { LABEL_HOOKS } from './internal-labels';
+import { outwardAskHook } from './outward-ask';
 import { Logger } from './logger';
 
 const logger = new Logger('WaitGuard');
@@ -120,4 +121,7 @@ export async function waitGuardHook(input: any, on: () => boolean = () => contro
 }
 
 /** 세나 DM 세션에 얹는 훅 전부 — 늘 같은 객체라 미리 띄우기 지문이 안 흔들린다. SDK 가 넘기는 둘째 인자(도구 번호)는 버린다. */
-export const DM_HOOKS = { ...LABEL_HOOKS, PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [(input: any) => waitGuardHook(input)] }] };
+export const DM_HOOKS = { ...LABEL_HOOKS, PreToolUse: [
+  { matcher: 'Bash|PowerShell', hooks: [(input: any) => waitGuardHook(input)] },
+  { matcher: 'mcp__.*', hooks: [(input: any) => outwardAskHook(input)] },
+] };

@@ -94,7 +94,7 @@ const ask = (command, on = true, tool_name = 'Bash') =>
 
 // 5. 배선 — 답 번호 점검(Stop)은 그대로 있고, DM 세션이 이 묶음을 쓴다
 eq('Stop 훅이 그대로', W.DM_HOOKS.Stop, LABEL_HOOKS.Stop);
-eq('지문에 찍히는 모양', JSON.parse(JSON.stringify(W.DM_HOOKS)), { Stop: [{ hooks: [null] }], PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [null] }] });
+eq('지문에 찍히는 모양', JSON.parse(JSON.stringify(W.DM_HOOKS)), { Stop: [{ hooks: [null] }], PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [null] }, { matcher: 'mcp__.*', hooks: [null] }] });
 if (!/isDM \? \{ hooks: DM_HOOKS \}/.test(fs.readFileSync(path.join(ROOT, 'src', 'slack-handler.ts'), 'utf-8'))) fails.push('DM 세션 옵션에 훅이 안 실림');
 
 if (fails.length) {

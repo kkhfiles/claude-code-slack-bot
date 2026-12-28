@@ -65,6 +65,7 @@ import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
 import { claimTurn, finishTurn, forgetHeld, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { DM_HOOKS } from './wait-guard';
+import { APPROVAL_DETAIL, allowOutward, approvalDetail, endOutward } from './outward-ask';
 import { ReplyBuffer } from './interim-text';
 import { CutAnswers, TurnErrorTally, supersededNote, withoutDrawerTag, type CutTurn } from './superseded-turn';
 import { ChannelGate, HOLD_SWEEP_MS, REPLAY_FRAME, buildHoldExtra, drainHeld, dropHeldFiles, holdV2On,
@@ -2373,7 +2374,7 @@ export class SlackHandler {
       // 프로세스를 띄울 때 굳어 **미리 띄운 세션을 다음 차례에 못 쓴다.** 경로는
       // 대화 세션(`sessionKey`)마다 하나로 고정이고, 그 안의 id 만 차례마다 갈아 끼운다.
       // 대화방마다 하나였을 때는 같은 DM 방의 다른 스레드 차례가 겹치면 서로 덮고 지웠다(2026-12-03 · `capture-pointer.ts`).
-      writeCapturePointer(sessionKey, capture?.id ?? '');
+      writeCapturePointer(sessionKey, capture?.id ?? '', isMailTurn(text || ''));
       const sessionEnv = { ...(queryEnv ?? {}), WORK_ASSISTANT_CAPTURE_FILE: capturePointer(sessionKey) };
 
       // skills: 'all' surfaces ~/.claude/skills/ to the model so it can invoke
@@ -2405,6 +2406,8 @@ export class SlackHandler {
         claudeSkipped = pick !== 'claude';
         if (claudeSkipped) this.logger.warn('Claude 가 막혀 있어 띄우지 않습니다(DM 폴백)', { next: pick });
       }
+      // 승인 단추로 이어 가는 차례 — 허락하신 도구는 묻는 훅(`outward-ask.ts`)도 이 차례에만 지나간다
+      if (event.approvalResume && session?.sessionId) allowOutward(session.sessionId, event.approvalResume.tools);
       warmSince = this.sdkHandler.runCount;
       const cliProcess: AsyncIterable<CliEvent> & TurnHandle = claudeSkipped
         ? skippedTurn()
@@ -3050,6 +3053,7 @@ export class SlackHandler {
       // 평소에 기대는 길이 아니다. **이 차례의 값일 때만 지운다** — 이 차례를 끊고 들어온
       // 같은 세션의 다음 차례가 이미 자기 id 를 적었으면 그대로 둔다(`clearCapturePointer`).
       clearCapturePointer(sessionKey, captureId);
+      if (event.approvalResume && session?.sessionId) endOutward(session.sessionId);
 
       // 같은 세션으로 이어 갔으면 이 대화의 세션을 원래대로 돌린다(보류 v2 · 위 `restoreSession`).
       if (restoreSession?.sessionId && session && session.sessionId !== restoreSession.sessionId) {
@@ -3265,6 +3269,8 @@ export class SlackHandler {
     setTimeout(() => this.pendingDenials.delete(denialId), 10 * 60 * 1000);
 
     const toolList = uniqueTools.map(toolPlain).join(', ');
+    // 무엇을 허락하는지 보인다(스위치 approval_detail) — 실장님 DM 에만. 방에는 명령과 받는 사람을 안 싣는다
+    const detail = channel.startsWith('D') && controlOn(APPROVAL_DETAIL) ? approvalDetail(denials) : '';
     const elements: any[] = [
       // Per-tool "Allow" buttons (max 3)
       ...uniqueTools.slice(0, 3).map(tool => ({
@@ -3288,6 +3294,7 @@ export class SlackHandler {
       text: t('permission.denied', locale, { tools: toolList }),
       blocks: [
         { type: 'section', text: { type: 'mrkdwn', text: `🔐 ${t('permission.denied', locale, { tools: toolList })}` } },
+        ...(detail ? [{ type: 'section', text: { type: 'mrkdwn', text: detail } }] : []),
         { type: 'actions', elements },
       ],
     });
@@ -3861,7 +3868,7 @@ export class SlackHandler {
             ...a.claudeOpts,
             session: undefined, resumeSessionId: undefined, continueLastSession: undefined, drillScope: undefined,
             model: 'sonnet', billing: 'api', maxBudgetUsd: CLAUDE_API_TURN_BUDGET_USD,
-            env: { ...(a.claudeOpts.env ?? {}), ...fallbackEnv(captureId) },
+            env: { ...(a.claudeOpts.env ?? {}), ...fallbackEnv(captureId, isMailTurn(a.finalPrompt)) },
           });
         } catch (err: any) {
           // 키 파일을 못 읽음 · 모양이 틀림 — 띄우지도 않았다. 한 시간 뒤에 다시 본다(auth).
@@ -3965,7 +3972,7 @@ export class SlackHandler {
         // 깊이는 1차(Claude 대화 차례)의 것 — 대응표가 luna 면 한 단계 위(`effort_up`). 표의 등급 깊이가 아니다.
         effort: svc?.effort ?? INTERACTIVE_EFFORT,
         model: picked,
-        env: fallbackEnv(captureId),
+        env: fallbackEnv(captureId, isMailTurn(a.finalPrompt)),
         onSpawn: (k) => { kill = k; if (stopped) k(); },
         drillScope: 'interactive',
         label: 'DM 폴백',
@@ -4067,7 +4074,7 @@ export class SlackHandler {
       this.logger.warn(`DM 폴백 — ${rung} 가 이어 받습니다`, { model: model.alias, priorWrites, origin: event.replay ? 'replay' : 'dm' });
       const r = await agyTurn(prompt, {
         rung, model, system: [personaNote(workAssistantRoot(), undefined, 'output'), AGY_DM_RULES].filter(Boolean).join('\n\n'),
-        drillScope: 'interactive', env: fallbackEnv(captureId),
+        drillScope: 'interactive', env: fallbackEnv(captureId, isMailTurn(a.finalPrompt)),
         onSpawn: (k) => { kill = k; if (stopped) k(); },
       });
       if (stopped) {

@@ -198,9 +198,10 @@ export const FALLBACK_EFFORT = 'low';
  * 대체 차례에 얹는 환경 변수 — 캡처 id 는 **값으로**(방마다 하나인 가리킴 파일은 다음 차례가 갈아 끼운다) ·
  * 봇이 띄운 세션이라는 표시(codex 시작 훅이 투영 동기화를 건너뛴다). Claude 세션에는 값을 안 박는다 —
  * 미리 띄운 세션의 지문이 차례마다 달라진다(`check:prewarm`).
+ * `mail` — 메일 후보 차례라는 표시(`capture-pointer.ts` 의 같은 이름).
  */
-export function fallbackEnv(captureId: string): Record<string, string> {
-  return { WORK_ASSISTANT_CAPTURE: captureId, CLAUDE_BOT_SESSION: '1' };
+export function fallbackEnv(captureId: string, mail = false): Record<string, string> {
+  return { WORK_ASSISTANT_CAPTURE: captureId, CLAUDE_BOT_SESSION: '1', ...(mail ? { WORK_ASSISTANT_MAIL_TURN: '1' } : {}) };
 }
 
 // ---------------------------------------------------------------- 표시 줄

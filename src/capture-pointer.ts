@@ -29,11 +29,15 @@ export function capturePointer(sessionKey: string): string {
  * 이번 차례의 캡처 id 를 적는다. 빈 값이면 지운다(캡처가 없는 차례가 앞 차례의 값을 물려받지 않게).
  *
  * 여기서 터져도 차례는 그대로 간다 — 못 적으면 캡처가 안 닫힐 뿐이고, 그건 아침 브리핑 ⛔ 에 남아 사람이 본다.
+ *
+ * `mail` — 남이 쓴 글(메일 후보)을 처리하는 차례라는 표시. 이 차례는 다른 세션에 지시하지 않는다(11/02 결정, 비서 규칙) — 봇 세션이 보낸
+ * 지시는 「실장님 말씀」으로 적혀, 메일에 적힌 부탁이 실장님 지시로 바뀔 수 있다(F3 12/28). `stanley_send.py` 가 이 표시를 보고 거절한다.
+ * 번호가 없어도 표시는 적는다.
  */
-export function writeCapturePointer(sessionKey: string, id: string): void {
+export function writeCapturePointer(sessionKey: string, id: string, mail = false): void {
   const file = capturePointer(sessionKey);
   try {
-    if (!id) { fs.rmSync(file, { force: true }); return; }
+    if (!id && !mail) { fs.rmSync(file, { force: true }); return; }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     // ⚠️ **지역 시각으로 적는다** — 파이썬이 `datetime.now()` 와 견주므로
     // `toISOString()`(UTC)을 적으면 **늘 9시간 낡은 것으로 보여 통째로 버려진다.**
@@ -41,7 +45,7 @@ export function writeCapturePointer(sessionKey: string, id: string): void {
     const p = (n: number) => String(n).padStart(2, '0');
     const at = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
       + `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-    fs.writeFileSync(file, JSON.stringify({ id, at }));
+    fs.writeFileSync(file, JSON.stringify({ id, at, ...(mail ? { mail: true } : {}) }));
   } catch { /* 캡처가 안 닫힐 뿐 — 차례를 막지 않는다 */ }
 }
 
