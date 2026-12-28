@@ -92,7 +92,7 @@ WebClient.prototype.apiCall = async function fake(method, options) {
 const logged = [];
 for (const k of ['log', 'info', 'warn', 'error', 'debug']) {
   const orig = console[k].bind(console);
-  console[k] = (...a) => { logged.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); if (k === 'log' && String(a[0]).match(/^(PASS|FAIL|\n)/)) orig(...a); };
+  console[k] = (...a) => { logged.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); if (k === 'log' && String(a[0]).match(/^(PASS|FAIL|SKIP|\n)/)) orig(...a); };
 }
 
 const guard = require('../dist/privacy-guard.js');
@@ -242,6 +242,52 @@ const tryPost = async (channel, text, method = 'postMessage', extra = {}) => {
   await tryPost('C1', long);
   const ms = performance.now() - t0;
   ok(`긴 글(3,500자)도 금방 본다 (${ms.toFixed(0)}ms)`, ms < 300);
+}
+
+// ── 7-2. 모양이 바뀐 글, 못 읽는 원천, 파이썬 문과 같은 꼴(12/29 RV2) ─────────────────
+{
+  const { spawnSync } = await import('node:child_process');
+  const blockedAt = async (m, o) => { try { await client.apiCall(m, o); return false; } catch (e) { return e?.data?.error === 'privacy_blocked'; } };
+  const { reloadForTest } = guard;
+  const { norm } = require(path.join(ROOT, 'dist', 'privacy-guard.js'));
+  jl(extra, [{ text: '내일 회의 참석이 어려울 것 같아요', allow: [] }, { text: '자료는 여기 있어요 확인 부탁', allow: [] }, { text: 'R&D 예산 건 상의드려요', allow: [] }]);
+  reloadForTest();
+  const shapes = ['내일 회의 *참석이* 어려울 것 같아요', '내일 회의 참석이, 어려울 것 같아요', '> 내일 회의 참석이\n> 어려울 것 같아요', '내일 <https://x.example|회의> 참석이 어려울 것 같아요',
+    '내일 회의 <@UB> 참석이 어려울 것 같아요', '내일 회의 참석이' + String.fromCharCode(0x200b) + ' 어려울 것 같아요', '내일 회의 참석이 어려울 것 같아요'.normalize('NFD'),
+    'R&amp;D 예산 건 상의드려요', '자료는 https://a.example/b 여기 있어요 확인 부탁'];
+  for (const t of shapes) ok(`⛔ 모양이 바뀌어도 막힌다: ${t.slice(0, 24).replace(/\n/g, ' ')}`, await blockedAt('chat.postMessage', { channel: 'C1', text: t }));
+  const sec = (t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } });
+  ok('⛔ 블록 둘에 나뉜 글도 막힌다', await blockedAt('chat.postMessage', { channel: 'C1', text: '알림', blocks: [sec('내일 회의 참석이'), sec('어려울 것 같아요')] }));
+  for (const [m, p] of [['files.upload', { channels: 'C1', content: shapes[0] }], ['files.upload', { channels: 'C1', filename: `${shapes[0]}.txt` }], ['conversations.setTopic', { channel: 'C1', topic: shapes[0] }],
+    ['chat.postMessage', { channel: 'C1', markdown_text: shapes[0] }]]) ok(`⛔ ${m} ${Object.keys(p)[1]} 도 본다`, await blockedAt(m, p));
+  ok('조각 없는 글은 통과', !(await blockedAt('chat.postMessage', { channel: 'C1', text: '오늘 실 회의는 3층 회의실입니다' })));
+
+  jl(path.join(bots, 'letter', 'data', '1on1.jsonl'), [{ user: 'UA', when: '다음 주 화요일' }, { user: 'UB', note: SHORT_B }]);
+  reloadForTest();
+  ok('「편한 때」의 흔한 말은 안내를 안 막는다', !(await blockedAt('chat.postMessage', { channel: 'C1', text: '다음 주 화요일에 실 회식 있습니다' })));
+  ok('⛔ 짧은 메모는 그대로 막힌다', await blockedAt('chat.postMessage', { channel: 'C1', text: '면담요청드려요 라고 하셨어요' }));
+
+  // 원천을 못 읽으면 닫힌다 — 실장 DM 만 열리고, 읽히면 저절로 풀린다
+  const real = fs.readFileSync;
+  fs.appendFileSync(extra, '\n');
+  fs.readFileSync = (f, ...a) => { if (String(f) === extra) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return real(f, ...a); };
+  const clean = { channel: 'C1', text: '오늘 실 회의는 3층 회의실입니다' };
+  ok('⛔ 원천이 잠겨 있으면 방 글을 막는다', await blockedAt('chat.postMessage', clean));
+  ok('잠겨 있어도 실장 DM 은 간다', !(await blockedAt('chat.postMessage', { ...clean, channel: 'D-UBOSS' })));
+  fs.readFileSync = real;
+  ok('풀리면 바로 다시 읽는다', !(await blockedAt('chat.postMessage', clean)) && await blockedAt('chat.postMessage', { channel: 'C1', text: shapes[0] }));
+  fs.appendFileSync(registry, `${JSON.stringify({ allow: [], w: [1] })}\n`);
+  let threw = false; try { reloadForTest(); } catch { threw = true; }
+  ok('모양이 틀린 지문 줄이 봇을 못 뜨게 하지 않는다', !threw);
+
+  // 파이썬 문과 견주는 꼴이 글자까지 같나 — 업무 비서에 아직 안 들어갔으면 건너뛴다고 말한다
+  const wa = process.env.WORK_ASSISTANT_ROOT || path.join(path.dirname(ROOT), 'work-assistant');
+  const texts = [...shapes, '*굵게* _기울임_ ~취소~ `코드`', ':tada: 끝 😀 1,250원 12/30(수) 16:30', '<!here> <#C1|일반> a_b-c', '①②½ 漢字 Ünï'];
+  const r = spawnSync('python', ['-X', 'utf8', '-c', 'import json,sys;sys.path.insert(0,sys.argv[1]);import privacy_gate as p;print(json.dumps([hasattr(p,"LINKS"),[p._norm(t) for t in json.loads(sys.stdin.read())]]))', path.join(wa, 'chatbot')],
+    { input: JSON.stringify(texts), encoding: 'utf-8' });
+  const [ready, py] = JSON.parse(r.stdout || '[false,[]]');
+  if (!ready) console.log('SKIP  파이썬 문의 견주는 꼴 — 업무 비서에 12/29 고침이 아직 없음');
+  else ok('⛔ 파이썬 문과 견주는 꼴이 같다', JSON.stringify(py) === JSON.stringify(texts.map(norm)), JSON.stringify(texts.filter((t, i) => norm(t) !== py[i])));
 }
 
 // ── 8. 문을 돌아가는 길이 없나 — 소스를 센다 ────────────────────────────────
