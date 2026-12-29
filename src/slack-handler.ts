@@ -63,6 +63,7 @@ import { readUnseen } from './dm-context';
 import type { SlackMsg } from './dm-context';
 import { REACTIONS, reactionTurn } from './alert-reaction';
 import { containsPrivate } from './privacy-guard';
+import { stallMs, watchStall } from './stall-watch';
 import { claimTurn, finishTurn, forgetHeld, forgetRewrite, markPosted, newTurn, noteText, scrubFallbackReply, wantGuard } from './internal-labels';
 import { DM_HOOKS } from './wait-guard';
 import { APPROVAL_DETAIL, allowOutward, approvalDetail, endOutward, type OutwardCall } from './outward-ask';
@@ -2215,6 +2216,8 @@ export class SlackHandler {
     let limitSeen = false;
     /** 이 차례에 Claude 가 「구독 접근 막힘」을 냈으면 스스로 적은 구독 멈춤(2026-12-04 · `recordAutoSubscriptionStop`). */
     let autoSubStop: Block | null = null;
+    /** 모델을 기다리다 소식이 끊겨 봇이 끊었나(`stall-watch.ts`) — 과부하처럼 다음 엔진으로 넘긴다. */
+    let stalled = false;
     /** 한도에 걸렸지만 붙잡아 둔 다 쓴 답을 올렸나 — 그러면 이 차례는 답한 것으로 끝난다. */
     let heldAnswered = false;
     /** 폴백이 끝을 맡았나(답 · 실패 표시 · 한도 안내) — 그러면 아래 예전 한도 길은 건너뛴다. */
@@ -2449,7 +2452,20 @@ export class SlackHandler {
         if (waitRec) delete m[waitRec];
         writeInflight(m); }
 
-      for await (const event of cliProcess) {
+      // **소식이 끊기면 끊는다**(`stall-watch.ts`) — 모델을 기다리는 구간에서 진전이 없으면 끊고 과부하처럼 짧게 적어 다음 엔진으로.
+      // 사람이 `-stop` 으로 끊었거나 새 DM 이 끊은 흐름이 안 닫혀 여기로 온 것이면 막힘으로 안 적는다(그쪽 길이 끝을 맡는다)
+      const watched = watchStall(cliProcess, claudeSkipped ? 0 : stallMs(), (info) => {
+        const cut = (this.stoppedTurns?.has(cliProcess) ?? false) || (this.supersededTurns?.has(cliProcess) ?? false);
+        this.logger.warn('Claude 가 소식이 없어 끊습니다', { silentS: Math.round(info.silentMs / 1000), cut });
+        if (!cut) {
+          stalled = true;
+          recordEvent('turn_stall', { where: event.drawer ? 'drawer' : isDM ? 'dm' : 'channel', silent_s: Math.round(info.silentMs / 1000),
+            wrote: stepLog.writeRan });
+          engineState.recordBlocked('claude', { kind: 'overload', why: `stall ${Math.round(info.silentMs / 1000)}s` });
+        }
+        cliProcess.interrupt();
+      });
+      for await (const event of watched) {
         turnTimer.see(event);
         hookBlocks.see(event);
         // **돈 도구를 적는다**(보류 v2) — 새 도구가 시작할 때만 처리 중 기록을 고쳐 쓴다(도구 하나에
@@ -2726,6 +2742,13 @@ export class SlackHandler {
         }
       }
       tmark('스트림 닫힘');
+      // 소식이 끊겨 끊은 차례 — 쥐고 있던 글은 다 쓴 답인지 알 수 없어 버리고 다음 엔진이 답한다(답이 둘 나가지 않게).
+      // 내부 번호 문이 붙잡고 다시 쓰게 한 답은 다 쓴 답이라 아래에서 올린다
+      if (stalled) {
+        limitSeen = true;
+        const gone = replyBuf.discard(() => true);
+        if (gone.length) this.logger.info('소식이 끊긴 차례가 쥔 글을 올리지 않습니다', { n: gone.length });
+      }
       // 결과 이벤트 없이 끝난 차례도 쥐고 있던 답을 잃지 않는다(결과에서 이미 올렸으면 빈 목록)
       for (const t of replyBuf.flush()) await sayAnswer(t, false);
       // 붙잡았는데 훅이 돌려보내지 못한 글은 그대로 올린다 — 답을 잃는 것보다 번호가 나가는 것이 낫다(`internal-labels.ts`)
