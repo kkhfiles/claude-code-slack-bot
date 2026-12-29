@@ -607,6 +607,24 @@ export function commitPlan(
   return { partial: !(end === 'completed' && s.produced) };
 }
 
+// 로그인 거절 글 — 설치된 Claude Code 실행 파일의 문구(「Login expired · Please run /login」, 「OAuth token revoked · …」,
+// 「Not logged in · …」). 오류로 끝난 세션의 글에만 쓴다. 대화 차례의 로그인 판정이 공용으로 생기면 그것으로 바꾼다.
+const LOGIN_REFUSED_PATTERN = /Please run \/login|OAuth token (?:has (?:expired|been revoked)|revoked|expired)|Not logged in/i;
+
+/**
+ * 오류로 끝난 Claude 세션이 **Claude 막힘**(구독 접근 막힘, 로그인 거절) 때문인가 — 러너 종의 해설 세션을 보통 실패(코드 오류)와
+ * 가른다(2026-12-29). `blockedNow` 는 그 세션 뒤 Claude 가 막힘으로 적혔나(전송 탭이 적는다 — 글을 몰라도 잡는다).
+ * 정상으로 끝난 답의 본문은 안 본다(보고서가 그 글을 인용한다). 크레딧 키 회차와 다른 엔진이 낸 실패는 Claude 구독 막힘이 아니다.
+ */
+export function claudeBlockedFailure(
+  r: { isError?: boolean; text?: string; servedBy?: Backend; fellBackTo?: string }, blockedNow: boolean,
+): boolean {
+  if (r.isError !== true || r.fellBackTo === 'claude-api') return false;
+  if (r.servedBy !== undefined && r.servedBy !== 'claude') return false;
+  const text = r.text ?? '';
+  return blockedNow || isSubscriptionOffText(text) || LOGIN_REFUSED_PATTERN.test(text);
+}
+
 /**
  * 산출물 없음이 정상인 종류인가 — 설정의 `noOutputOk: true`(5단계 · 조용한 날 · 변경 없는 달) 또는
  * 옛 표기 `mode: 'change-detection'`. 이 종류는 빈 임시 파일이 실패가 아니라 `no-output` 이다.
@@ -5606,6 +5624,18 @@ export class AssistantScheduler {
     // 폴백이 둘 다 못 한 회차. 완료로 적던 동안 빈 임시 파일이 `no-output` 으로 저장돼, 산출물 없음이
     // 정상인 종류에서는 정상 「변경 없음」과 구별이 안 됐고 그룹 메시지에는 완료로까지 보였다.
     // 낸 것이 있으면 위 백스톱과 같은 까닭으로 완료다.
+    // **러너 종의 해설 세션이 Claude 막힘으로 끝났으면 한도처럼 재시도 대기로**(2026-12-29) — 구독 접근 막힘(결제 끝남)과 로그인
+    // 거절의 첫 회차. 러너 종은 러너 끝을 모르면 폴백을 안 해(`analysisFallbackScope`) 보통 실패로 끝났고 재시도도 없었다.
+    // 풀리는 시각은 모른다(구독 멈춤의 `until` 은 풀리는 때가 아니다) — 지금 시각을 주어 5분 뒤 다시 본다. 그때도 막혀 있으면
+    // 러너가 끝난 뒤 GPT 가 해설을 받고, 폴백도 막혔으면 계획이 회복을 기다린다(`retryHeld`). 재시도에서 또 막히면 거기서 끝난다.
+    // 도구를 안 돌린 회차는 이어받을 것이 없어 새로 돌린다.
+    if (result.isError && !produced && AssistantScheduler.RUNNER_PRELAUNCH_BY_TYPE[type]
+        && claudeBlockedFailure(result, this.claudeUnavailable())) {
+      this.logger.warn('러너 종 해설 세션이 Claude 막힘으로 끝남 — 재시도 대기로', { type, slot: ctx.slot, subtype: result.subtype });
+      return { rateLimited: true, timedOut: false, ...base, sessionId: result.toolCalls === 0 ? '' : result.sessionId,
+               resetsAt: Math.floor(Date.now() / 1000) };
+    }
+
     if (result.isError && !produced) {
       return { rateLimited: false, timedOut: false, failed: result.subtype || 'error', ...base };
     }
