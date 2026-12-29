@@ -10,7 +10,7 @@ import { Logger } from './logger';
 import { CalendarPoller, type CalendarCache } from './calendar-poller';
 import { CALENDAR_BY_BOT, owedCalendarText, withCalendarGap, type CalendarGap } from './briefing-calendar';
 import { errorCollector } from './error-collector';
-import { isRateLimitText, isSessionRateLimited, isSubscriptionOffText } from './rate-limit-utils';
+import { isClaudeLoginFailure, isRateLimitText, isSessionRateLimited, isSubscriptionOffText } from './rate-limit-utils';
 import { listNasQueue, buildNasQueueBlocks } from './nas-confirm';
 import { isWorkAssistantEnabled, briefNudge, quickUpdate,
   noteUpdate, stageUpdate, summaryCandidates, summaryApply,
@@ -607,10 +607,6 @@ export function commitPlan(
   return { partial: !(end === 'completed' && s.produced) };
 }
 
-// 로그인 거절 글 — 설치된 Claude Code 실행 파일의 문구(「Login expired · Please run /login」, 「OAuth token revoked · …」,
-// 「Not logged in · …」). 오류로 끝난 세션의 글에만 쓴다. 대화 차례의 로그인 판정이 공용으로 생기면 그것으로 바꾼다.
-const LOGIN_REFUSED_PATTERN = /Please run \/login|OAuth token (?:has (?:expired|been revoked)|revoked|expired)|Not logged in/i;
-
 /**
  * 오류로 끝난 Claude 세션이 **Claude 막힘**(구독 접근 막힘, 로그인 거절) 때문인가 — 러너 종의 해설 세션을 보통 실패(코드 오류)와
  * 가른다(2026-12-29). `blockedNow` 는 그 세션 뒤 Claude 가 막힘으로 적혔나(전송 탭이 적는다 — 글을 몰라도 잡는다).
@@ -622,7 +618,7 @@ export function claudeBlockedFailure(
   if (r.isError !== true || r.fellBackTo === 'claude-api') return false;
   if (r.servedBy !== undefined && r.servedBy !== 'claude') return false;
   const text = r.text ?? '';
-  return blockedNow || isSubscriptionOffText(text) || LOGIN_REFUSED_PATTERN.test(text);
+  return blockedNow || isSubscriptionOffText(text) || isClaudeLoginFailure(true, text);
 }
 
 /**
