@@ -67,6 +67,9 @@ try {
     eq('시계 — 결과 뒤의 침묵(뒤에 돌린 하위 에이전트)은 안 끊음', [r.stall, r.seen.filter((x) => x === 'result').length], [null, 2]);
     r = await watch([ev.init, ev.text('먼저 답'), ev.ok('먼저 답'), MS * 2, ev.text('다시 시작'), 'hang']);
     eq('시계 — 결과 뒤 다시 소식이 온 다음 끊기면 끊음', r.stall, 'model');
+    r = await watch([ev.init, taskUse, taskRes, ev.text('먼저 답'), ev.ok('먼저 답'), inner(ev.tool('in-1', 'grep x')), MS * 3, inner(ev.res('in-1')),
+      ev.text('조사 결과'), ev.ok('조사 결과')]);
+    eq('★ 시계 — 답한 뒤 뒤에 돌린 하위 에이전트의 안쪽 도구가 오래 돌아도 안 끊음', [r.stall, r.seen.at(-1)], [null, 'result']);
     r = await watch([ev.init, MS * 2, ev.text('끝'), ev.ok('끝')], 0);
     eq('시계 — 0 이면 끔', [r.stall, r.seen.at(-1)], [null, 'result']);
     // 타이머가 안 남나 — 시계가 건 타이머는 모두 지워져야 한다
@@ -183,6 +186,15 @@ try {
     const done = await within(Promise.all([a, b]), 6000);
     eq('새 DM 이 끊음 — 두 차례 다 끝나고 막힘도 넘김도 없음', [done === 'hung', gpt() - n0, T.engineState.blocked('claude')], [false, 0, null]);
     ok('새 DM 이 끊음 — 새 답이 나감', T.has(t.posts, '둘 다 봤어요'));
+  }
+  // ⑧-2 이미 답이 나간 차례가 뒤 구간에서 멈춤 — 끝내되 GPT 가 같은 말씀에 또 답하지 않는다
+  {
+    T.reset({ fallback: true, queue: [[ev.init, ev.text('첫 답이에요'), ev.ok('첫 답이에요'), ev.tool('t1', 'x'), ev.res('t1'), { hang: true }]] });
+    const n0 = gpt();
+    const t = T.makeHandler();
+    const sink = await within(t.dm('이거 조사해 줘'), 5000);
+    eq('★ 답한 뒤 멈춤 — 끝나고 답은 하나', [sink === 'hung', T.has(t.posts, '첫 답이에요'), gpt() - n0, sink.outcome], [false, true, 0, 'ok']);
+    eq('답한 뒤 멈춤 — 실패로 안 적음', T.bridge.failed, []);
   }
   // ⑨ 대조 — 보통 차례는 그대로
   {

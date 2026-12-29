@@ -84,6 +84,7 @@ if (r === '안 끝남') {
   fails.push(`① 브리핑이 끝나지 않는다 — 1차에 준 제한(maxDurationMs): ${JSON.stringify(spawns[0]?.maxDurationMs ?? null)}`);
 } else {
   eq('② 제한은 10분', spawns[0]?.maxDurationMs, 10 * 60_000);
+  eq('토큰 갱신을 기다리지 않는다 — 제한이 생겨도 늦게 뜨지 않게', spawns[0]?.noTokenWait, true);
   const ev = (fs.existsSync(EVENTS) ? fs.readFileSync(EVENTS, 'utf-8').trim().split('\n').filter(Boolean).map(JSON.parse) : [])
     .filter((e) => e.label === '아침 브리핑');
   eq('③ 끊긴 뒤 폴백을 부르러 간다', ev.map((e) => [e.why, e.skipped ?? null]), [['error_timeout', null]]);

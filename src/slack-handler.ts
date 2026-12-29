@@ -2744,7 +2744,8 @@ export class SlackHandler {
       tmark('스트림 닫힘');
       // 소식이 끊겨 끊은 차례 — 쥐고 있던 글은 다 쓴 답인지 알 수 없어 버리고 다음 엔진이 답한다(답이 둘 나가지 않게).
       // 내부 번호 문이 붙잡고 다시 쓰게 한 답은 다 쓴 답이라 아래에서 올린다
-      if (stalled) {
+      // 이미 답이 나간 차례(결과 뒤 구간에서 멈춤)는 넘기지 않는다 — 다음 엔진이 같은 말씀에 또 답한다
+      if (stalled && !errorTally.succeeded) {
         limitSeen = true;
         const gone = replyBuf.discard(() => true);
         if (gone.length) this.logger.info('소식이 끊긴 차례가 쥔 글을 올리지 않습니다', { n: gone.length });
@@ -3084,9 +3085,9 @@ export class SlackHandler {
         dropHeldFiles(captureId);
       } else if (guarded) {
         // **개인 글 문이 답을 막은 차례는 다시 돌리는 대상에서 뺀다** — 다시 돌려도 같은 답이 또 막히고 안내만 되풀이된다.
-        // 처음 차례면 실패 표시를 안 남기고, 다시 돌리던 차례면 앞서 남은 표시가 또 집히지 않게 버린다
+        // 캡처도 버린다 — 처음 차례는 열린 채 남아 브리핑에 미처리로 뜨고, 다시 돌리던 차례는 앞 표시가 또 집힌다
         this.logger.info('개인 글 문이 답을 막은 차례 — 다시 돌리지 않습니다', { replay: !!event.replay });
-        if (event.replay && captureId) {
+        if (captureId) {
           await dropCapture(captureId, '개인 글이 섞여 답을 올리지 않음');
           dropHeldFiles(captureId);
         }
@@ -4884,7 +4885,7 @@ export class SlackHandler {
     // 쓰기 도구가 돈 뒤 「OAuth token revoked」로 넘어진다(22:00 분석이 사흘 내리). 상세는 `token-wait.ts`.
     if (!apiBilling) this.accountManager.syncFromCredentialsFile();
     const waited = apiBilling ? 'fresh' : await waitForFreshToken(opts.maxDurationMs, {
-      expiresAt: () => this.accountManager.tokenExpiresAt?.() ?? null,
+      expiresAt: () => (opts.noTokenWait ? null : this.accountManager.tokenExpiresAt?.() ?? null),
       refresh: async () => { this.accountManager.syncFromCredentialsFile(); await this.accountManager.getAccessToken(); },
       onWait: (ms) => {
         tokenWait0 = Date.now();

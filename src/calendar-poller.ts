@@ -840,6 +840,7 @@ export class CalendarPoller {
         // 응답 없는 Claude 를 끝없이 기다리지 않는다 — 넘으면 끊기고(`error_timeout`) 아래에서 사다리로 간다. 안 끝나면
         // 「도는 중」 표시가 안 풀려 다음 폴링과 알림 보내기까지 선다. 원장의 판단 20회(11/29~12/22)는 중앙 3초, 최대 6초
         maxDurationMs: JUDGE_MAX_MS,
+        noTokenWait: true,
       });
 
       this.recordCost('reminder-judgment', result);

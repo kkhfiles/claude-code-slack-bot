@@ -53,9 +53,9 @@ export class StallGate {
     }
     // 한도 알림(`rate_limit_event`)은 진전이 아니다 — 재시도마다 올 수 있고, 정상이면 곧바로 조각 글이 뒤따른다
     if (type !== 'assistant' && type !== 'user' && type !== 'stream_event') return false;
-    this.answered = false;
-    // 하위 에이전트 안쪽의 메시지는 맨 위 도구(그 에이전트)가 열려 있는 동안의 소식일 뿐이다
+    // 하위 에이전트 안쪽의 메시지는 구간을 안 바꾼다 — 답한 뒤에 오는 것(뒤에 돌린 에이전트)이 시계를 다시 켜면 답이 두 번 나간다
     if (ev.parent_tool_use_id) return true;
+    this.answered = false;
     const parts: any[] = Array.isArray(ev?.message?.content) ? ev.message.content : [];
     if (type === 'assistant') {
       for (const p of parts) if (p?.type === 'tool_use' && p.id) this.open.add(p.id);

@@ -83,6 +83,7 @@ const within = async (run) => {
     fails.push(`① 판단이 끝나지 않는다 — Claude 에 준 제한(maxDurationMs): ${JSON.stringify(spawns[0]?.maxDurationMs ?? null)}`);
   } else {
     eq('① 제한은 90초', spawns[0]?.maxDurationMs, 90_000);
+  eq('토큰 갱신을 기다리지 않는다 — 제한이 생겨도 늦게 뜨지 않게', spawns[0]?.noTokenWait, true);
     eq('① 끊기고 사다리도 못 하면 「못 함」(null)', r.v, null);
   }
 }

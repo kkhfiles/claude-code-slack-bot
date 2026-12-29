@@ -151,6 +151,16 @@ try {
     s.recordBlocked('claude-api', { kind: 'auth' });
     eq('다른 auth 는 그대로 한 시간', Math.round((s.blocked('claude-api').until - s.nowSec()) / 60), 60);
   }
+  // ⑧-2 결과 없이 던진 로그인 오류 — 같은 갈래로 적고 영어 글은 안 나간다
+  {
+    T.reset({ fallback: true, queue: [[ev.init, { throw: 'OAuth token revoked · Please run /login' }]] });
+    const t = T.makeHandler({ quietErrors: true });
+    const error = new Error('OAuth token revoked · Please run /login');
+    t.h.sdkHandler.runQuery = () => ({ interrupt() {}, async *[Symbol.asyncIterator]() { yield ev.init; throw error; } });
+    await t.dm('오늘 할 일 알려 줘');
+    ok('던진 로그인 오류 — 영어 글을 안 올림', !english(t.posts));
+    eq('던진 로그인 오류 — auth 10분, 모아 둠', [authBlock(), T.bridge.failed.map((f) => f.why)], [['auth', 10], ['limit']]);
+  }
   // ⑨ 다시 로그인하시면 10분을 기다리지 않고 바로 Claude 로 — 다른 막힘은 그대로 둔다
   {
     T.reset();

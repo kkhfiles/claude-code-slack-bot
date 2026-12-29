@@ -86,6 +86,7 @@ const T = Date.UTC(2026, 9, 21, 13, 0, 0); // 10/21(화) 22:00 KST — 분석이
   const take = body.indexOf('oauthToken = await this.accountManager.getAccessToken();');
   ok('예약 세션이 세션 상한으로 토큰 대기를 부른다', wait > 0);
   ok('토큰 대기가 토큰을 고르기 전에 온다', wait > 0 && take > wait);
+  ok('짧은 읽기 세션(noTokenWait)은 안 기다린다', /expiresAt: \(\) => \(opts\.noTokenWait \? null :/.test(body));
   // API 크레딧 세션(예약 일 마지막 칸, 12/07)은 구독 토큰을 안 쓴다 — 기다리지도 넣지도 않는다
   ok('API 과금 세션은 토큰을 안 기다린다', /const waited = apiBilling \? 'fresh' : await waitForFreshToken\(/.test(body));
   ok('API 과금 세션은 토큰을 안 넣는다', /if \(!apiBilling\) \{\n\s+this\.accountManager\.syncFromCredentialsFile\(\);\n\s+oauthToken = await/.test(body));

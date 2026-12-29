@@ -1048,6 +1048,8 @@ export interface SpawnOpts {
   settings?: Record<string, unknown>;
   settingSources?: ('user' | 'project' | 'local')[];
   maxDurationMs?: number;
+  /** 토큰이 `maxDurationMs` 안에 끝나도 갱신을 안 기다린다(`token-wait.ts`) — 몇 초면 끝나고 다시 해도 되는 읽기 세션. */
+  noTokenWait?: boolean;
   /**
    * 끝나면 **같은 옵션으로 하나 미리 띄워 둔다**(SDK 길만 · 2026-10-01). 좁은 길이 켠다 —
    * 판 프롬프트는 다음까지 간격 중앙 20분이라 30분 유지면 절반 남짓이 맞는다(실측 −1.1초).
@@ -4178,6 +4180,7 @@ export class AssistantScheduler {
       // 응답 없는 Claude 를 끝없이 기다리지 않는다 — 넘으면 세션을 끊고(`error_timeout`) 읽기만 한 회차라 폴백이 받는다.
       // 원장의 Claude 브리핑 17회(11/29~12/23)는 중앙 13초, 최대 28초(2026-12-29)
       maxDurationMs: BRIEFING_MAX_MS,
+      noTokenWait: true,
       // codex 뒤에 agy 두 칸(6단계) — `tasks.py brief` 출력을 재료로 본문만(읽기만).
       agyRung: 'briefing',
     });

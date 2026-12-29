@@ -42,7 +42,6 @@ try {
     ok('막힌 답은 안 나감', !T.has(t.posts, SECRET));
     ok('안내는 나감(있던 문구)', T.has(t.posts, NOTICE));
     eq('★ 실패 표시를 안 남김 — 다시 돌리는 대상이 아님', T.bridge.failed, []);
-    eq('처음 차례는 버릴 표시도 없음', T.bridge.dropped, []);
     eq('결과는 오류(정상 끝으로 닫지 않음)', sink.outcome, 'error');
   }
   // ② 다시 돌리던 차례가 또 막힘 — 앞서 남은 표시를 버림(드레인이 또 집지 않게)
@@ -52,6 +51,13 @@ try {
     await t.dm('지난 면담 내용 알려 줘', { channel: 'C_ROOM', pushed: true, replay: true, captureId: 'cap-old' });
     eq('★ 다시 돌리던 차례 — 실패 표시를 다시 안 남김', T.bridge.failed, []);
     eq('★ 다시 돌리던 차례 — 앞 표시를 버림', T.bridge.dropped.map((d) => d.id), ['cap-old']);
+  }
+  // ②-2 DM 처음 차례 — 캡처가 미처리로 남지 않게 버린다
+  {
+    T.reset({ hold: true, queue: [T.answer(ANSWER)] });
+    const t = room();
+    await t.dm('지난 면담 내용 알려 줘');
+    eq('★ DM 처음 차례 — 캡처를 버림', [T.bridge.captures, T.bridge.dropped.map((d) => d.id), T.bridge.failed], [1, ['cap-1'], []]);
   }
   // ③ 대조 — 보통 오류로 터진 차례는 예전대로 실패로 적는다
   {
