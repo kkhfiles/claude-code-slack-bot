@@ -3072,6 +3072,8 @@ export class SlackHandler {
       await this.updateMessageReaction(sessionKey, cutThrown ? '↪️' : quiet ? '✋' : '❌', myMsg);
       await this.removeAnchorReaction(sessionKey, myMsg);
 
+      /** 개인 글 문(`privacy-guard.ts`)이 답을 막아 터졌나 */
+      const guarded = (error as any)?.data?.error === 'privacy_blocked';
       // **터진 것도 같은 자국을 남긴다.** 한도인지 아닌지는 재시도 *시점*만
       // 가르고, 「처리 못 했다」는 사실은 둘이 같다. 단 사람이 끊어 터진 다시 돌리기는 버린다(위 `claudeStopped`).
       if (cutThrown) {
@@ -3080,15 +3082,22 @@ export class SlackHandler {
       } else if (turnHandle && this.stoppedTurns?.has(turnHandle) && event.replay && captureId) {
         await dropCapture(captureId, '다시 돌리던 것을 사람이 끊음');
         dropHeldFiles(captureId);
+      } else if (guarded) {
+        // **개인 글 문이 답을 막은 차례는 다시 돌리는 대상에서 뺀다** — 다시 돌려도 같은 답이 또 막히고 안내만 되풀이된다.
+        // 처음 차례면 실패 표시를 안 남기고, 다시 돌리던 차례면 앞서 남은 표시가 또 집히지 않게 버린다
+        this.logger.info('개인 글 문이 답을 막은 차례 — 다시 돌리지 않습니다', { replay: !!event.replay });
+        if (event.replay && captureId) {
+          await dropCapture(captureId, '개인 글이 섞여 답을 올리지 않음');
+          dropHeldFiles(captureId);
+        }
       } else {
         markDone = this.markTurnFailed(captureId, block ? 'limit' : 'error', stepLog, session?.sessionId,
           event, processedFiles);
       }
 
-      if (block) {
+      if (block && !guarded) {
         if (!quiet) await this.handleRateLimitUI(channel, thread_ts || ts, finalPrompt, block, locale, say, ts, captureId, isPushed(event));
       } else if (!cutThrown) {
-        const guarded = (error as any)?.data?.error === 'privacy_blocked';
         await say({ text: guarded ? '개인 글이 섞여 있어 이 답은 여기 올리지 않았어요.' : t('error.generic', locale), thread_ts: thread_ts || ts });
       }
 
