@@ -30,6 +30,8 @@ import { currentClaudeBlock, thrownClaudeBlock } from './engine-tap';
 
 /** 회의 알림 판단 모델 — 별칭(하위 등급). 같은 등급 폴백(codex·agy)도 이 이름으로 찾는다. */
 const CALENDAR_MODEL = 'haiku';
+/** 회의 알림 판단 세션의 시간 제한. */
+const JUDGE_MAX_MS = 90_000;
 const JUDGE_SYSTEM = 'You judge calendar events and output JSON. No other output.';
 /** 같은 변경에 JSON 이 아닌 답이 이만큼 이어지면 판단 끝으로 받는다(알림 없이) — 영영 다시 묻지 않게. */
 const UNPARSEABLE_ACCEPT = 3;
@@ -835,6 +837,9 @@ export class CalendarPoller {
         noSessionPersistence: true,
         skipMcp: true,
         env: { CLAUDE_SCHEDULED: '1' },
+        // 응답 없는 Claude 를 끝없이 기다리지 않는다 — 넘으면 끊기고(`error_timeout`) 아래에서 사다리로 간다. 안 끝나면
+        // 「도는 중」 표시가 안 풀려 다음 폴링과 알림 보내기까지 선다. 원장의 판단 20회(11/29~12/22)는 중앙 3초, 최대 6초
+        maxDurationMs: JUDGE_MAX_MS,
       });
 
       this.recordCost('reminder-judgment', result);

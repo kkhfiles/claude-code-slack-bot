@@ -9,6 +9,7 @@
     "build": "tsc",
     "prod": "node dist/index.js",
     "check:brieftimeout": "node scripts/check-briefing-timeout.mjs",
+    "check:remindertimeout": "node scripts/check-reminder-timeout.mjs",
     "check:1on1": "node scripts/check-1on1.js",
     "check:away": "node scripts/check-away-mark.mjs",
     "check:mainwarm": "node scripts/check-main-warm.mjs",
