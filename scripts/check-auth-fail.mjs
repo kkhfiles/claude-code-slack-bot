@@ -151,6 +151,25 @@ try {
     s.recordBlocked('claude-api', { kind: 'auth' });
     eq('다른 auth 는 그대로 한 시간', Math.round((s.blocked('claude-api').until - s.nowSec()) / 60), 60);
   }
+  // ⑨ 다시 로그인하시면 10분을 기다리지 않고 바로 Claude 로 — 다른 막힘은 그대로 둔다
+  {
+    T.reset();
+    const { h } = T.makeHandler();
+    let drained = 0;
+    h.drainStuck = async () => { drained += 1; };
+    h.engineRecovery = { init() {} };
+    h.engineNotice = { init() {} };
+    const watch = T.engineState.startWatch;
+    T.engineState.startWatch = () => {};
+    h.startEngineWatch();
+    T.engineState.startWatch = watch;
+    T.engineState.recordBlocked('claude', { kind: 'auth', retrySec: 600 });
+    h.accountManager.onSynced();
+    eq('다시 로그인하심 — 로그인 막힘을 걷고 밀린 것을 돌림', [T.engineState.blocked('claude'), drained], [null, 1]);
+    T.engineState.recordBlocked('claude', { kind: 'usage' });
+    h.accountManager.onSynced();
+    eq('한도 막힘은 로그인으로 안 걷음', [T.engineState.blocked('claude')?.kind, drained], ['usage', 1]);
+  }
 } catch (e) {
   T.fails.push(`검사가 터짐 — ${e?.stack ?? e}`);
 }

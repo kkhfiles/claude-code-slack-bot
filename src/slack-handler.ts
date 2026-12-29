@@ -3500,7 +3500,9 @@ export class SlackHandler {
     // 보낸 뒤에만 「알림 나감」을 적는다 — 못 보냈으면 같은 막힘의 다음 감지 때 다시(독립 검토).
     // 터미널에서 다시 로그인하시면 로그인 멈춤을 바로 걷고 밀린 말씀을 돌린다 — 안 걷으면 한 시간 동안 Claude 를 건너뛴다
     this.accountManager.onSynced = () => {
-      if (!clearLoginStop()) return;
+      // 둘 다 걷는다 — 기한이 끝난 글은 구독 멈춤 파일에, 그 밖의 로그인 오류는 엔진 상태의 auth 막힘(10분)에 적힌다
+      const stop = clearLoginStop();
+      if (!engineState.clearBlocked('claude', 'auth') && !stop) return;
       this.logger.info('다시 로그인하심 — 로그인 멈춤을 걷고 밀린 것을 돌립니다');
       void this.drainStuck('로그인 회복');
     };
