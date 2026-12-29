@@ -128,10 +128,11 @@ export function setupTurns(name) {
     const signal = options?.abortController?.signal;
     return (async function* () {
       for (const e of events) {
-        if (signal?.aborted) return;
+        // `force` 가 붙은 것은 끊긴 뒤에도 나온다(끊어도 바로 안 닫히는 흐름)
+        if (signal?.aborted && !e.force) return;
         if (e.sleep) {
           await sleep(e.sleep);
-          if (signal?.aborted) throw aborted();
+          if (signal?.aborted && !e.force) throw aborted();
           continue;
         }
         if (e.hang) {

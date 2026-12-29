@@ -136,6 +136,7 @@
     "check:superseded": "node scripts/check-superseded-abort.mjs",
     "check:cutchain": "node scripts/check-cut-chain.mjs",
     "check:heldlimit": "node scripts/check-held-limit.mjs",
+    "check:cutanswer": "node scripts/check-cut-answer.mjs",
     "check:itemnotify": "node scripts/check-item-notify.mjs",
     "check:busyhold": "node scripts/check-busy-hold.mjs",
     "check:waitguard": "node scripts/check-wait-guard.mjs"

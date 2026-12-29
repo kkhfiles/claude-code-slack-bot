@@ -2146,6 +2146,12 @@ export class SlackHandler {
     let draftOpen = false;                      // 앞 조각이 초안 머리였으면 뒤 조각은 초안의 몸이라 안 바꾼다
     const sayAnswer = async (t: string, last: boolean) => {
       sentAnswers.add(t);
+      // **다음 차례가 이 말씀을 이어받았으면 이 차례는 답을 안 올린다** — 끊긴 뒤 늦게 닫힌 흐름이 쥔 글, 붙잡은 글, 마지막 답을
+      // 새 답 뒤에 올렸다. 이어받지 않은 차례(이미 성공했거나 못 넘기는 메일, 판, 첨부 차례)는 예전대로 올린다(`passedSelf`)
+      if (liveTurn.passedSelf) {
+        this.logger.info('끊긴 차례의 답은 올리지 않습니다 — 다음 차례가 이어받음', { chars: t.length });
+        return;
+      }
       const shown = draftOpen ? t : toned(t);
       draftOpen ||= looksLikeDraft(t) || /[:：][*_ ]*$/.test(t);
       shownAnswers.push(shown);
@@ -3001,6 +3007,7 @@ export class SlackHandler {
       this.logger.error('Error handling message', error);
       // 마지막 답을 쥔 채 결과 이벤트 전에 터졌으면 그 답부터 올린다 — 예전에는 받자마자 올려서 이 길에서도
       // 나갔다(`interim-text.ts`). 이미 올렸으면 빈 목록이고, 올리다 터진 것이면 다시 안 올린다
+      if (liveTurn.passedSelf) replyBuf.flush();   // 다음 차례가 이어받은 말씀이면 안 올린다(`sayAnswer`)
       for (const t of replyBuf.flush()) {
         try { await say({ text: this.formatMessage(t, false), thread_ts: replyTs }); }
         catch (e) { this.logger.warn('터진 차례의 쥐고 있던 답을 못 올림', e); }
