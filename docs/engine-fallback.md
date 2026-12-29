@@ -200,6 +200,17 @@ Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop �
   - 터미널에서 다시 로그인하시면 멈춤을 바로 걷고 밀린 말씀을 돌린다(`clearLoginStop`, `AccountManager.onSynced`). 사람이 적은 멈춤과 구독 접근 막힘은 안 걷는다
 - **검사** — `check:substop`, `check:dmfallback`(②-2, ②-3), `check:login`
 
+## 로그인 거절과 응답 없음(2026-12-29)
+
+- **로그인 거절** — 토큰이 거절되면(401, 「… Please run /login」) 엔진 상태에 `auth` 로 10분 적고 같은 사다리로 넘긴다
+  - **보는 곳** — SDK 오류 칸과 오류 결과의 글만(`isClaudeLoginFailure`). 이 문구를 설명하는 보통 답과 크레딧 키 오류는 뺌
+  - **돌아오는 때** — 터미널에서 다시 로그인하시면 바로(`AccountManager.onSynced`), 아니면 10분 뒤 다시 써 봄
+- **응답 없음** — 모델을 기다리는 동안 5분 소식이 없으면 끊고 과부하처럼 적어 다음 칸으로 넘긴다(`src/stall-watch.ts`)
+  - **안 재는 구간** — 도구와 하위 에이전트가 도는 동안, 결과가 나온 뒤
+  - **바꾸는 문** — `.env` 의 `TURN_STALL_MS`(밀리초, `0` 이면 끔). 끊을 때마다 관찰 기록 `turn_stall` 한 줄
+- **예약 일의 제한** — 아침 브리핑 10분, 회의 알림 판단 90초. 넘으면 이미 있는 폴백으로 간다
+- **검사** — `check:authfail`, `check:stall`, `check:brieftimeout`, `check:remindertimeout`, `check:runnerblocked`
+
 ## 엔진 상태 공유 — 파이썬과 같은 파일(2026-10-19)
 
 - **같이 쓰는 쪽** — 봇(`src/engine-state.ts`)과 llm-playbook(`llm_playbook/engine_state.py`, 배치와 사다리 `ladder.ask` 가 씀)
@@ -224,7 +235,7 @@ Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop �
   - 고르기(`isBlocked`)는 부를 때마다 파일을 읽으므로 30초를 안 기다림 — 늦는 것은 안내와 회복 타이머뿐
 - **막힘 판정도 같은 시료로 시험** — llm-playbook `tests/limit_samples.json` 을 `check:limitsamples` 가 읽음(그 저장소가 없으면 건너뜀)
   - 봇 쪽에서 맞춘 것 — Claude 오류 글과 codex 오류 글 모두 이벤트 이름(`rate_limit_event`, `rate_limit_info`, `rateLimit…`)을 지우고 읽음(`stripEventNames`)
-  - 봇은 로그인(auth)을 안 가름 — auth 시료는 막힘 아님으로 읽음
+  - 이 시험이 부르는 `classifyClaudeErrorText` 는 로그인(auth)을 안 가름 — 로그인 오류는 `isClaudeLoginFailure` 가 따로 봄(위 「로그인 거절」)
 - **검사**
   - `npm run check:engineshare` — 두 언어 왕복, 동시 150번씩 써도 잃는 기록 0. 파이썬을 못 부르면 그 절만 건너뜀
   - `npm run check:limitsamples`
