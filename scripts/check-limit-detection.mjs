@@ -67,6 +67,8 @@ eq('브리핑 본문에도 들어 있다', isRateLimitText(BRIEFING_TEXT), true)
 // 9e301743-…-9d6fee4299bd」를 한도로 읽어 Claude 를 한 시간 막힘으로 적었고, 그동안 모든 차례가 GPT 로 갔다.
 eq('메시지 번호 속 429 는 한도가 아니다', isRateLimitText(
   'Claude Code returned an error result: No message found with message.uuid of: 9e301743-49c2-4827-b99e-9d6fee4299bd'), false);
+for (const t of ["You've hit your session limit · resets 4:10pm (Asia/Seoul)", "You've hit your weekly limit · resets Oct 5, 10am (Asia/Seoul)", 'resets 4:10pm (Asia/Seoul)'])
+  eq(`거절 알림 없이 오류 결과로만 온 「${t.slice(0, 32)}」`, isSessionRateLimited({ isError: true, text: t }), true);
 eq('HTTP 429 는 그대로 한도', isRateLimitText('API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}'), true);
 
 // 진짜 신호 — SDK 가 보내는 rate_limit_event(status: 'rejected')에서 세운 값.
