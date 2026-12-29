@@ -1225,6 +1225,9 @@ interface CostEntry {
   textChars?: number;
 }
 
+/** 아침 브리핑 세션의 시간 제한. */
+const BRIEFING_MAX_MS = 10 * 60_000;
+
 /** 비용 원장. 시험은 `ASSISTANT_COSTS_FILE` 로 바꿔 끼운다 — 실제 원장을 건드리면 안 된다(2026-10-02 사고). */
 const COST_FILE = process.env.ASSISTANT_COSTS_FILE || path.join(__dirname, '..', '.assistant-costs.json');
 const COST_RETENTION_DAYS = 30;
@@ -4158,6 +4161,9 @@ export class AssistantScheduler {
       skipMcp: true,
       appendSystemPrompt: withSena(''),
       env: { CLAUDE_SCHEDULED: '1' },
+      // 응답 없는 Claude 를 끝없이 기다리지 않는다 — 넘으면 세션을 끊고(`error_timeout`) 읽기만 한 회차라 폴백이 받는다.
+      // 원장의 Claude 브리핑 17회(11/29~12/23)는 중앙 13초, 최대 28초(2026-12-29)
+      maxDurationMs: BRIEFING_MAX_MS,
       // codex 뒤에 agy 두 칸(6단계) — `tasks.py brief` 출력을 재료로 본문만(읽기만).
       agyRung: 'briefing',
     });
