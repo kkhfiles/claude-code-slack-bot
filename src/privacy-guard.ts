@@ -59,7 +59,10 @@ const SEND = new Set([
   'conversations.setTopic', 'conversations.setPurpose', 'canvases.create', 'canvases.edit', 'conversations.canvases.create', 'bookmarks.add',
 ]);
 
-/** 같은 봇이 막힐 때마다 알리면 알림이 사고를 덮는다. 그 사이 막힌 것은 세어 두었다가 같이 적는다. */
+/**
+ * 같은 봇이 막힐 때마다 알리면 알림이 사고를 덮는다. 그 사이 막힌 것은 세어 두었다가 같이 적는다 —
+ * 간격이 끝날 때 한 번(더 막히지 않아도 · 예전에는 다음에 또 막혀야 그 수가 나왔다).
+ */
 const ALERT_GAP_MS = 10 * 60 * 1000;
 
 export interface PrivacyGuardOptions {
@@ -92,7 +95,9 @@ let stamp = '';
 let memo = new Map<string, [number, string][]>();
 const dmPerson = new Map<string, string>();
 const lastAlert = new Map<string, number>();
-const heldAlerts = new Map<string, number>();
+/** 간격 안에 막혀 미뤄 둔 것 — 수, 마지막으로 막힌 것(알림에 적을 것), 간격 끝에 알릴 타이머. */
+interface Held { n: number; send: () => Promise<void>; timer: NodeJS.Timeout }
+const heldAlerts = new Map<string, Held>();
 
 const plain = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 /**
@@ -277,13 +282,28 @@ async function alertOwner(client: any, call: Function, bot: string, where: strin
   const owner = opts?.ownerUserId;
   if (!owner) return;
   const now = Date.now();
-  if (now - (lastAlert.get(bot) ?? 0) < ALERT_GAP_MS) {
-    heldAlerts.set(bot, (heldAlerts.get(bot) ?? 0) + 1);
+  const last = lastAlert.get(bot) ?? 0;
+  const cur = heldAlerts.get(bot);
+  if (now - last < ALERT_GAP_MS) {
+    // 미뤄 둔다 — 간격이 끝나면 마지막으로 막힌 것을 알리고 그 앞에 막힌 수를 붙인다. 타이머는 봇마다 하나, 한 번 울리고 끝
+    const send = (): Promise<void> => alertNow(client, call, bot, where, method, unread, (heldAlerts.get(bot)?.n ?? 1) - 1);
+    if (cur) { cur.n += 1; cur.send = send; return; }
+    const timer = setTimeout(() => { void heldAlerts.get(bot)?.send(); }, last + ALERT_GAP_MS - now);
+    timer.unref();
+    heldAlerts.set(bot, { n: 1, send, timer });
     return;
   }
-  const held = heldAlerts.get(bot) ?? 0;
-  lastAlert.set(bot, now);
-  heldAlerts.set(bot, 0);
+  await alertNow(client, call, bot, where, method, unread, cur?.n ?? 0);
+}
+
+/** 알림 한 통 — 미뤄 둔 것은 여기서 비운다(타이머가 늦게 울려도 두 번 안 나가게). */
+async function alertNow(client: any, call: Function, bot: string, where: string, method: string, unread: boolean, held: number): Promise<void> {
+  const owner = opts?.ownerUserId;
+  if (!owner) return;
+  const cur = heldAlerts.get(bot);
+  if (cur) clearTimeout(cur.timer);
+  heldAlerts.delete(bot);
+  lastAlert.set(bot, Date.now());
   try {
     const im: any = await call.call(client, 'conversations.open', { users: owner });
     if (!im?.channel?.id) return;

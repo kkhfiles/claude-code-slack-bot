@@ -95,6 +95,11 @@ for (const k of ['log', 'info', 'warn', 'error', 'debug']) {
   console[k] = (...a) => { logged.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); if (k === 'log' && String(a[0]).match(/^(PASS|FAIL|SKIP|\n)/)) orig(...a); };
 }
 
+// 타이머를 적어 둔다 — 미룬 알림(5-2)을 10분 기다리지 않고 손으로 울린다. 진짜 타이머도 그대로 건다(unref 를 보려고).
+const timers = [];
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...a) => { const t = realSetTimeout(fn, ms, ...a); timers.push({ fn, ms, t }); return t; };
+
 const guard = require('../dist/privacy-guard.js');
 guard.installPrivacyGuard({ ownerUserId: BOSS, botsDir: bots, registryPath: registry, keyPath, extraFiles: [extra] });
 const client = new WebClient('xoxb-test');
@@ -226,6 +231,49 @@ const tryPost = async (channel, text, method = 'postMessage', extra = {}) => {
   ok('막히면 실장 DM 에 알린다', alerts.length >= 1);
   ok('⛔ 알림에 내용이 안 실린다', alerts.every((a) => !SECRETS.some((x) => a.text.replace(/\s+/g, '').includes(x.replace(/\s+/g, '').slice(0, 8)))));
   ok('같은 봇이 잇달아 막혀도 알림은 10분에 한 번', alerts.length === 1, `${alerts.length}번`);
+}
+
+// ── 5-2. 간격 안에 더 막힌 것은 간격이 끝날 때 한 번 알린다(더 막히지 않아도) ──
+{
+  const GAP = 10 * 60 * 1000;
+  const mine = () => sent.filter((s) => s.channel === `D-${BOSS}` && /보내려다 차단됨/.test(s.text ?? ''));
+  const waits = () => timers.filter((t) => t.ms > GAP / 2 && t.ms <= GAP);
+  const fire = async (t) => { clearTimeout(t.t); await t.fn(); await new Promise((r) => setImmediate(r)); };
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    const blocks = logged.filter((l) => l.includes('막음 — ')).length;   // 지금까지 막힌 수(첫 알림에 실린 것 포함)
+    const w = waits();
+    ok('미뤄 둔 것이 있으면 간격 끝에 알릴 타이머가 하나만 걸린다', w.length === 1, `${w.length}개`);
+    ok('그 타이머는 봇이 꺼지는 것을 붙잡지 않는다(unref)', w.length > 0 && w.every((t) => t.t.hasRef() === false));
+    clock += GAP + 1;
+    for (const t of w) await fire(t);
+    const a = mine();
+    ok('간격이 끝나면 더 막히지 않아도 그사이 막힌 수를 알린다', a.length === 2 && a[1].text.includes(`앞 알림 뒤 ${blocks - 2}번 더 차단`),
+      `${a.length}통 · 막힘 ${blocks}`);
+    for (const t of w) await t.fn();
+    ok('한 번 알린 뒤 되풀이하지 않는다', mine().length === 2 && waits().length === w.length, `${mine().length}통`);
+
+    clock += 60 * 1000;
+    await tryPost('C1', NOTE_A);
+    ok('그 알림 뒤 10분 안에 또 막히면 바로 알리지 않고 다시 미룬다', mine().length === 2 && waits().length === w.length + 1,
+      `${mine().length}통 · 타이머 ${waits().length}`);
+    const w2 = waits().at(-1);
+    ok('미룬 알림은 앞 알림에서 10분 뒤', w2 && Math.abs(w2.ms - (GAP - 60 * 1000)) < 5, `${w2?.ms}`);
+    clock += GAP;
+    if (w2) await fire(w2);
+    const b = mine();
+    ok('하나만 미뤘으면 그 하나를 알린다(더 막힌 수는 안 붙음)', b.length === 3 && !/번 더 차단/.test(b[2].text), `${b.length}통`);
+
+    clock += GAP + 1;
+    const n = waits().length;
+    await tryPost('C1', NOTE_A);
+    ok('10분이 지난 뒤 막히면 바로 알리고 타이머는 안 건다', mine().length === 4 && waits().length === n, `${mine().length}통`);
+    ok('⛔ 미뤘다 보낸 알림에도 내용이 안 실린다', mine().every((x) => !SECRETS.some((s) => x.text.replace(/\s+/g, '').includes(s.replace(/\s+/g, '').slice(0, 8)))));
+  } finally {
+    Date.now = realNow;
+  }
 }
 
 // ── 6. 로그 ──────────────────────────────────────────────────────────────
