@@ -55,7 +55,14 @@ export class LunchPoller {
     }
   }
 
-  /** Weekend or Korean public holiday — the office is closed, so no lunch run. */
+  /**
+   * Weekend or Korean public holiday — the office is closed, so no lunch run.
+   *
+   * **쉬는 날 정본(`offDays()`)을 여기에 더하지 않는다**(2026-12-29 확인) — 그 목록에는 법정 공휴일이 아닌 날도
+   * 들어 있고, 이 봇은 부서 점심 모집이라 그날도 돌아야 한다. `date-holidays` 가 모르는 대체공휴일(2027년 첫 날은 5/3)은
+   * 스크립트가 스스로 거른다 — `lunch_bot.py` 의 `cmd_tick` 이 법정 공휴일 정본(`offdays.py --statutory`)과 회사만 쉬는 날을 본다.
+   * 그날 여기서 하는 것은 곧 끝나는 스크립트를 부르는 것뿐이다.
+   */
   private isNonWorkingDay(date: Date): string | null {
     const day = date.getDay();
     if (day === 0) return 'Sunday';
