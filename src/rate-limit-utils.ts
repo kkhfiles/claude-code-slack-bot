@@ -155,6 +155,8 @@ export function stripEventNames(text: string): string {
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** 해 없는 날짜가 이보다 뒤면 지난해로 읽는다 — 한도는 길어야 이레 뒤에 풀린다. */
+const HALF_YEAR_MS = 183 * 86_400_000;
 
 /** 그 시각대가 UTC 보다 몇 밀리초 앞서나. 시각대를 모르면 이 PC 의 것을 쓴다. */
 function tzOffsetMs(tz: string | undefined, atMs: number): number {
@@ -177,7 +179,7 @@ function tzOffsetMs(tz: string | undefined, atMs: number): number {
  * 글에 적힌 「풀리는 시각」을 epoch 초로. 못 읽으면 `null`.
  *
  * - `resets 4:10pm (Asia/Seoul)` · `resets 1pm` — 오늘 그 시각, 이미 지났으면 내일
- * - `resets Oct 5, 10am (Asia/Seoul)` — 그 날짜(하루 넘게 지났으면 내년)
+ * - `resets Oct 5, 10am (Asia/Seoul)` — 그 날짜(하루 넘게 지났으면 내년 · 반년 넘게 뒤면 지난해 — 1/1 에 읽은 「Dec 31」)
  * - `retry after 30` (초) · `in 5 minutes`
  */
 export function parseResetAt(text: string, nowMs: number = Date.now()): number | null {
@@ -191,8 +193,11 @@ export function parseResetAt(text: string, nowMs: number = Date.now()): number |
     const year = wall.getUTCFullYear();
     const mi = mon ? MONTHS.indexOf(mon.toLowerCase()) : -1;
     if (mi >= 0) {
-      let t = Date.UTC(year, mi, Number(day), hour, min) - off;
-      if (t <= nowMs - 86_400_000) t = Date.UTC(year + 1, mi, Number(day), hour, min) - off;
+      const at = (y: number): number => Date.UTC(y, mi, Number(day), hour, min) - off;
+      let t = at(year);
+      // 글에 해가 없다 — 반년 넘게 뒤면 해가 바뀐 뒤에 읽은 지난해 날짜다(안 그러면 한 해를 막힘으로 적는다)
+      if (t > nowMs + HALF_YEAR_MS) t = at(year - 1);
+      else if (t <= nowMs - 86_400_000) t = at(year + 1);
       return Math.floor(t / 1000);
     }
     let t = Date.UTC(year, wall.getUTCMonth(), wall.getUTCDate(), hour, min) - off;
@@ -276,7 +281,7 @@ const CODEX_USAGE_PATTERN = new RegExp([
  * codex 글에 적힌 「풀리는 시각」 — epoch 초. 못 읽으면 `null`.
  *
  * - `try again at 3:45 PM` — 이 PC 시각대로 오늘(지났으면 내일) · codex 가 같은 PC 시각으로 적는다
- * - `try again at Oct 5th, 2026 3:45 PM` — 그 날짜
+ * - `try again at Oct 5th, 2026 3:45 PM` — 그 날짜 · 해가 없으면 Claude 글과 같게(하루 넘게 지났으면 내년 · 반년 넘게 뒤면 지난해)
  * - `try again in 2 hours 5 minutes` · `in 3 days 1 hour` — 더한 값
  * - `"resets_at": 1789534414` · `"resets_in_seconds": 1200` — 서버 글이 그대로 실려 올 때
  * - 그 밖은 Claude 와 같은 규칙(`parseResetAt` · `retry after N` 등)
@@ -297,8 +302,12 @@ export function parseCodexResetAt(text: string, nowMs: number = Date.now()): num
     const now = new Date(nowMs);
     const mi = mon ? MONTHS.indexOf(mon.toLowerCase()) : -1;
     if (mi >= 0) {
-      const t = new Date(year ? Number(year) : now.getFullYear(), mi, Number(day), hour, Number(mm));
-      return Math.floor(t.getTime() / 1000);
+      const at = (y: number): number => new Date(y, mi, Number(day), hour, Number(mm)).getTime();
+      if (year) return Math.floor(at(Number(year)) / 1000);
+      let t = at(now.getFullYear());
+      if (t > nowMs + HALF_YEAR_MS) t = at(now.getFullYear() - 1);
+      else if (t <= nowMs - 86_400_000) t = at(now.getFullYear() + 1);
+      return Math.floor(t / 1000);
     }
     const t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, Number(mm));
     if (t.getTime() <= nowMs) t.setDate(t.getDate() + 1);

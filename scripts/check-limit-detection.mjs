@@ -133,6 +133,52 @@ eq('경고 단계는 리미트가 아니다',
      classifyCodexErrorText("You've hit your usage limit. Try again at 3:45 PM.", NOW)?.until, sec(new Date(2026, 9, 14, 15, 45)));
 }
 
+// --- 해가 바뀔 때 풀리는 날 (2026-12-29) -------------------------------------
+//
+// 한도 글의 날짜에는 해가 없다. 1/1 에 읽은 「resets Dec 31」을 그해 12/31 로 읽으면 엔진을 한 해 막는다.
+// 풀리는 날이 반년 넘게 뒤면 지난해 날짜다. codex 글도 해가 없고 지난 날이면 내년이다(12/31 에 읽은 「Jan 2」).
+{
+  const { parseResetAt, parseCodexResetAt } = require(MOD);
+  const sec = (d) => Math.floor(d.getTime() / 1000);
+  const kst = (y, mo, d, h, mi = 0) => Date.UTC(y, mo - 1, d, h - 9, mi);
+  const pst = (y, mo, d, h, mi = 0) => Date.UTC(y, mo - 1, d, h + 8, mi);   // 겨울의 로스앤젤레스
+
+  eq('1/1 에 읽은 「resets Dec 31」 — 지난해 12/31',
+     parseResetAt('resets Dec 31, 11pm (Asia/Seoul)', kst(2027, 1, 1, 0, 30)), kst(2026, 12, 31, 23) / 1000);
+  eq('1/1 에 읽은 「resets Dec 31」 — 시각대 없이 이 PC 시각',
+     parseResetAt('resets Dec 31, 11pm', new Date(2027, 0, 1, 0, 30).getTime()), sec(new Date(2026, 11, 31, 23, 0)));
+  eq('12/31 에 읽은 「resets Jan 2」 — 내년 1/2',
+     parseResetAt('resets Jan 2, 10am (Asia/Seoul)', kst(2026, 12, 31, 23)), kst(2027, 1, 2, 10) / 1000);
+  eq('12/29 에 읽은 「resets Jan 5」 — 내년 1/5',
+     parseResetAt('resets Jan 5, 10am (Asia/Seoul)', kst(2026, 12, 29, 15)), kst(2027, 1, 5, 10) / 1000);
+  eq('같은 해 며칠 뒤는 그대로',
+     parseResetAt('resets Oct 21, 10am (Asia/Seoul)', kst(2026, 10, 19, 2)), kst(2026, 10, 21, 10) / 1000);
+  // 이 PC 는 이미 새해인데 글의 시각대는 아직 12/31 — 해는 글의 시각대로 읽는다
+  eq('글의 시각대는 아직 12/31 — 그해 12/31',
+     parseResetAt('resets Dec 31, 11pm (America/Los_Angeles)', pst(2026, 12, 31, 9)), pst(2026, 12, 31, 23) / 1000);
+  eq('글의 시각대로 1/1 에 읽은 「resets Dec 31」 — 지난해',
+     parseResetAt('resets Dec 31, 11pm (America/Los_Angeles)', pst(2027, 1, 1, 0, 30)), pst(2026, 12, 31, 23) / 1000);
+  eq('글의 시각대는 이미 1/1 — 「resets Jan 1」 은 새해',
+     parseResetAt('resets Jan 1, 9am (Asia/Seoul)', Date.UTC(2026, 11, 31, 18)), kst(2027, 1, 1, 9) / 1000);
+  eq('2/28 에 읽은 「resets Feb 29」 — 윤년',
+     parseResetAt('resets Feb 29, 10am (Asia/Seoul)', kst(2028, 2, 28, 15)), kst(2028, 2, 29, 10) / 1000);
+  eq('윤년이 아닌 해의 「Feb 29」 는 3/1 로(넘어지지 않음)',
+     parseResetAt('resets Feb 29, 10am (Asia/Seoul)', kst(2027, 2, 28, 15)), kst(2027, 3, 1, 10) / 1000);
+
+  eq('codex — 12/31 에 읽은 해 없는 「Jan 2nd」 는 내년',
+     parseCodexResetAt('try again at Jan 2nd 3:45 PM.', new Date(2026, 11, 31, 15, 0).getTime()), sec(new Date(2027, 0, 2, 15, 45)));
+  eq('codex — 1/1 에 읽은 해 없는 「Dec 31st」 는 지난해',
+     parseCodexResetAt('try again at Dec 31st 11:30 PM.', new Date(2027, 0, 1, 0, 30).getTime()), sec(new Date(2026, 11, 31, 23, 30)));
+  eq('codex — 해가 적혀 있으면 적힌 대로',
+     parseCodexResetAt('try again at Jan 2nd, 2026 3:45 PM.', new Date(2026, 11, 31, 15, 0).getTime()), sec(new Date(2026, 0, 2, 15, 45)));
+  eq('codex — 같은 해 며칠 뒤는 그대로',
+     parseCodexResetAt('try again at Oct 16th 1:30 PM.', new Date(2026, 9, 14, 15, 0).getTime()), sec(new Date(2026, 9, 16, 13, 30)));
+  eq('codex — 방금 지난 시각은 내년으로 안 넘김',
+     parseCodexResetAt('try again at Dec 31st 2:00 PM.', new Date(2026, 11, 31, 15, 0).getTime()), sec(new Date(2026, 11, 31, 14, 0)));
+  eq('codex — 2/28 에 읽은 「Feb 29th」 — 윤년',
+     parseCodexResetAt('try again at Feb 29th 9:00 AM.', new Date(2028, 1, 28, 15, 0).getTime()), sec(new Date(2028, 1, 29, 9, 0)));
+}
+
 // --- 소스 구조 검사 — 옛 모양이 되돌아오는 것을 막는다 -----------------------
 //
 // 위 단위 검사는 함수 하나가 맞게 판정하는지만 본다. 부르는 쪽이 그 함수를
