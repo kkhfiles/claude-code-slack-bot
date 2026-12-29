@@ -5620,10 +5620,6 @@ export class AssistantScheduler {
       return { rateLimited: true, timedOut: false, ...base, resetsAt: result.rateLimitResetsAt };
     }
 
-    // **오류로 끝났는데 낸 것이 없으면 실패다**(2026-10-07 검토 W4) — 도구를 돌린 뒤 넘어졌거나 1차 ·
-    // 폴백이 둘 다 못 한 회차. 완료로 적던 동안 빈 임시 파일이 `no-output` 으로 저장돼, 산출물 없음이
-    // 정상인 종류에서는 정상 「변경 없음」과 구별이 안 됐고 그룹 메시지에는 완료로까지 보였다.
-    // 낸 것이 있으면 위 백스톱과 같은 까닭으로 완료다.
     // **러너 종의 해설 세션이 Claude 막힘으로 끝났으면 한도처럼 재시도 대기로**(2026-12-29) — 구독 접근 막힘(결제 끝남)과 로그인
     // 거절의 첫 회차. 러너 종은 러너 끝을 모르면 폴백을 안 해(`analysisFallbackScope`) 보통 실패로 끝났고 재시도도 없었다.
     // 풀리는 시각은 모른다(구독 멈춤의 `until` 은 풀리는 때가 아니다) — 지금 시각을 주어 5분 뒤 다시 본다. 그때도 막혀 있으면
@@ -5636,6 +5632,10 @@ export class AssistantScheduler {
                resetsAt: Math.floor(Date.now() / 1000) };
     }
 
+    // **오류로 끝났는데 낸 것이 없으면 실패다**(2026-10-07 검토 W4) — 도구를 돌린 뒤 넘어졌거나 1차 ·
+    // 폴백이 둘 다 못 한 회차. 완료로 적던 동안 빈 임시 파일이 `no-output` 으로 저장돼, 산출물 없음이
+    // 정상인 종류에서는 정상 「변경 없음」과 구별이 안 됐고 그룹 메시지에는 완료로까지 보였다.
+    // 낸 것이 있으면 위 백스톱과 같은 까닭으로 완료다.
     if (result.isError && !produced) {
       return { rateLimited: false, timedOut: false, failed: result.subtype || 'error', ...base };
     }
