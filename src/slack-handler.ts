@@ -20,7 +20,7 @@ import { CalendarPoller } from './calendar-poller';
 import { config } from './config';
 import { Locale, t, formatTime, formatDateTime, getHelpText as getHelpTextI18n } from './messages';
 import { getVersionInfo, checkForUpdates } from './version';
-import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil, isLimitNotice, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
+import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil, isClaudeLoginFailure, isLimitNotice, isLoginFailureText, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
 import { stillBlocked } from './rate-limit-until';
 import { engineState, type Block, type Engine } from './engine-state';
 import { currentClaudeBlock, thrownClaudeBlock } from './engine-tap';
@@ -2542,6 +2542,10 @@ export class SlackHandler {
             if (isSubscriptionOffCode(apiError) || (errText && isSubscriptionOffText(errText))) {
               limitSeen = true;
               autoSubStop = autoSubStop ?? recordAutoSubscriptionStop(errText || `SDK 오류 ${apiError}`) ?? localSubscriptionBlock();
+            } else if (isClaudeLoginFailure(apiError, errText || '')) {
+              // 구독 Claude 의 로그인 오류 — 영어 오류 글을 안 올리고 같은 사다리로 넘긴다. 막힘은 전송 탭이 10분으로 적는다
+              limitSeen = true;
+              rateLimitMessageText = rateLimitMessageText ?? (errText || `Failed to authenticate (${apiError})`);
             }
           }
 
@@ -2695,6 +2699,12 @@ export class SlackHandler {
               // 앞서 쥔 같은 오류 글도 버린다 — 그 글에 API 오류 표시가 안 붙어 왔으면 위 어시스턴트 길이 못 거른다
               const gone = replyBuf.discard((t) => isSubscriptionOffText(t));
               if (gone.length) this.logger.info('구독 접근 막힘 글을 올리지 않습니다', { n: gone.length });
+            } else if (isClaudeLoginFailure(true, offText)) {
+              // 로그인 오류로 끝난 결과 — 오류 칸 없이 온 같은 글도 버린다(위 구독 접근 막힘과 같은 까닭)
+              limitSeen = true;
+              rateLimitMessageText = rateLimitMessageText ?? offText;
+              const gone = replyBuf.discard((t) => isLoginFailureText(t));
+              if (gone.length) this.logger.info('로그인 오류 글을 올리지 않습니다', { n: gone.length });
             }
           }
 
@@ -3018,7 +3028,7 @@ export class SlackHandler {
       // Claude 한도·과부하 글로 읽힐 때만 막힘으로 적는다(`thrownClaudeBlock`).
       const block = rateLimitMessageText
         ? currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText)
-        : this.isRateLimitError(error) ? thrownClaudeBlock(error) : null;
+        : this.isRateLimitError(error) || isLoginFailureText(String(error?.message ?? '')) ? thrownClaudeBlock(error) : null;
       turnBlock = block;
       // 새 DM 이 답 전에 끊어 터진 차례 — 오류가 아니다. 다음 차례가 앞 말씀을 이어 받았으므로 실패 표시도 안 남긴다
       // (남기면 드레인이 같은 말을 다시 돌린다 · 2026-12-15)

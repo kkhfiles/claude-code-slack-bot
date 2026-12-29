@@ -39,6 +39,30 @@ export function isSubscriptionOffCode(error: unknown): boolean {
   return error === 'oauth_org_not_allowed';
 }
 
+// **구독 Claude 의 로그인 오류**(work-assistant TSK-141.161) — 로그인 기한 말고도 토큰이 거절되면 SDK 가 오류 칸 `authentication_failed` 와
+// 아래 글을 낸다. 2026-12-24 판 실행 파일에서 뽑음 — 「Failed to authenticate. API Error: 401 …」, 「Failed to authenticate: your claude.ai
+// login expired.」, 「Failed to authenticate: OAuth token revoked. …」, 「OAuth token revoked · Please run /login」, 「Login expired · Please run
+// /login」, 「Not logged in · Please run /login」, 「Session expired. Please run /login」, 「Your session has expired. Please run /login」,
+// 「OAuth token has been revoked」. 서버 글 「OAuth token has expired」도 같은 갈래.
+// 「Not logged in」, 「Session expired」만으로는 안 본다 — 도구가 낸 글과 섞인다. 실행 파일의 글은 모두 「Please run /login」이 붙는다.
+const LOGIN_FAIL_PATTERN = /failed to authenticate|please run \/login|oauth token (?:has (?:been )?)?(?:revoked|expired)/i;
+// 월 API 크레딧 키의 오류는 뺀다 — 「Invalid API key · Fix external API key」, 「invalid x-api-key」. 그쪽은 `credit-route.ts` 가 키를 막는다
+const API_KEY_PATTERN = /api[ -]key|credit balance/i;
+
+/**
+ * 구독 Claude 의 로그인 오류인가 — **오류 표시가 붙은 것만 넣는다**(어시스턴트 메시지의 `error` 칸, 오류 결과의 글).
+ * 보통 답이 이 문구를 설명하며 쓸 수 있어 답 본문에는 쓰지 않는다. `error` 는 SDK 오류 칸 값(오류 결과면 `true`).
+ */
+export function isClaudeLoginFailure(error: unknown, text: string): boolean {
+  if (!error || API_KEY_PATTERN.test(text || '')) return false;
+  return error === 'authentication_failed' || LOGIN_FAIL_PATTERN.test(text || '');
+}
+
+/** 로그인 오류 글인가 — 오류로 끝난 차례가 앞서 쥔 같은 글을 버릴 때만 쓴다. */
+export function isLoginFailureText(text: string): boolean {
+  return LOGIN_FAIL_PATTERN.test(text || '') && !API_KEY_PATTERN.test(text || '');
+}
+
 /** 오류 결과의 글 — `result` 와 `errors[]`(SDK 의 오류 결과형은 글을 여기 담기도 한다 · 2026-12-04 독립 검토)를 함께. */
 export function resultErrorText(ev: any): string {
   const parts = [ev?.result, ...(Array.isArray(ev?.errors) ? ev.errors : [])];
@@ -78,16 +102,15 @@ export function isSessionRateLimited(r: LimitVerdictInput): boolean {
 }
 
 /**
- * 붙잡아 둔 글이 답이 아니라 막힘 글 자체인가 — 그 차례의 오류 글과 같거나, 구독 접근 막힘 글이거나, 한 줄짜리 한도 글.
- * 긴 답이 「rate limit」을 설명하는 것은 답이다(`isSessionRateLimited` 와 같은 까닭으로 길이를 본다).
+ * 붙잡아 둔 글이 답이 아니라 막힘 글 자체인가 — 그 차례의 오류 글과 같거나, 구독 접근 막힘이나 로그인 오류 글.
+ * 한도 낱말로는 안 훑는다 — 답이 「rate limit」을 설명할 수 있다(`isSessionRateLimited` 와 같은 까닭).
  */
 export function isLimitNotice(text: string, errorText?: string): boolean {
   const t = (text || '').trim();
   const e = (errorText || '').trim();
   if (!t) return true;
   if (e && (t === e || t.includes(e) || e.includes(t))) return true;
-  if (isSubscriptionOffText(t)) return true;
-  return t.length <= 200 && !t.includes('\n') && isRateLimitText(t);
+  return isSubscriptionOffText(t) || isLoginFailureText(t);
 }
 
 export function isRateLimitError(error: any): boolean {

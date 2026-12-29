@@ -15,8 +15,8 @@
  * **절대 안 던진다** — 이것은 기록이지 차례의 일부가 아니다. 터지면 WARN 한 줄만 남긴다.
  */
 import { Logger } from './logger';
-import { engineState, type Block, type Engine, type EngineState } from './engine-state';
-import { classifyClaudeErrorText, classifyClaudeEvent, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
+import { engineState, LOGIN_RETRY_SEC, type Block, type Engine, type EngineState } from './engine-state';
+import { classifyClaudeErrorText, classifyClaudeEvent, isClaudeLoginFailure, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
 import { localSubscriptionBlock, recordAutoSubscriptionStop } from './dm-fallback';
 
 const logger = new Logger('EngineTap');
@@ -57,6 +57,15 @@ export class ClaudeTap {
         recordAutoSubscriptionStop(`SDK 오류 ${ev.error}`);
         return;
       }
+      // 구독 Claude 의 로그인 오류 — 10분 막힘(auth)으로. 로그인 기한이 끝난 글은 아래 구독 멈춤 길이 맡는다
+      if (ev?.type === 'assistant' && this.engine === 'claude' && !this.blockedHere && ev.error) {
+        const text = (ev.message?.content ?? []).map((b: any) => b?.text ?? '').join(' ');
+        if (!isSubscriptionOffText(text) && isClaudeLoginFailure(ev.error, text)) {
+          this.blockedHere = true;
+          this.store.recordBlocked('claude', { kind: 'auth', retrySec: LOGIN_RETRY_SEC, why: `assistant ${ev.error} ${text}` });
+        }
+        return;
+      }
       if (ev?.type !== 'result') return;
       if (ev.is_error !== true) {
         // ⚠️ 막힌 흐름의 결과는 「됐다」가 아니다 — 거절 이벤트 뒤에도 `subtype: success` 가 온다.
@@ -69,6 +78,11 @@ export class ClaudeTap {
       if (this.engine === 'claude' && isSubscriptionOffText(errText)) {
         this.blockedHere = true;
         recordAutoSubscriptionStop(errText);
+        return;
+      }
+      if (this.engine === 'claude' && isClaudeLoginFailure(true, errText)) {
+        this.blockedHere = true;
+        this.store.recordBlocked('claude', { kind: 'auth', retrySec: LOGIN_RETRY_SEC, why: `result ${errText}` });
         return;
       }
       const c = classifyClaudeErrorText(String(ev.result ?? ''));
@@ -93,6 +107,9 @@ export function currentClaudeBlock(
 ): Block {
   const b = store.blocked('claude');
   if (b && store.isBlocked('claude')) return b;
+  if (!resetsAt && isClaudeLoginFailure(true, text ?? '')) {
+    return store.recordBlocked('claude', { kind: 'auth', retrySec: LOGIN_RETRY_SEC, why: `notice ${text ?? ''}` });
+  }
   const c = resetsAt ? { kind: 'usage' as const, until: resetsAt } : classifyClaudeErrorText(text ?? '', store.nowSec() * 1000);
   return store.recordBlocked('claude', { ...(c ?? { kind: 'unknown' as const }), why: `notice ${text ?? ''}` });
 }
@@ -112,6 +129,9 @@ export function thrownClaudeBlock(error: any, store: EngineState = engineState):
   if (isSubscriptionOffText(thrownText)) return recordAutoSubscriptionStop(thrownText) ?? localSubscriptionBlock();
   const b = store.blocked('claude');
   if (b && store.isBlocked('claude')) return b;
+  if (isClaudeLoginFailure(true, thrownText)) {
+    return store.recordBlocked('claude', { kind: 'auth', retrySec: LOGIN_RETRY_SEC, why: `thrown ${thrownText}` });
+  }
   const c = classifyClaudeErrorText(String(error?.message ?? error ?? ''), store.nowSec() * 1000);
   return c ? store.recordBlocked('claude', { ...c, why: `thrown ${String(error?.message ?? error ?? '')}` }) : null;
 }

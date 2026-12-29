@@ -93,13 +93,16 @@ export interface EngineStateData {
 }
 
 /** `why` — 막힘으로 가른 근거 글(앞 200자). 막힘 출처 기록(`.engine-blocks.jsonl`)에만 남고 상태에는 안 들어간다. */
-export interface BlockInput { kind: BlockKind; until?: number; limitType?: string; why?: string; }
+/** `retrySec` — 시각을 모르는 auth · unknown 을 다시 볼 간격(없으면 한 시간). 로그인 오류는 10분(`LOGIN_RETRY_SEC`). */
+export interface BlockInput { kind: BlockKind; until?: number; limitType?: string; why?: string; retrySec?: number; }
 
 /** 과부하 첫 대기 · 상한 — 두 배씩 늘다가 상한에서 멈춘다. */
 export const OVERLOAD_FIRST_SEC = 10 * 60;
 export const OVERLOAD_MAX_SEC = 60 * 60;
 /** 풀리는 시각을 모를 때 다시 보는 간격(auth · unknown · 시각 없는 사용량 소진). */
 export const REPROBE_SEC = 60 * 60;
+/** 구독 Claude 의 로그인 오류를 다시 볼 간격 — 토큰 갱신이나 다시 로그인으로 곧 풀릴 수 있어 한 시간을 안 기다린다. */
+export const LOGIN_RETRY_SEC = 10 * 60;
 /** 쓴 횟수를 세는 창. */
 export const USE_WINDOW_SEC = 5 * 60 * 60;
 
@@ -532,7 +535,7 @@ export class EngineState {
         };
       } else {
         // auth · unknown — 시각을 알려 주면 그것을, 아니면 한 시간 뒤에 다시 본다.
-        const until = known ? input.until! : now + REPROBE_SEC;
+        const until = known ? input.until! : now + (input.retrySec ?? REPROBE_SEC);
         next = {
           kind: input.kind,
           until: same && prev?.until ? Math.max(prev.until, until) : until,

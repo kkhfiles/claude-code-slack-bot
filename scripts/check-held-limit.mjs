@@ -100,7 +100,8 @@ try {
   // ⑧ 판정 함수 — 긴 답이 한도를 설명하는 것은 답이다
   {
     const { isLimitNotice } = T.dist('rate-limit-utils.js');
-    eq('한도 글', isLimitNotice("You've hit your limit · resets 1pm (Asia/Seoul)"), true);
+    eq('그 차례의 한도 글이 든 글', isLimitNotice("You've hit your limit · resets 1pm (Asia/Seoul) q-1123-x", "You've hit your limit · resets 1pm (Asia/Seoul)"), true);
+    eq('구독 접근 막힘 글', isLimitNotice("Claude Code can't use your Claude subscription, usually because your plan has ended"), true);
     eq('그 차례의 오류 글과 같은 글', isLimitNotice('API Error: 처음 보는 글', 'API Error: 처음 보는 글'), true);
     eq('한도를 설명하는 긴 답', isLimitNotice('어제 멈춘 까닭은 rate limit 이었어요.\n• 16시 10분에 풀렸고\n• 그 뒤 다시 돌렸어요'), false);
     eq('보통 답', isLimitNotice(X), false);
