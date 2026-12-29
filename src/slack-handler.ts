@@ -20,7 +20,7 @@ import { CalendarPoller } from './calendar-poller';
 import { config } from './config';
 import { Locale, t, formatTime, formatDateTime, getHelpText as getHelpTextI18n } from './messages';
 import { getVersionInfo, checkForUpdates } from './version';
-import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
+import { isRateLimitText as isRateLimitTextUtil, isRateLimitError as isRateLimitErrorUtil, isLimitNotice, isSubscriptionOffCode, isSubscriptionOffText, resultErrorText } from './rate-limit-utils';
 import { stillBlocked } from './rate-limit-until';
 import { engineState, type Block, type Engine } from './engine-state';
 import { currentClaudeBlock, thrownClaudeBlock } from './engine-tap';
@@ -2209,6 +2209,8 @@ export class SlackHandler {
     let limitSeen = false;
     /** 이 차례에 Claude 가 「구독 접근 막힘」을 냈으면 스스로 적은 구독 멈춤(2026-12-04 · `recordAutoSubscriptionStop`). */
     let autoSubStop: Block | null = null;
+    /** 한도에 걸렸지만 붙잡아 둔 다 쓴 답을 올렸나 — 그러면 이 차례는 답한 것으로 끝난다. */
+    let heldAnswered = false;
     /** 폴백이 끝을 맡았나(답 · 실패 표시 · 한도 안내) — 그러면 아래 예전 한도 길은 건너뛴다. */
     let fallbackDone = false;
     let turnEngine: Engine = 'claude';
@@ -2713,10 +2715,22 @@ export class SlackHandler {
       // 붙잡았는데 훅이 돌려보내지 못한 글은 그대로 올린다 — 답을 잃는 것보다 번호가 나가는 것이 낫다(`internal-labels.ts`)
       if (labelSid) {
         const leftover = finishTurn(labelTurn);
-        if (leftover.length && !limitSeen) {
-          this.logger.warn('내부 번호를 못 풀고 그대로 올립니다', { n: leftover.length });
-          for (const t of leftover) await sayAnswer(t, true);
+        // **다시 쓰는 도중 한도에 걸렸어도 붙잡아 둔 다 쓴 답은 올린다** — 예전에는 버리고 다른 엔진이 처음부터 다시 답했다.
+        // 한도 글 자체는 답이 아니다. 뒤에 도구 호출이 온 중간 글은 위에서 이미 뺐다(`forgetHeld`)
+        const limitedNow = limitSeen || !!rateLimitInfo || !!rateLimitMessageText;
+        const answers = limitedNow ? leftover.filter((t) => !isLimitNotice(t, rateLimitMessageText)) : leftover;
+        if (answers.length) {
+          this.logger.warn('내부 번호를 못 풀고 그대로 올립니다', { n: answers.length, limited: limitedNow });
+          for (const t of answers) await sayAnswer(t, true);
+          heldAnswered = limitedNow && !liveTurn.passedSelf;
         }
+      }
+      // 답이 나간 차례 — 다른 엔진으로 안 넘기고 회복 뒤 다시 돌리지도 않는다. 엔진 막힘은 그대로 적는다(다음 차례가 Claude 를 건너뜀)
+      if (heldAnswered) {
+        if (!subscriptionStop && !autoSubStop) currentClaudeBlock(rateLimitInfo?.resetsAt, rateLimitMessageText);
+        rateLimitInfo = null; rateLimitMessageText = undefined; limitSeen = false;
+        cliError = false; turnErrorText = '';
+        liveTurn.ownEnd = true;
       }
 
       // **사람이 `-stop` 으로 끊은 다시 돌리기는 버린다 — Claude 가 돌던 것도**(2026-10-15 검토). GPT · agy 칸은 이미

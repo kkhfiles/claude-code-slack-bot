@@ -77,6 +77,19 @@ export function isSessionRateLimited(r: LimitVerdictInput): boolean {
   return r.isError === true && isRateLimitText(r.text ?? '');
 }
 
+/**
+ * 붙잡아 둔 글이 답이 아니라 막힘 글 자체인가 — 그 차례의 오류 글과 같거나, 구독 접근 막힘 글이거나, 한 줄짜리 한도 글.
+ * 긴 답이 「rate limit」을 설명하는 것은 답이다(`isSessionRateLimited` 와 같은 까닭으로 길이를 본다).
+ */
+export function isLimitNotice(text: string, errorText?: string): boolean {
+  const t = (text || '').trim();
+  const e = (errorText || '').trim();
+  if (!t) return true;
+  if (e && (t === e || t.includes(e) || e.includes(t))) return true;
+  if (isSubscriptionOffText(t)) return true;
+  return t.length <= 200 && !t.includes('\n') && isRateLimitText(t);
+}
+
 export function isRateLimitError(error: any): boolean {
   const msg = error?.message || '';
   return isRateLimitText(msg);
