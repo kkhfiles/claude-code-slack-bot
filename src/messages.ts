@@ -155,7 +155,7 @@ const messages: Record<string, Record<Locale, string>> = {
   'rateLimit.endedThen': { en: "Once you're signed in with a new account I'll pick this up. No need to resend.", ko: '새 계정으로 로그인하시면 이 말씀부터 이어서 할게요. 다시 보내실 필요 없어요.' },
   'rateLimit.unavailable': { en: "I can't use Claude right now, so I paused.", ko: '지금은 Claude 를 쓸 수 없어 멈췄어요.' },
   'rateLimit.unavailableThen': { en: "I'll pick this up once it works again. No need to resend.", ko: '다시 쓸 수 있게 되면 이 말씀부터 이어서 할게요. 다시 보내실 필요 없어요.' },
-  'rateLimit.retryEstimate':{ en: "I'll pick it up at {{time}} ({{minutes}} min). No need to resend.", ko: '{{time}}({{minutes}}분 뒤)에 이어서 할게요. 다시 보내실 필요 없어요.' },
+  'rateLimit.retryEstimate': { en: "I'll pick it up at {{time}} ({{minutes}} min). No need to resend.", ko: '{{time}}({{minutes}}분 뒤)에 이어서 할게요. 다시 보내실 필요 없어요.' },
   'rateLimit.cancel': { en: 'Cancel', ko: '취소' },
 
   // --- Version ---

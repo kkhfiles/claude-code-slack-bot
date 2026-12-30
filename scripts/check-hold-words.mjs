@@ -3,12 +3,13 @@
  *
  *   npm run check:holdwords     (먼저 `npm run build`)
  *
- * 왜 재나 — Claude 구독이 끝나고 GPT 도 막힌 때 「지금 Claude 한도라 잠깐 멈췄어요. 15:51(60분 뒤)에 이어서 할게요」가 나갔다.
+ * 왜 재나 — 구독 멈춤이나 로그인 거절에 GPT 까지 막히면 「지금 Claude 한도라 잠깐 멈췄어요. HH:MM(60분 뒤)에 이어서 할게요」라고 했다.
  * 한도가 아니고, 60분은 다시 써 보는 간격이지 풀리는 시각이 아니다.
  *
  * 보는 것 — 끝난 때(`ended_at`)가 적혀 있고 지났을 때만 「구독이 끝나」 · 거절 글(종료와 결제 밀림을 함께 말함), 까닭만 적힌 멈춤,
  * 아직 안 온 끝난 때, 로그인 거절은 「쓸 수 없어」 · 시각을 모르면 시각 없음 · 로그인 기한, 과부하, 시각을 아는 한도는 예전 그대로 ·
- * 방에는 예전 말 · 스위치를 끄면 모두 예전 말 · 서랍 차례도 새 말.
+ * 방에는 예전 말 · 스위치를 끄면 모두 예전 말 · 서랍 차례도 새 말 · 미리 건 멈춤이 끝난 때를 넘기면 한 번 더 안내 ·
+ * ⏸ 엔진 안내도 풀리는 시각을 모르면 「풀리는 대로」.
  */
 import './lib/fresh-dist.mjs';
 import fs from 'node:fs';
@@ -74,6 +75,45 @@ try {
   eq('시각을 모르는 한도', await notices({ setup: () => T.engineState.recordBlocked('claude', { kind: 'usage' }) }),
     ['⏳ 지금 Claude 한도라 잠깐 멈췄어요. 다시 쓸 수 있게 되면 이 말씀부터 이어서 할게요. 다시 보내실 필요 없어요.']);
   eq('까닭을 모르는 막힘 — 시안 나', await notices({ setup: () => T.engineState.recordBlocked('claude', { kind: 'unknown' }) }), [UNAVAILABLE]);
+  eq('까닭을 모르는 막힘은 끝난 때가 적혀 있어도 — 시안 나', await (async () => {
+    // 멈춤이 풀린 뒤 적힌 옛 끝난 때 대신, 엔진 상태의 unknown 이 이 차례의 막힘인 경우를 손잡이에 바로 넣어 본다
+    T.reset({ fallback: true });
+    turn(true);
+    stop({ ended_at: now() - 10 });
+    const t = T.makeHandler();
+    await t.h.handleRateLimitUI('D_DM', '1.1', '', { kind: 'unknown', until: now() + 3600, since: now(), untilKnown: false }, 'ko', t.say);
+    return t.posts.map((p) => p.text);
+  })(), [UNAVAILABLE]);
+  // 미리 건 멈춤 — 끝나기 전 두 번(한 번만 안내), 끝난 뒤 두 번(새로 한 번)
+  {
+    T.reset({ fallback: true, codex: 'usage-stderr' });
+    turn(true);
+    const t = T.makeHandler();
+    stop({ ended_at: now() + 3600 });
+    await t.dm('하나'); await t.dm('둘');
+    stop({ ended_at: now() - 10, at: JSON.parse(fs.readFileSync(T.subStops, 'utf-8')).claude.at });
+    await t.dm('셋'); await t.dm('넷');
+    eq('★ 끝난 때를 넘기면 그 말로 한 번 더', t.posts.map((p) => p.text).filter((x) => String(x).startsWith('⏳')), [UNAVAILABLE, ENDED]);
+  }
+  // ⏸ 엔진 안내 — 다 막힌 때의 시각
+  {
+    const { EngineNotice } = T.dist('engine-notice.js');
+    const pause = async (on, claude) => {
+      T.reset({ fallback: true });
+      turn(on);
+      T.engineState.recordBlocked('claude', claude);
+      T.engineState.recordBlocked('codex', { kind: 'usage', until: now() + 9000 });
+      const out = [];
+      await new EngineNotice({ store: T.engineState, ladder: () => ['claude', 'codex'], enabled: () => true,
+        post: async (x) => { out.push(x); }, log: { info() {}, warn(m, e) { T.fails.push(`${m} ${JSON.stringify(e)}`); } } }).check();
+      return out.join('');
+    };
+    const guess = { kind: 'auth', retrySec: 600 };
+    ok('★ ⏸ — 로그인 거절이면 시각 없이', /모아 둘게요\. 풀리는 대로 차례대로/.test(await pause(true, guess)));
+    ok('⏸ — 끄면 예전처럼 시각', /\d{2}:\d{2}에 풀리면/.test(await pause(false, guess)));
+    ok('⏸ — 풀리는 시각을 알면 그대로', /\d{2}:\d{2}에 풀리면/.test(await pause(true, { kind: 'usage', until: now() + 3600 })));
+    ok('⏸ — 과부하는 그대로', /\d{2}:\d{2}에 풀리면/.test(await pause(true, { kind: 'overload' })));
+  }
   // ⑤ 서랍과 메일 차례 — 같은 비서 DM
   eq('서랍 차례', await notices({ setup: () => stop({ ended_at: now() - 10 }), text: `[서랍 차례 ${'a'.repeat(32)}]\n오늘 할 일 알려 줘`,
     extra: { pushed: true, drawer: true } }), [ENDED]);

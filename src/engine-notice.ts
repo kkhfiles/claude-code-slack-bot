@@ -19,6 +19,7 @@ import * as path from 'path';
 import { Logger } from './logger';
 import { engineState, ENGINES, type Engine, type EngineState, type EngineStateData } from './engine-state';
 import { DM_LADDER_AGY } from './engine-ladder';
+import { SUB_END_WORDS, controlOn } from './control-switch';
 
 export type Rung = Engine | 'none';
 const RUNGS: readonly Rung[] = [...ENGINES, 'none'];
@@ -158,16 +159,21 @@ function blockedOne(st: EngineStateData, e: Engine, nowSec: number): { because: 
  *
  * - 내려감 — 「🔁 <막힌 것> — <다음 엔진>로 이어 갑니다」 · 다 막히면 「⏸ …」(가장 빠른 회복 시각)
  * - 올라감 — 「✅ <돌아온 엔진> 회복 — …」 · Claude 로 돌아오면 「돌아왔습니다」
+ *
+ * `knownOnly`(스위치 `sub_end_words`) — 다 막혔을 때 가장 이른 시각이 풀리는 시각이 아니라 다시 써 보는 간격이면(로그인 거절,
+ * 까닭 모름, 시각 없는 한도) 시각 대신 「풀리는 대로」. 과부하는 봇이 정한 다시 볼 시각이라 그대로 적는다.
  */
 export function composeTransition(
   from: Rung, to: Rung, st: EngineStateData, labels: ModelLabels, nowSec: number,
-  ladder: readonly Engine[] = DM_LADDER_AGY,
+  ladder: readonly Engine[] = DM_LADDER_AGY, knownOnly = false,
 ): string | null {
   if (from === to) return null;
   if (to === 'none') {
-    const next = ladder.map((e) => activeBlock(st, e, nowSec)?.until ?? null)
-      .filter((u): u is number => u !== null)
-      .sort((a, b) => a - b)[0];
+    const first = ladder.map((e) => activeBlock(st, e, nowSec))
+      .filter((b): b is NonNullable<typeof b> => !!b)
+      .sort((a, b) => (a.until ?? 0) - (b.until ?? 0))[0];
+    const guess = knownOnly && first && !first.untilKnown && first.kind !== 'overload';
+    const next = guess ? undefined : first?.until ?? undefined;
     const when = next !== undefined ? `${formatKst(next)}에 풀리면` : '풀리는 대로';
     return `⏸ 지금은 모든 엔진이 막혀서 받은 말씀은 모아 둘게요. ${when} 차례대로 처리해요. 다시 보내실 필요 없어요.`;
   }
@@ -321,7 +327,7 @@ export class EngineNotice {
         this.log.info('밤이라 차례 밖의 엔진 안내를 미룹니다', { from: last, to: rung });
         return null;
       }
-      const line = composeTransition(last, rung, st, (this.opts.labels ?? loadModelLabels)(), now, ladder);
+      const line = composeTransition(last, rung, st, (this.opts.labels ?? loadModelLabels)(), now, ladder, controlOn(SUB_END_WORDS));
       this.store.setLadder(rung, `${last}>${rung}`);
       if (!line) return null;
       if (!this.enabled) {

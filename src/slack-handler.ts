@@ -3437,7 +3437,10 @@ export class SlackHandler {
     // 열쇠는 **막힘이 시작된 시각**이다 — 풀리는 시각으로 잡으면 과부하가 이어질 때마다(10 → 20 → 40분)
     // 시각이 늘어 안내가 다시 나갔다. 같은 구간이면 한 번 · 풀렸다 다시 막히면 그때 한 번.
     // 로그인이 끝난 동안 **사람이 하신 말씀에는 매번** 답한다 — 앞 안내를 메일 차례가 이미 썼으면 「Claude 연결 멈췄니」에 손만 든다.
-    if (!engineState.noticeOnce(`claude:${block.kind}:${block.since}`) && (!login || pushed)) {
+    // 미리 건 구독 멈춤이 끝난 때를 넘기면 하실 일이 달라지므로 새 구간으로 센다 — 앞의 「쓸 수 없어」가 이 안내를 막지 않게.
+    const words = !login && channel === config.assistant.dmChannel && controlOn(SUB_END_WORDS);
+    const ended = words && block.kind === 'auth' && claudeSubscriptionEnded();
+    if (!engineState.noticeOnce(`claude:${block.kind}:${block.since}${ended ? ':ended' : ''}`) && (!login || pushed)) {
       this.logger.info('한도 안내는 이미 올렸습니다 — 손만 듭니다');
       if (messageTs) {
         await this.app.client.reactions.add({ channel, timestamp: messageTs, name: 'raised_hand' })
@@ -3458,11 +3461,10 @@ export class SlackHandler {
     // 과부하는 한도가 아니다 — 같은 「한도에 도달」로 쓰면 사람이 사용량을 다 쓴 줄 안다.
     let head = t(login ? 'rateLimit.login' : block.kind === 'overload' ? 'rateLimit.overloaded' : 'rateLimit.reached', locale);
     let eta = login ? t('rateLimit.loginThen', locale) : t('rateLimit.retryEstimate', locale, { time: retryTimeStr, minutes: Math.round(retryAfterSec / 60) });
-    // **한도가 아닌 멈춤을 한도라 하지 않는다**(스위치 `sub_end_words` · work-assistant TSK-141.242) — 구독이 끝나 멈춘 때도
-    // 「한도라 … 60분 뒤」가 나갔다. 비서 DM(서랍, 메일, 판 차례도 이 채널)에서만 — 방에는 구독 사정을 안 적는다.
-    if (!login && channel === config.assistant.dmChannel && controlOn(SUB_END_WORDS)) {
+    // **한도가 아닌 멈춤을 한도라 하지 않는다**(스위치 `sub_end_words` · work-assistant TSK-141.242) — 구독 멈춤에도 「한도라 …
+    // 60분 뒤」라고 했다. 비서 DM(서랍, 메일, 판 차례도 이 채널)에서만 — 방에는 구독 사정을 안 적는다.
+    if (words) {
       if (block.kind === 'auth' || block.kind === 'unknown') {
-        const ended = block.kind === 'auth' && claudeSubscriptionEnded();
         head = t(ended ? 'rateLimit.ended' : 'rateLimit.unavailable', locale);
         eta = t(ended ? 'rateLimit.endedThen' : 'rateLimit.unavailableThen', locale);
       } else if (block.kind === 'usage' && !block.untilKnown) {
