@@ -151,6 +151,17 @@ try {
   stop({ ended_at: now() - 10 });
   recordAutoSubscriptionStop(SUB_OFF);
   eq('사람이 적은 끝난 때를 봇이 안 지움', claudeSubscriptionEnded(), true);
+  // 사람이 적은 멈춤의 기한이 지난 뒤 Claude 가 또 거절 — 그사이 된 적이 없으면 여전히 끝난 구독이다
+  for (const [name, okAt, text, want] of [['된 적 없음', null, SUB_OFF, true], ['끝나기 전에만 됨', -100, SUB_OFF, true],
+    ['끝난 뒤에 됨(새 구독)', -5, SUB_OFF, false], ['로그인 기한 글', null, LOGIN_END, false]]) {
+    T.reset({ fallback: true });
+    if (okAt !== null) fs.writeFileSync(T.ENV.ENGINE_STATE_FILE, JSON.stringify({ v: 1, engines: { claude: { blocked: null, lastOkAt: now() + okAt, uses: [] } } }), 'utf-8');
+    stop({ ended_at: now() - 50, until: now() - 1 });
+    recordAutoSubscriptionStop(text);
+    eq(`★ 기한이 지난 뒤 또 거절 — ${name}`, claudeSubscriptionEnded(), want);
+    recordAutoSubscriptionStop(text);
+    eq(`이어서 또 거절 — ${name}`, claudeSubscriptionEnded(), want);
+  }
 } catch (err) {
   T.fails.push(`검사가 터짐 — ${err?.stack ?? err}`);
 }

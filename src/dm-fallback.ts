@@ -100,6 +100,8 @@ export function localSubscriptionBlock(now = Date.now() / 1000): Block {
  * - **엔진 연습(`subscription`)이 낸 글이면** 연습이 끝나는 시각까지만, 알림 없이(`drillBlockUntil`)
  * - **로그인 기한이 끝난 글이면**(2026-12-25) `login` 표시를 달고 알림은 안 부른다 — 로그인 안내는 한 시간 점검(`checkTokenHealth`)과
  *   세나 점검(`sena_login.py`)의 몫이다. 다시 로그인하시면 `clearLoginStop` 이 바로 걷는다
+ * - **끝난 때(`ended_at`)는 이어 둔다** — 사람이 적은 멈춤의 기한이 지난 뒤 또 거절된 것이고 끝난 뒤로 Claude 가 된 적이 없을 때만.
+ *   그사이 됐으면 새 구독이라 앞의 끝난 때는 이번 까닭이 아니다. 로그인 기한이 끝난 글은 그 말이 따로 있어 안 이어 둔다
  * - **절대 안 던진다** — 못 적으면 null(부르는 쪽은 `localSubscriptionBlock` 으로 이 차례만 넘김)
  */
 export function recordAutoSubscriptionStop(text: string, now = Date.now() / 1000, dir = stateDir()): Block | null {
@@ -118,8 +120,10 @@ export function recordAutoSubscriptionStop(text: string, now = Date.now() / 1000
       let until = Math.max(now + AUTO_SUB_STOP_SEC, sameStreak ? prevUntil : 0);
       if (drill) until = Math.min(until, drillBlockUntil(Math.floor(now)));
       const notified = sameStreak && prev.notified === true;
+      const endedAt = !login && Number.isFinite(prev?.ended_at) && prev.ended_at <= now
+        && (engineState.load().engines.claude.lastOkAt ?? 0) <= prev.ended_at ? prev.ended_at : null;
       all.claude = { until, why: `자동 — Claude ${login ? '로그인 끝남' : '구독 접근 막힘'} 글(${String(text).trim().slice(0, 120)})`, at: now, since, auto: true,
-        ...(login ? { login: true } : {}),
+        ...(login ? { login: true } : {}), ...(endedAt !== null ? { ended_at: endedAt } : {}),
         ...(notified || drill ? { notified: true } : {}) };
       return { write: true, out: { block: { kind: 'auth', until, since, untilKnown: false } as Block, notify: !notified && !drill && !login } };
     });
@@ -146,7 +150,7 @@ export function claudeLoginStopped(now = Date.now() / 1000, dir = stateDir()): b
 /**
  * 지금 멈춤이 **구독이 끝난 것**이라고 확실히 적혀 있나 — `stanley_send.py --sub-stop claude --ended <끝난 때>` 가 적은 `ended_at` 이
  * 지났을 때만. Claude 가 내는 거절 글은 「plan has ended or a payment is past due」라 종료와 결제 밀림을 못 가르므로 봇이 스스로
- * 적은 멈춤은 늘 거짓이다. 못 읽어도 거짓(까닭을 모르는 쪽 말을 쓴다).
+ * 적은 멈춤은 사람이 적어 둔 끝난 때를 이어받은 것만 참이다. 못 읽어도 거짓(까닭을 모르는 쪽 말을 쓴다).
  */
 export function claudeSubscriptionEnded(now = Date.now() / 1000, dir = stateDir()): boolean {
   try {
