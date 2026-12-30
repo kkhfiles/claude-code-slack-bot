@@ -3438,8 +3438,10 @@ export class SlackHandler {
     // 시각이 늘어 안내가 다시 나갔다. 같은 구간이면 한 번 · 풀렸다 다시 막히면 그때 한 번.
     // 로그인이 끝난 동안 **사람이 하신 말씀에는 매번** 답한다 — 앞 안내를 메일 차례가 이미 썼으면 「Claude 연결 멈췄니」에 손만 든다.
     // 미리 건 구독 멈춤이 끝난 때를 넘기면 하실 일이 달라지므로 새 구간으로 센다 — 앞의 「쓸 수 없어」가 이 안내를 막지 않게.
-    const words = !login && channel === config.assistant.dmChannel && controlOn(SUB_END_WORDS);
-    const ended = words && block.kind === 'auth' && claudeSubscriptionEnded();
+    // 열쇠는 방과 비서 DM 이 같게(문구만 채널로 가름) — 기억이 하나라 열쇠가 다르면 번갈아 올 때마다 안내가 되풀이된다.
+    const on = !login && controlOn(SUB_END_WORDS);
+    const words = on && channel === config.assistant.dmChannel;
+    const ended = on && block.kind === 'auth' && claudeSubscriptionEnded();
     if (!engineState.noticeOnce(`claude:${block.kind}:${block.since}${ended ? ':ended' : ''}`) && (!login || pushed)) {
       this.logger.info('한도 안내는 이미 올렸습니다 — 손만 듭니다');
       if (messageTs) {

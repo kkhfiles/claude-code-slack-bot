@@ -95,6 +95,16 @@ try {
     await t.dm('셋'); await t.dm('넷');
     eq('★ 끝난 때를 넘기면 그 말로 한 번 더', t.posts.map((p) => p.text).filter((x) => String(x).startsWith('⏳')), [UNAVAILABLE, ENDED]);
   }
+  // 방과 비서 DM 에 번갈아 와도 안내는 한 번
+  {
+    T.reset({ fallback: true });
+    turn(true);
+    stop({ ended_at: now() - 10 });
+    const t = T.makeHandler();
+    const block = { kind: 'auth', until: now() + 3600, since: now(), untilKnown: false };
+    for (const ch of ['D_DM', 'C_ROOM', 'D_DM', 'C_ROOM']) await t.h.handleRateLimitUI(ch, '1.1', '', block, 'ko', t.say);
+    eq('방과 DM 이 번갈아도 안내 한 번', t.posts.map((p) => p.text), [ENDED]);
+  }
   // ⏸ 엔진 안내 — 다 막힌 때의 시각
   {
     const { EngineNotice } = T.dist('engine-notice.js');
