@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { asksTodayPlan } = createRequire(import.meta.url)(path.join(ROOT, 'dist', 'today-due.js'));
+const { asksTodayPlan, missingTodayDue } = createRequire(import.meta.url)(path.join(ROOT, 'dist', 'today-due.js'));
 
 const YES = [
   // 전부터 — 묻는 말, 두 줄 넘는 목록
@@ -39,6 +39,52 @@ const NO = [
 ];
 const bad = [...YES.filter((t) => !asksTodayPlan(t)).map((t) => `걸려야 하는데 안 걸림 — ${t}`),
   ...NO.filter((t) => asksTodayPlan(t)).map((t) => `안 걸려야 하는데 걸림 — ${t.slice(0, 60)}`)];
+
+// 앞 답에 이미 나온 업무를 또 알리지 않는가 — [제목, 말씀, 답, 알려야 하나]. 애매하면 알리는 쪽이 맞다.
+const TITLE = '김하늘 전임에게 답하기 — 홍보용 MCP 서버 반영 여부';
+const DUE = [
+  // 12/24 12:48 — 말 순서만 바꿔 적은 업무를 또 알렸다(이름만 바꿈)
+  [TITLE, '', '    ◦ 김하늘 전임에게 홍보용 MCP 서버 반영 여부 답하기: 김하늘 전임은 오후 반차', false],
+  [TITLE, '', '• *김하늘 전임께* 홍보용 MCP 서버의 반영 여부를 답하기', false],
+  [TITLE, '오늘 홍보용 MCP 서버 반영 여부 김하늘 전임에게 답하기, 산책', '네', false],
+  ['견적서 검토', '', '• 견적서를 검토', false],
+  ['견적서 검토', '', '• 견적서 검토: 오전에 하시면 됩니다', false],
+  // 비슷하지만 다른 일이거나 애매하다
+  [TITLE, '', '• 이바다 전임에게 홍보용 MCP 서버 반영 여부 답하기', true],
+  [TITLE, '', '• 김하늘 전임에게 홍보용 MCP 서버 일정 답하기', true],
+  [TITLE, '', '• 김하늘 전임에게 답하기\n• 홍보용 MCP 서버 반영 여부', true],
+  ['견적서 검토', '', '• 견적서 보내기, 검토 회의', true],
+  ['견적서 검토', '', '• 견적서, 검토 회의', true],
+  ['견적서 검토', '', '• 검토 견적서 양식 만들기', true],
+  ['견적서 검토', '', '• 견적서 보내고 계약서 검토', true],
+  ['자료를 본사에서 지사로 옮기기', '', '• 자료를 지사에서 본사로 옮기기', true],
+  ['2027 상반기 목표 정하기 회의', '', '• 2026 상반기 목표 정하기 회의', true],
+  ['정기 모임 준비', '', '• 모임 대화방 마무리 인사', true],
+  // 독립 검토(12/31)가 찾은 것 — 낱말 끝 글자, 바뀐 순서, 기호만 다른 딴 일
+  ['설계도 검토', '', '• 설계 검토는 오후에 하시면 됩니다', true],
+  ['견적가 검토', '', '• 견적 검토', true],
+  ['앱 1.2 배포 준비', '', '• 앱 2.1 배포 준비', true],
+  ['서버 점검 전 백업 확인', '', '• 백업 서버 점검 전 확인', true],
+  ['영업팀의 개발팀 지원 계획', '', '• 개발팀의 영업팀 지원 계획', true],
+  ['신입이 멘토를 평가하기', '', '• 신입을 멘토가 평가하기', true],
+  ['C++ 교육 자료 만들기', '', '• C# 교육 자료 만들기', true],
+  ['견적서 검토', '', '• 견적서 / 검토 회의 참석', true],
+  ['견적서 검토', '', '• 견적서의 검토 양식 만들기', true],
+  ['12월 정산', '', '• 1~2월 정산', true],
+  ['디자인 검토 — 계약서', '', '• 디자인 계약서 검토', true],
+  ['견적서 검토', '', '• 견적서 (검토 회의는 따로)', true],
+  ['부서 봇 — 시트 교대 · 간식', '', '• *부서 봇 — 시트 교대·간식(TSK-9)* 기록에 남김', false],
+];
+for (const [title, request, answer, tell] of DUE) {
+  if (!!missingTodayDue([{ id: 'TSK-1', title, kind: 'soft' }], request, answer) !== tell) {
+    bad.push(`${tell ? '알려야 하는데 뺌' : '이미 나왔는데 또 알림'} — ${title} / ${(request + answer).trim()}`);
+  }
+}
+// 초벌이 준비된 업무는 답이 초벌까지 말해야 나온 것이다
+const withDraft = [{ id: 'TSK-1', title: TITLE, kind: 'soft', draft: '답장 초벌' }];
+if (!missingTodayDue(withDraft, '', DUE[0][2])) bad.push('초벌을 안 말했는데 뺌');
+if (missingTodayDue(withDraft, '', `• ${TITLE}\n• 답장 초벌: 준비 완료`)) bad.push('초벌까지 말했는데 또 알림');
+
 for (const b of bad) console.log('  ✗ ' + b);
-console.log(bad.length ? `실패 ${bad.length}건` : `통과 ${YES.length + NO.length}개 — 오늘 할 일을 말씀하셨는지`);
+console.log(bad.length ? `실패 ${bad.length}건` : `통과 ${YES.length + NO.length + DUE.length + 2}개 — 오늘 할 일을 말씀하셨는지, 이미 나온 업무를 또 알리지 않는지`);
 process.exit(bad.length ? 1 : 0);

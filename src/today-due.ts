@@ -62,15 +62,43 @@ export function todayDueNote(rows: DueWork[]): string {
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const slackEscape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/**
+ * 낱말과 기호로 나누고, 떼어도 뜻이 안 바뀌는 조사만 뗀다. 「설계도, 견적가」처럼 낱말 끝일 수 있는 「도, 가, 이」와 방향을 가르는
+ * 「에서, 로」는 둔다. 쉼표와 빗금 같은 기호도 하나로 세어, 끊어 적은 두 일이 한 업무로 이어지지 않는다.
+ */
+const words = (text: string) => (compact(text).replace(/\*/g, ' ')
+  .match(/[\p{L}\p{N}][\p{L}\p{N}+#]*(?:\.\p{N}+)*|[^\s\p{L}\p{N}]/gu) ?? []).map((word) => word
+  .replace(/^([가-힣]{2,})(?:께|한테)$/, '$1에게')
+  .replace(/^([가-힣]{2,})[은는을를의]$/, '$1'));
+
+/**
+ * 말 순서나 조사만 다르게 적은 같은 업무인가(12/24 — 앞 답에 나온 업무를 또 알림). 순서는 「앞 — 뒤」 꼴 제목의 두 토막이 바뀐 것과
+ * 「누구에게 답하기 — 무엇」의 끝말이 맨 뒤로 간 것만 받고, 뒤에 낱말이 더 붙으면(「견적서의 검토 양식」) 딴 일로 본다.
+ * 빠진 업무를 말없이 빼는 쪽이 더 나빠서 그 밖은 애매한 것으로 보고 알린다.
+ */
+function saysTitle(lines: string[][], title: string): boolean {
+  const orders = [words(title)];
+  const [head, ...rest] = title.split(/\s[—–-]\s/).map(words);
+  const tail = rest.flat();
+  if (head.length && tail.length) {
+    orders.push([...head, ...tail], [...tail, ...head]);
+    if (head.slice(0, -1).some((word) => word.endsWith('에게'))) orders.push([...head.slice(0, -1), ...tail, ...head.slice(-1)]);
+  }
+  return orders.some((order) => order.length > 1 && lines.some((line) =>
+    line.some((_, i) => order.every((word, j) => line[i + j] === word) && !/^[\p{L}\p{N}]/u.test(line[i + order.length] ?? ''))));
+}
+
 export function missingTodayDue(rows: DueWork[], request: string, answer: string): string {
   const mentioned = new Set([...`${request}\n${answer}`.matchAll(/\bTSK-\d+\b/gi)].map(([id]) => id.toUpperCase()));
   const combined = compact(`${request}\n${answer}`);
+  const lines = `${request}\n${answer}`.split('\n').map(words);
   const answerLines = answer.split('\n').map(compact);
   const ready = /(?:초벌|초안).*?(?:준비\s*(?:완료|됐|되었)|완성했|완성됐)/;
   const uncertain = /아직|미완료|미확인|여부|확인\s*필요/;
   const missing = rows.filter((row) => {
     const title = compact(row.title);
-    if (!row.draft) return !mentioned.has(row.id.toUpperCase()) && !combined.includes(title);
+    if (!row.draft) return !mentioned.has(row.id.toUpperCase()) && !combined.includes(title)
+      && !saysTitle(lines, row.title);
     const draft = compact(row.draft);
     return !answerLines.some((line) => ready.test(line) && !uncertain.test(line)
       && (line.includes(title) || line.includes(draft)));
