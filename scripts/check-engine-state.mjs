@@ -32,6 +32,7 @@ process.env.ENGINE_STATE_FILE = path.join(TMP, 'singleton.json');
 process.env.RATE_LIMIT_UNTIL_FILE = path.join(TMP, 'singleton-legacy.json');
 process.env.LLM_PLAYBOOK_MODELS = path.join(TMP, 'models.json');
 delete process.env.ENGINE_NOTICE;
+process.env.WORK_ASSISTANT_STATE = path.join(TMP, 'state');   // 이 PC 에서 켠 스위치를 안 읽게
 
 const fails = [];
 const eq = (label, got, want) => {
@@ -348,7 +349,7 @@ try {
     const un = fresh();
     eq('던진 오류: 한도·과부하 글이 아니면 막힘 없음', thrownClaudeBlock(new Error('ECONNRESET socket hang up'), un), null);
     ok('한도 안내 열쇠는 막힘이 시작된 시각 — 과부하가 늘어도 안내가 다시 안 나간다',
-      /noticeOnce\(`claude:\$\{block\.kind\}:\$\{block\.since\}`\)/.test(sh));
+      sh.includes("engineState.noticeOnce(`claude:${block.kind}:${block.since}${ended ? ':ended' : ''}`)"));
   }
 
   // ---------- 한도 안내는 구간마다 한 번 ----------
@@ -364,7 +365,7 @@ try {
     eq('지우면 같은 키도 다시 안내한다', b.noticeOnce('claude:usage:200'), true);
     const sh = fs.readFileSync(path.join(SRC, 'slack-handler.ts'), 'utf-8');
     ok('한도 안내가 엔진 상태의 키로 한 번만 올리지 않는다',
-       sh.includes('engineState.noticeOnce(`claude:${block.kind}:${block.since}`)'));
+       sh.includes("engineState.noticeOnce(`claude:${block.kind}:${block.since}${ended ? ':ended' : ''}`)"));
     ok('죽은 깃발(limitNoticed)이 남았다', !sh.includes('limitNoticed'));
   }
 
