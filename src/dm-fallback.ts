@@ -143,6 +143,20 @@ export function claudeLoginStopped(now = Date.now() / 1000, dir = stateDir()): b
   }
 }
 
+/**
+ * 지금 멈춤이 **구독이 끝난 것**이라고 확실히 적혀 있나 — `stanley_send.py --sub-stop claude --ended <끝난 때>` 가 적은 `ended_at` 이
+ * 지났을 때만. Claude 가 내는 거절 글은 「plan has ended or a payment is past due」라 종료와 결제 밀림을 못 가르므로 봇이 스스로
+ * 적은 멈춤은 늘 거짓이다. 못 읽어도 거짓(까닭을 모르는 쪽 말을 쓴다).
+ */
+export function claudeSubscriptionEnded(now = Date.now() / 1000, dir = stateDir()): boolean {
+  try {
+    const c = JSON.parse(fs.readFileSync(subStopsFile(dir), 'utf8')).claude;
+    return Number.isFinite(c?.until) && c.until > now && Number.isFinite(c.ended_at) && c.ended_at <= now;
+  } catch {
+    return false;
+  }
+}
+
 /** 다시 로그인하셨을 때 로그인 멈춤을 걷는다 — 걷었으면 참. 사람이 적은 멈춤과 구독 접근 막힘은 그대로 둔다. */
 export function clearLoginStop(dir = stateDir()): boolean {
   try {

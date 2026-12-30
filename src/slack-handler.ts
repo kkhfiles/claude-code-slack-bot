@@ -95,8 +95,8 @@ import { fallbackEligible, isAgyRung, isFallbackRung, pickAfter, pickEngine, typ
 import { CODEX_INFLIGHT_STEP, FALLBACK_TIMEOUT_MS, INCOMPLETE_LINE, NEEDS_FULL_LINE, agyMarkerLines, agyRunningStep, displayFamily,
   appendLedger, claudeSubscriptionStop, codexSteps, dmFallbackOn, fallbackEnv, dmLadder, engineStatusText, filesNote, handoverNote, isQuietReply,
   ladderBlockedMap, ledgerActiveSince, ledgerNote, ledgerServedSince, markerLines, notRunSteps, claudeApiMarkerLines, shouldMark, onAutoSubscriptionStop, recordAutoSubscriptionStop,
-  localSubscriptionBlock, markAutoSubscriptionNotified, claudeLoginStopped, clearLoginStop } from './dm-fallback';
-import { controlOn } from './control-switch';
+  localSubscriptionBlock, markAutoSubscriptionNotified, claudeLoginStopped, claudeSubscriptionEnded, clearLoginStop } from './dm-fallback';
+import { SUB_END_WORDS, controlOn } from './control-switch';
 import { isStatusMessage, markStatus, singleMessage } from './single-message';
 import { codexQuota } from './codex-quota';
 import { sameTier, serviceAgy, serviceCodex } from './model-ladder';
@@ -3456,8 +3456,19 @@ export class SlackHandler {
     ];
 
     // 과부하는 한도가 아니다 — 같은 「한도에 도달」로 쓰면 사람이 사용량을 다 쓴 줄 안다.
-    const head = t(login ? 'rateLimit.login' : block.kind === 'overload' ? 'rateLimit.overloaded' : 'rateLimit.reached', locale);
-    const eta = login ? t('rateLimit.loginThen', locale) : t('rateLimit.retryEstimate', locale, { time: retryTimeStr, minutes: Math.round(retryAfterSec / 60) });
+    let head = t(login ? 'rateLimit.login' : block.kind === 'overload' ? 'rateLimit.overloaded' : 'rateLimit.reached', locale);
+    let eta = login ? t('rateLimit.loginThen', locale) : t('rateLimit.retryEstimate', locale, { time: retryTimeStr, minutes: Math.round(retryAfterSec / 60) });
+    // **한도가 아닌 멈춤을 한도라 하지 않는다**(스위치 `sub_end_words` · work-assistant TSK-141.242) — 구독이 끝나 멈춘 때도
+    // 「한도라 … 60분 뒤」가 나갔다. 비서 DM(서랍, 메일, 판 차례도 이 채널)에서만 — 방에는 구독 사정을 안 적는다.
+    if (!login && channel === config.assistant.dmChannel && controlOn(SUB_END_WORDS)) {
+      if (block.kind === 'auth' || block.kind === 'unknown') {
+        const ended = block.kind === 'auth' && claudeSubscriptionEnded();
+        head = t(ended ? 'rateLimit.ended' : 'rateLimit.unavailable', locale);
+        eta = t(ended ? 'rateLimit.endedThen' : 'rateLimit.unavailableThen', locale);
+      } else if (block.kind === 'usage' && !block.untilKnown) {
+        eta = t('rateLimit.unavailableThen', locale);   // 한도는 맞는데 풀리는 시각을 모름
+      }
+    }
     await say({
       thread_ts: threadTs,
       text: `⏳ ${head} ${eta}`,

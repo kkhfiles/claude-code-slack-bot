@@ -198,7 +198,11 @@ Claude 칸은 번호(물음, 사고, 지시, 커밋 번호)가 든 답을 Stop �
   - 멈춤에 `login: true` 를 달고 「결제나 구독 상태」 알림은 안 보낸다. 로그인 안내는 봇의 한 시간 점검이 보내고, 세나 스위치 `login_alert` 가 켜져 있고 세나 점검이 아는 만료면 쉰다(`senaKnowsLoginExpired`). 기한이 남았는데 갱신이 거절된 것은 봇이 알린다
   - 넘길 엔진이 없으면 시각 대신 `claude auth login` 을 한국어로 답한다. 사람이 하신 말씀에는 매번, 봇이 넣은 차례에는 한 번
   - 터미널에서 다시 로그인하시면 멈춤을 바로 걷고 밀린 말씀을 돌린다(`clearLoginStop`, `AccountManager.onSynced`). 사람이 적은 멈춤과 구독 접근 막힘은 안 걷는다
-- **검사** — `check:substop`, `check:dmfallback`(②-2, ②-3), `check:login`
+- **넘길 엔진도 없을 때의 말**(스위치 `sub_end_words`, work-assistant TSK-141.242) — 한도가 아닌 멈춤을 「한도」라 하지 않는다. 비서 DM(서랍, 메일, 판 차례 포함)에서만이고 방에는 예전 한도 말. 끄면 모두 예전 말
+  - **「구독이 끝나 멈췄어요」** — 멈춤에 끝난 때(`ended_at`)가 적혀 있고 그때가 지났을 때만(`claudeSubscriptionEnded`). 적는 법은 `stanley_send.py --sub-stop claude --ended <날짜나 시각>`. Claude 의 거절 글은 종료와 결제 밀림을 함께 말해 봇이 스스로는 못 가른다
+  - **「지금은 Claude 를 쓸 수 없어 멈췄어요」** — 그 밖의 구독 멈춤, 로그인 거절, 까닭을 모르는 막힘. 로그인 기한이 끝난 것은 위의 `claude auth login` 말 그대로
+  - **시각** — 풀리는 시각을 모르는 한도에도 안 적는다. 과부하는 봇이 정한 다시 볼 시각이라 그대로 적음
+- **검사** — `check:substop`, `check:dmfallback`(②-2, ②-3), `check:login`, `check:holdwords`
 
 ## 로그인 거절과 응답 없음(2026-12-29)
 

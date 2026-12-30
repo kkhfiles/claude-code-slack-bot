@@ -8,6 +8,8 @@ import { switchesFile } from './defer-catch';
 export const CONTROL_NOTE = 'control_note';
 export const CONTROL_WRITE = 'control_write';
 export const OVERSEER_LOG = 'overseer_log';
+/** 한도가 아닌 멈춤의 안내 말(`slack-handler.ts` `handleRateLimitUI`) — 끄면 예전 한도 말 */
+export const SUB_END_WORDS = 'sub_end_words';
 
 /** 스위치가 켜졌나 — 파일이 없거나 못 읽거나 값이 `true` 가 아니면 꺼짐. */
 export function controlOn(name: string, file = switchesFile()): boolean {

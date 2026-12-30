@@ -150,7 +150,12 @@ const messages: Record<string, Record<Locale, string>> = {
   'rateLimit.overloaded': { en: 'Claude servers are busy, so I paused.', ko: 'Claude 서버가 붐벼서 잠깐 멈췄어요.' },
   'rateLimit.login': { en: 'The Claude login has expired, so I paused. Please run `claude auth login` in a terminal on the PC.', ko: 'Claude 로그인 기한이 지나 멈췄어요. PC 터미널에서 `claude auth login` 을 실행해 주세요.' },
   'rateLimit.loginThen': { en: "Once you're signed in I'll pick this up. No need to resend.", ko: '로그인하시면 이 말씀부터 이어서 할게요. 다시 보내실 필요 없어요.' },
-  'rateLimit.retryEstimate': { en: "I'll pick it up at {{time}} ({{minutes}} min). No need to resend.", ko: '{{time}}({{minutes}}분 뒤)에 이어서 할게요. 다시 보내실 필요 없어요.' },
+  // 한도가 아닌 멈춤(스위치 `sub_end_words`) — 구독이 끝난 것이 확실할 때와 까닭을 모를 때. 다시 될 시각을 모르므로 안 적는다
+  'rateLimit.ended': { en: 'The Claude subscription has ended, so I paused.', ko: 'Claude 구독이 끝나 멈췄어요.' },
+  'rateLimit.endedThen': { en: "Once you're signed in with a new account I'll pick this up. No need to resend.", ko: '새 계정으로 로그인하시면 이 말씀부터 이어서 할게요. 다시 보내실 필요 없어요.' },
+  'rateLimit.unavailable': { en: "I can't use Claude right now, so I paused.", ko: '지금은 Claude 를 쓸 수 없어 멈췄어요.' },
+  'rateLimit.unavailableThen': { en: "I'll pick this up once it works again. No need to resend.", ko: '다시 쓸 수 있게 되면 이 말씀부터 이어서 할게요. 다시 보내실 필요 없어요.' },
+  'rateLimit.retryEstimate':{ en: "I'll pick it up at {{time}} ({{minutes}} min). No need to resend.", ko: '{{time}}({{minutes}}분 뒤)에 이어서 할게요. 다시 보내실 필요 없어요.' },
   'rateLimit.cancel': { en: 'Cancel', ko: '취소' },
 
   // --- Version ---

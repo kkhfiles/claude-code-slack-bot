@@ -146,7 +146,8 @@
     "check:itemnotify": "node scripts/check-item-notify.mjs",
     "check:busyhold": "node scripts/check-busy-hold.mjs",
     "check:waitguard": "node scripts/check-wait-guard.mjs",
-    "check:harvest": "node scripts/check-commit-harvest.mjs"
+    "check:harvest": "node scripts/check-commit-harvest.mjs",
+    "check:holdwords": "node scripts/check-hold-words.mjs"
   },
   "keywords": [],
   "author": "",
