@@ -2472,6 +2472,8 @@ export class AssistantScheduler {
       // 「돌았는데 걷을 것이 없었다」를 못 가른다.
       if (r.ok) this.logger.info(`Commit harvest — ${r.detail || '걷을 것 없음'}`);
       else this.logger.warn(`Commit harvest failed — ${r.detail}`);
+      // 걷기는 됐는데 같이 도는 일(카드 만들기)이 실패한 것 — 로그에만 남긴다(DM 은 안 보냄)
+      for (const w of r.warnings) this.logger.warn(`Commit harvest warning — ${w}`);
     } catch (error) {
       this.logger.error('Commit harvest threw', error);
     }

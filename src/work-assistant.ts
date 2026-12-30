@@ -575,8 +575,11 @@ export async function offsitePush(): Promise<{ ok: boolean; detail: string }> {
  * **사람에게 아무 말도 안 간다.** 카드를 열면 보이는 것이라 또 알릴 이유가 없다.
  * 그래서 「조용히」 기간과 쉬는 날에도 그냥 돈다 — 미는 장치가 아니고 돈도 안
  * 드는데, 쉬는 날 커밋했다면 그것이야말로 적어 둘 한 일이다.
+ *
+ * **성공(0)으로 끝나도 표준 오류의 경고 줄을 `warnings` 로 돌려준다** — 같은 명령에 붙은 카드 만들기는 실패해도 걷기를
+ * 안 멈추려고 표준 오류에 한 줄만 쓴다. 그 줄을 안 읽어 실패가 봇 로그 어디에도 안 남았다(work-assistant TSK-141.242).
  */
-export async function commitHarvest(): Promise<{ ok: boolean; detail: string }> {
+export async function commitHarvest(): Promise<{ ok: boolean; detail: string; warnings: string[] }> {
   try {
     const { code, stdout, stderr } = await runTasks(['commits'], 180_000);
     const lines = (stdout || stderr).trim().split('\n')
@@ -584,9 +587,12 @@ export async function commitHarvest(): Promise<{ ok: boolean; detail: string }> 
     // **마지막 줄이 아니라 우리 줄을 집는다** — 쓰기 뒤에 판 링크(`🗂`)가 한 줄
     // 더 붙어서, 꼬리만 집으면 로그에 「몇 건 걷었나」 대신 주소가 남는다.
     const detail = lines.find((l) => l.startsWith('커밋 ')) || lines.pop() || '';
-    return { ok: code === 0, detail };
+    // 줄 수와 길이에 상한 — 오류 글에 긴 값이 통째로 실려도 로그가 안 넘치게
+    const warnings = stderr.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('⚠'))
+      .slice(0, 5).map((l) => l.slice(0, 300));
+    return { ok: code === 0, detail, warnings };
   } catch (err) {
-    return { ok: false, detail: String(err) };
+    return { ok: false, detail: String(err), warnings: [] };
   }
 }
 
